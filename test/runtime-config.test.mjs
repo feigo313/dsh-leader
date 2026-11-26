@@ -165,6 +165,20 @@ test('patch：routeGate 归一化（trim + 小写）', (t) => {
   assert.equal(store.patch({ routeGate: 'OFF' }).config.routeGate, 'off')
 })
 
+test('patch：routeModelCheck 归一化（trim + 小写），非法值报错', (t) => {
+  const file = tempConfigFile(t)
+  const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
+  const ok = store.patch({ routeModelCheck: ' AUDIT ' })
+  assert.equal(ok.ok, true)
+  assert.equal(ok.config.routeModelCheck, 'audit')
+  assert.equal(store.patch({ routeModelCheck: 'ENFORCE' }).config.routeModelCheck, 'enforce')
+
+  const bad = store.patch({ routeModelCheck: 'bogus' })
+  assert.equal(bad.ok, false)
+  assert.ok(bad.errors.some((message) => message.includes('routeModelCheck')))
+  assert.equal(store.get().routeModelCheck, 'enforce') // 非法值不落盘
+})
+
 test('watchdog 逐子键合并，不整体覆盖其它层', (t) => {
   const file = tempConfigFile(t)
   const store = createRuntimeConfig({

@@ -236,6 +236,79 @@ function sliceDenyReason(conflicts) {
     + detail + '。已派出的不撤销；请改为互不相交的 scope，或复用已有 owner。'
 }
 
+/** 只接受非空字符串，trim 后为空视同缺失。 */
+function textOrNull(value) {
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  return text.length > 0 ? text : null
+}
+
+function clipText(value, size = 48) {
+  const text = value === null || value === undefined ? '缺失' : String(value)
+  return text.length > size ? text.slice(0, size) + '…' : text
+}
+
+/**
+ * 把 [ROUTE] 的 model/effort 声明与本次派活的真实参数对账（v0.2，纯函数）。
+ * - 实际 model = arguments.provider + '/' + arguments.model；只有 model 时按纯 model 记。
+ * - 实际 effort = arguments.reasoning_effort（记录原值，比较时小写）。
+ * - 只核对声明过的字段：未声明不算错；缺失/不一致才进 mismatches。
+ * - model 全写（provider/model）要求 provider 与 model 同时对上；纯 model 只比 model 名。
+ * @param {object|null} route parseDispatchHeader 解析出的 route
+ * @param {object} args 派活工具的 exec.arguments
+ * @returns {{ declared: object, actual: object, mismatches: object[] }}
+ */
+export function reconcileRouteModel(route, args) {
+  const source = isPlainObject(args) ? args : {}
+  const declaredModel = textOrNull(route?.model)
+  const declaredEffort = textOrNull(route?.effort)
+  const declared = {
+    model: declaredModel,
+    effort: declaredEffort === null ? null : declaredEffort.toLowerCase(),
+  }
+  const provider = textOrNull(source.provider)
+  const modelName = textOrNull(source.model)
+  const effortRaw = textOrNull(source.reasoning_effort)
+  const actual = {
+    provider,
+    model: modelName === null ? null : provider === null ? modelName : provider + '/' + modelName,
+    effort: effortRaw,
+  }
+  const mismatches = []
+
+  if (declared.model !== null) {
+    const want = declared.model.toLowerCase()
+    // 候选：模型名本身 + provider/model 全写。带 / 的模型 id（如 org/model）也能对
+    // 上 arguments.model 里原样写的值，而不是强求 provider 也存在。
+    const candidates = []
+    if (modelName !== null) {
+      candidates.push(modelName.toLowerCase())
+      if (provider !== null) candidates.push((provider + '/' + modelName).toLowerCase())
+    }
+    if (!candidates.includes(want)) {
+      mismatches.push({ field: 'model', declared: declared.model, actual: actual.model })
+    }
+  }
+
+  if (declared.effort !== null) {
+    const hit = effortRaw !== null && effortRaw.toLowerCase() === declared.effort
+    if (!hit) mismatches.push({ field: 'effort', declared: declared.effort, actual: actual.effort })
+  }
+
+  return { declared, actual, mismatches }
+}
+
+function routeModelDenyReason(reconciliation) {
+  const detail = reconciliation.mismatches.map((item) => {
+    const label = item.field === 'model' ? 'model' : 'effort'
+    return label + ' 声明 ' + clipText(item.declared) + '，实际 ' + clipText(item.actual)
+  }).join('；')
+  return 'leader 驳回：派活 [ROUTE] 的 model/effort 声明与实际派发参数不一致（routeModelCheck=enforce，合同 '
+    + ROUTE_CONTRACT_REF + '）。' + detail
+    + '。请让 model= / effort= 与本次工具参数（provider + model、reasoning_effort）一致，或删除声明。'
+    + '本插件只做调用级软拒：不改写参数、不摘工具，也不冒充物理限制。'
+}
+
 /**
  * 创建一个 Leader 运行时（配置 + 会话状态 + 审计 + 切片登记 + 生命周期记账）。
  * 所有对外方法都自行兜底，不抛异常；测试可注入 now 固定时钟。
@@ -921,6 +994,30 @@ export function createLeaderRuntime(options = {}) {
         return await passThrough()
       }
 
+      // v0.2 P0：派活前对账 [ROUTE] 的 model/effort 声明与实际参数。
+      // routeModelCheck=off 完全不检查；enforce 只拒这一次调用，不改参数、不摘工具。
+      const modelCheck = cfg().routeModelCheck
+      const reconciliation = modelCheck === 'off'
+        ? null
+        : reconcileRouteModel(parsed.route, args)
+      if (modelCheck === 'enforce' && reconciliation.mismatches.length > 0) {
+        state.deniedCount += 1
+        record({
+          event: 'dispatch',
+          gate,
+          tool,
+          session: sessionId,
+          turn,
+          ok: false,
+          denied: true,
+          form: parsed.route?.form ?? null,
+          sliceCount: parsed.slices.length,
+          scopes: declarationScopes(collectDeclarations(parsed, turn)),
+          ...reconciliation,
+        })
+        return { kind: 'deny', reason: routeModelDenyReason(reconciliation) }
+      }
+
       const form = parsed.route?.form ?? null
       const declarations = collectDeclarations(parsed, turn)
       state.lastSliceCount.set(sessionKeyOf(sessionId), parsed.slices.length || declarations.length)
@@ -941,6 +1038,7 @@ export function createLeaderRuntime(options = {}) {
           scopes: declarationScopes(declarations),
           conflictCount: conflicts.length,
           conflicts: conflicts.length > 0 ? conflicts.map(compactConflict) : undefined,
+          ...(reconciliation ?? {}),
         })
         return await passThrough()
       }
@@ -983,6 +1081,7 @@ export function createLeaderRuntime(options = {}) {
         form,
         sliceCount: parsed.slices.length,
         scopes: declarationScopes(declarations),
+        ...(reconciliation ?? {}),
       })
       return await passThrough()
     } catch (error) {

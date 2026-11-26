@@ -150,6 +150,7 @@ test('GET /state：默认状态是完整可断言对象', async (t) => {
   assert.equal(json.sessionScoped, true)
   assert.equal(json.activeCount, 0)
   assert.equal(json.routeGate, 'audit')
+  assert.equal(json.routeModelCheck, 'audit')
   assert.equal(json.parallelFirst, false)
   assert.equal(json.reuseWindowMinutes, 15)
   assert.equal(json.sliceGroupSize, 5)
@@ -240,17 +241,19 @@ test('PATCH /config：合法补丁 200，且 /state、section 实时生效', asy
   const patched = await call(route, {
     method: 'PATCH',
     url: api('/config'),
-    body: { order: 9100, parallelFirst: true, routeGate: 'enforce' },
+    body: { order: 9100, parallelFirst: true, routeGate: 'enforce', routeModelCheck: ' ENFORCE ' },
   })
   assert.equal(patched.status, 200)
   assert.equal(patched.json.ok, true)
   assert.deepEqual(patched.json.errors, [])
   assert.equal(patched.json.config.order, 9100)
+  assert.equal(patched.json.config.routeModelCheck, 'enforce')
 
   const state = await call(route, { url: api('/state') })
   assert.equal(state.json.order, 9100)
   assert.equal(state.json.parallelFirst, true)
   assert.equal(state.json.routeGate, 'enforce')
+  assert.equal(state.json.routeModelCheck, 'enforce')
   assert.equal(state.json.source, 'override')
 
   // order 变化触发 section 重挂（只挂一次新的）

@@ -15,6 +15,8 @@ window.__ModuleLoader__.load({
     const API_BASE = "/dsh-leader/api"
     const GATES = ["off", "audit", "enforce"]
     const GATE_LABELS = { off: "off · 不介入", audit: "audit · 只审计", enforce: "enforce · 软拒" }
+    const MODEL_CHECKS = ["off", "audit", "enforce"]
+    const MODEL_CHECK_LABELS = { off: "off · 不核对", audit: "audit · 只记录", enforce: "enforce · 不一致就拒" }
     const NUMBER_FIELDS = {
       reuseWindowMinutes: { label: "复用窗口", unit: "分钟", integer: false, min: 0 },
       sliceGroupSize: { label: "切片组大小", unit: "片", integer: true, min: 1 },
@@ -101,6 +103,7 @@ window.__ModuleLoader__.load({
       return {
         enabled: !data || data.enabled === true,
         routeGate: data && GATES.includes(data.routeGate) ? data.routeGate : "audit",
+        routeModelCheck: data && MODEL_CHECKS.includes(data.routeModelCheck) ? data.routeModelCheck : "audit",
         parallelFirst: Boolean(data && data.parallelFirst === true),
         reuseWindowMinutes: data && typeof data.reuseWindowMinutes === "number" ? String(data.reuseWindowMinutes) : "15",
         sliceGroupSize: data && typeof data.sliceGroupSize === "number" ? String(data.sliceGroupSize) : "5",
@@ -128,6 +131,12 @@ window.__ModuleLoader__.load({
       if (gate === "off") return "off · 不介入"
       if (gate === "enforce") return "enforce · 软拒（只拒这一次调用）"
       return "audit · 只审计"
+    }
+
+    function formatModelCheck(mode) {
+      if (mode === "off") return "off · 不核对"
+      if (mode === "enforce") return "enforce · 不一致就拒"
+      return "audit · 只记录"
     }
 
     function auditText(counts) {
@@ -254,6 +263,7 @@ window.__ModuleLoader__.load({
           for (const key of keys) {
             if (key === "enabled" || key === "parallelFirst") next[key] = config[key] === true
             else if (key === "routeGate") next.routeGate = GATES.includes(config.routeGate) ? config.routeGate : "audit"
+            else if (key === "routeModelCheck") next.routeModelCheck = MODEL_CHECKS.includes(config.routeModelCheck) ? config.routeModelCheck : "audit"
             else if (key === "silentMinutes") {
               if (config.watchdog && typeof config.watchdog.silentMinutes === "number") next.silentMinutes = String(config.watchdog.silentMinutes)
             } else if (typeof config[key] === "number") next[key] = String(config[key])
@@ -363,6 +373,7 @@ window.__ModuleLoader__.load({
         ["会话级开关", data.sessionScoped === true ? "可用（session-state.json）" : "不可用（写入会如实报错）"],
         ["活动子代理", String(data.activeCount == null ? 0 : data.activeCount)],
         ["路由门禁", formatGate(data.routeGate)],
+        ["模型/推理等级核对", formatModelCheck(data.routeModelCheck)],
         ["并行优先", data.parallelFirst === true ? "开 · 更快，更费 token" : "关"],
         ["复用窗口", (typeof data.reuseWindowMinutes === "number" ? data.reuseWindowMinutes : "—") + " 分钟"],
         ["切片组大小", String(data.sliceGroupSize == null ? "—" : data.sliceGroupSize)],
@@ -381,6 +392,7 @@ window.__ModuleLoader__.load({
         h("div", { style: S.rowText }, h("h3", { style: S.heading }, "运行期配置"), h("p", { style: S.desc }, "PATCH /dsh-leader/api/config：写入 $DSH_HOME/dsh-leader/config.json（UI 补丁层），下一轮热生效。")),
         h(Row, { title: "总开关", sub: "关掉后根会话不再注入 Leader 合同；子代理与嵌套会话本来就不注入。", control: h(Switch, { checked: form.enabled, disabled: busy, label: "总开关", onChange: (next) => patchConfig({ enabled: next }, ["enabled"]) }) }),
         h(Row, { title: "路由门禁", sub: "off 不介入；audit 只把缺 [ROUTE] 的派活记进审计；enforce 另外软拒这一次调用——工具仍可见，参数也改不了。", control: h("select", { value: form.routeGate, disabled: busy, "aria-label": "路由门禁", style: S.select, onChange: (event) => patchConfig({ routeGate: event.target.value }, ["routeGate"]) }, GATES.map((gate) => h("option", { key: gate, value: gate }, GATE_LABELS[gate]))) }),
+        h(Row, { title: "模型/推理等级核对", sub: "核对 [ROUTE] 里的 model/effort 与实际派发参数是否一致；off 不核对，audit 只记录，enforce 不一致就软拒这一次调用。", control: h("select", { value: form.routeModelCheck, disabled: busy, "aria-label": "模型/推理等级核对", style: S.select, onChange: (event) => patchConfig({ routeModelCheck: event.target.value }, ["routeModelCheck"]) }, MODEL_CHECKS.map((mode) => h("option", { key: mode, value: mode }, MODEL_CHECK_LABELS[mode]))) }),
         h(Row, { title: "并行优先", sub: "更快，但 token 消耗上升；默认关。", control: h(Switch, { checked: form.parallelFirst, disabled: busy, label: "并行优先", onChange: (next) => patchConfig({ parallelFirst: next }, ["parallelFirst"]) }) }),
         ["reuseWindowMinutes", "sliceGroupSize", "silentMinutes"].map((field) => h(NumberRow, { key: field, field: field, form: form, setForm: setForm, onCommit: commitNumber, busy: busy })),
         h("div", { style: S.buttonRow }, h(Button, { primary: true, onClick: saveNumbers, disabled: busy }, busy ? "保存中…" : "保存数值"), h("span", { style: S.muted }, "失焦会提交单项；「保存数值」一次提交所有改动。")),

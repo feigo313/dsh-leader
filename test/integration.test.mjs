@@ -107,6 +107,18 @@ function routePrompt(scope, owner = 'worker-a') {
 
 const allowNext = async () => ({ kind: 'allow' })
 
+/** v0.2：带可选 model/effort 声明的单点派活头。 */
+function modelPrompt(options = {}) {
+  let head = '[ROUTE] 形态=subagent｜理由=模型核对｜写入范围=' + (options.scope ?? 'src/model/') + '｜验收=npm test'
+  if (options.model !== undefined) head += '｜model=' + options.model
+  if (options.effort !== undefined) head += '｜effort=' + options.effort
+  return [head, '', '只做模型/推理等级核对，不写文件。'].join('\n')
+}
+
+function dispatchExec(prompt, extra = {}) {
+  return { name: 'subagent', arguments: { prompt, ...extra }, agent: { id: 'root-1' } }
+}
+
 test('enabled=false 不注入；order 默认为 8000', (t) => {
   const h = mount(t, { config: { enabled: false } })
   assert.equal(h.ctx.section.text({}), '')
@@ -524,6 +536,165 @@ test('F7 status 容量行使用真实声明数，缺省显示 -', async (t) => {
   )
   const after = (await run(h, 'status', { id: 'root-1' })).text
   assert.match(after, /切片数 1/)
+})
+
+test('routeModelCheck=audit：声明与实际不一致只记账，不阻断', async (t) => {
+  const h = mount(t) // routeGate=audit、routeModelCheck=audit 均为默认
+  const gate = h.handlers.get('tools/pre-execute')
+  let nextCalls = 0
+  const decision = await gate(
+    dispatchExec(modelPrompt({ model: 'deepseek/v4', effort: 'high' }), {
+      provider: 'openai',
+      model: 'gpt-4o',
+      reasoning_effort: 'LOW',
+    }),
+    async () => {
+      nextCalls += 1
+      return { kind: 'allow' }
+    },
+  )
+  assert.deepEqual(decision, { kind: 'allow' })
+  assert.equal(nextCalls, 1)
+
+  const row = h.runtime.readAudit().find((entry) => entry.event === 'dispatch')
+  assert.ok(row)
+  assert.deepEqual(row.declared, { model: 'deepseek/v4', effort: 'high' })
+  assert.deepEqual(row.actual, { provider: 'openai', model: 'openai/gpt-4o', effort: 'LOW' })
+  assert.deepEqual(row.mismatches.map((item) => item.field), ['model', 'effort'])
+})
+
+test('routeModelCheck=audit：provider/model 全写、纯 model、大小写变体都能对上', async (t) => {
+  const h = mount(t)
+  const gate = h.handlers.get('tools/pre-execute')
+  const next = async () => ({ kind: 'allow' })
+
+  const full = await gate(
+    dispatchExec(modelPrompt({ model: 'OpenAI/GPT-4o', effort: 'HIGH' }), {
+      provider: 'openai',
+      model: 'gpt-4o',
+      reasoning_effort: 'high',
+    }),
+    next,
+  )
+  assert.deepEqual(full, { kind: 'allow' })
+
+  const bare = await gate(
+    dispatchExec(modelPrompt({ model: 'GPT-4o' }), { provider: 'openai', model: 'gpt-4o' }),
+    next,
+  )
+  assert.deepEqual(bare, { kind: 'allow' })
+
+  const rows = h.runtime.readAudit().filter((entry) => entry.event === 'dispatch')
+  assert.equal(rows.length, 2)
+  for (const row of rows) assert.deepEqual(row.mismatches, [])
+  assert.deepEqual(rows[0].declared, { model: 'OpenAI/GPT-4o', effort: 'high' })
+  assert.deepEqual(rows[0].actual, { provider: 'openai', model: 'openai/gpt-4o', effort: 'high' })
+})
+
+test('routeModelCheck=enforce：不一致 deny、不调 next（routeGate=audit 也拦）', async (t) => {
+  const h = mount(t, { config: { routeGate: 'audit', routeModelCheck: 'enforce' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  let nextCalls = 0
+  const decision = await gate(
+    dispatchExec(modelPrompt({ model: 'deepseek/v4', effort: 'high' }), {
+      provider: 'openai',
+      model: 'gpt-4o',
+      reasoning_effort: 'low',
+    }),
+    async () => {
+      nextCalls += 1
+      return { kind: 'allow' }
+    },
+  )
+  assert.equal(decision.kind, 'deny')
+  assert.match(decision.reason, /不一致/)
+  assert.match(decision.reason, /routeModelCheck=enforce/)
+  assert.match(decision.reason, /model 声明 deepseek\/v4/)
+  assert.equal(nextCalls, 0)
+  assert.equal(h.runtime.stats().deniedCount, 1)
+
+  const row = h.runtime.readAudit().find((entry) => entry.event === 'dispatch')
+  assert.ok(row)
+  assert.equal(row.ok, false)
+  assert.equal(row.denied, true)
+  assert.equal(row.mismatches.length, 2)
+})
+
+test('routeModelCheck=enforce：对上就放行；未声明不算错', async (t) => {
+  const h = mount(t, { config: { routeGate: 'enforce', routeModelCheck: 'enforce' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  let nextCalls = 0
+  const next = async () => {
+    nextCalls += 1
+    return { kind: 'allow' }
+  }
+
+  const matched = await gate(
+    dispatchExec(modelPrompt({ model: 'openai/gpt-4o', effort: 'xhigh', scope: 'src/model/a/' }), {
+      provider: 'openai',
+      model: 'gpt-4o',
+      reasoning_effort: 'xhigh',
+    }),
+    next,
+  )
+  assert.deepEqual(matched, { kind: 'allow' })
+
+  const undeclared = await gate(
+    dispatchExec(modelPrompt({ scope: 'src/model/b/' }), {
+      provider: 'openai',
+      model: 'gpt-4o',
+      reasoning_effort: 'low',
+    }),
+    next,
+  )
+  assert.deepEqual(undeclared, { kind: 'allow' })
+  assert.equal(nextCalls, 2)
+  assert.equal(h.runtime.stats().deniedCount, 0)
+})
+
+test('routeModelCheck=enforce：声明了但实际参数缺失也 deny', async (t) => {
+  const h = mount(t, { config: { routeModelCheck: 'enforce' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  let nextCalls = 0
+  const decision = await gate(
+    dispatchExec(modelPrompt({ model: 'gpt-4o', effort: 'high' })),
+    async () => {
+      nextCalls += 1
+      return { kind: 'allow' }
+    },
+  )
+  assert.equal(decision.kind, 'deny')
+  assert.match(decision.reason, /实际 缺失/)
+  assert.equal(nextCalls, 0)
+
+  const row = h.runtime.readAudit().find((entry) => entry.event === 'dispatch')
+  assert.deepEqual(row.actual, { provider: null, model: null, effort: null })
+  assert.deepEqual(row.mismatches.map((item) => item.field), ['model', 'effort'])
+})
+
+test('routeModelCheck=off：不核对 model/effort，dispatch 事件不带新字段', async (t) => {
+  const h = mount(t, { config: { routeModelCheck: 'off' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  let nextCalls = 0
+  const decision = await gate(
+    dispatchExec(modelPrompt({ model: 'deepseek/v4', effort: 'high' }), {
+      provider: 'openai',
+      model: 'gpt-4o',
+      reasoning_effort: 'low',
+    }),
+    async () => {
+      nextCalls += 1
+      return { kind: 'allow' }
+    },
+  )
+  assert.deepEqual(decision, { kind: 'allow' })
+  assert.equal(nextCalls, 1)
+
+  const row = h.runtime.readAudit().find((entry) => entry.event === 'dispatch')
+  assert.ok(row)
+  assert.equal('declared' in row, false)
+  assert.equal('actual' in row, false)
+  assert.equal('mismatches' in row, false)
 })
 
 test('未知子命令与缺参返回 error，不抛', async (t) => {

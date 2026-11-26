@@ -1,0 +1,38 @@
+# 更新日志
+
+dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
+
+## 0.2.0
+
+> 正式版，不挂 beta 标签。本仓 <code>package.json</code> 当前记为 <code>0.2.0-beta.2</code>，发布时置为 <code>0.2.0</code>。
+> 0.2.0 为对外正式版本；Added 按发布时的能力面整理（含 0.1.0 起就有的根会话注入），beta 线内的问题修正归入 Fixed。
+
+### Added
+
+- **根会话合同注入**：根会话 system prompt 注入可编辑的 Leader 合同；<code>origin=subagent</code>、<code>delegationDepth&gt;0</code>、有 <code>parentSession(Id)</code> 的会话一律不注入。合同文本外置：<code>$DSH_HOME/dsh-leader/protocol.md</code> 优先，包内 <code>protocol.default.md</code> 兜底，按 mtime+size 热读。
+- **[ROUTE] / [SLICE-n] 派活头**：<code>tools/pre-execute</code> 解析 <code>subagent</code> / <code>subagent_fork</code> / <code>subagent_omp</code> 的 prompt；<code>routeGate</code> 支持 <code>off</code> / <code>audit</code> / <code>enforce</code>，<code>enforce</code> 对缺头或坏格式返回调用级 <code>deny</code>。
+- **切片冲突检测**：会话级 scope 表，同一产物路径只允许一个 owner，公共文件（README / package.json / index.js / 锁文件）默认单 owner；<code>enforce</code> 下冲突整次拒绝，<code>audit</code> 下只记 <code>conflictCount</code>；容量按 <code>sliceGroupSize</code> / <code>maxActiveSubagents</code> 计算波次。
+- **生命周期与归档**：<code>subagent/start</code> / <code>subagent/end</code> 记账（runId、子会话 id、父会话 id、stopReason、耗时）；<code>/leader close &lt;agent&gt;</code> 调 <code>workspaceRegistry.archiveSession</code>；<code>archiveOnComplete=true</code> 时按 <code>reuseWindowMinutes</code> 计时归档；<code>session/disposed</code> 归档已跟踪的直接子代理；<code>teamArchiveOnRetire=true</code> 时在 <code>agent_teams_remove_member</code> 成功后归档，解析不到 session id 记 <code>degraded</code> 跳过。
+- **审计**：<code>$DSH_HOME/dsh-leader/audit.jsonl</code>，append-only JSONL，10 类事件（<code>dispatch</code> / <code>route-gate</code> / <code>slice-conflict</code> / <code>subagent-start</code> / <code>subagent-end</code> / <code>session-disposed</code> / <code>team-retire</code> / <code>archive</code> / <code>watchdog</code> / <code>degraded</code>），按 <code>auditLogMaxMB</code> 轮转（当前 + 2 份归档）；审计自身失败只计数，不抛。
+- **<code>/leader</code> 命令**：<code>status</code> / <code>show</code> / <code>on</code> / <code>off</code> / <code>close &lt;agent&gt;</code> / <code>reset</code>；<code>status</code> 末行输出固定 7 字段机器可读 JSON。
+- **设置页与 HTTP API**：宿主 <code>settings.section</code>（「Leader 合同」）提供状态卡、总开关、routeGate、并行优先、复用窗口 / 组大小 / watchdog 阈值、合同文本预览与编辑、恢复出厂、子代理模型只读说明；loopback 路由 <code>GET /dsh-leader/api/state</code>、<code>PATCH /config</code>、<code>GET|PUT|DELETE /protocol</code>、<code>GET|POST /session</code>（方法白名单、请求体 ≤64KB、统一 JSON 错误）。
+- **运行期配置层**：<code>$DSH_HOME/dsh-leader/config.json</code> 优先于 cordis 配置、再优先于出厂默认；mtime+size 热读，tmp+rename 原子写；删掉该文件即回到 cordis 配置。
+- **图标**：新增 <code>assets/icon.svg</code> / <code>icon-mono.svg</code> / <code>icon-32.png</code> / <code>icon-64.png</code>，<code>package.json</code> 的 <code>icon</code> 指向 <code>assets/icon.svg</code>。
+
+### Changed
+
+- 开关口径：默认跟随配置 <code>enabled</code>；<code>/leader on|off</code> 能取到 session id 且会话状态可写时只改本会话，否则写运行期全局覆盖并在状态里如实报 <code>sessionScoped:false</code>。
+- 门禁口径：只校验「声明存在且互不冲突」，不校验「声明属实」；<code>deny</code> 只拒绝本次调用，不摘工具、不改参数、不冒充沙箱。
+- 归档口径：默认不自动归档；<code>/leader close</code>、<code>archiveOnComplete</code> 计时、<code>session/disposed</code> 与团队退役归档都是尽力而为，<code>degraded</code> 可审计。
+- 版本口径：对外版本收敛到 <code>0.2.0</code> 正式版，README / SPEC 不再按 beta 分段描述；<code>package.json</code> 的 <code>0.2.0-beta.2</code> 在发布时置为 <code>0.2.0</code>。
+
+### Fixed
+
+- <code>/leader</code> 返回值改用宿主 <code>CommandResult</code>（<code>{kind:'success'|'error', text}</code>），修正按任务书写 <code>{kind:'text'}</code> 会在宿主注册边界抛 <code>TypeError</code> 的问题。
+- 团队退役归档的 <code>tools/post-execute</code> 监听只包旁路逻辑，<code>next()</code> 原样返回，下游监听器异常不再被吞成 accept；解析不到 session id 记 <code>degraded</code>，不猜。
+- <code>enforce</code> 切片登记改为先只读预检、全有或全无，冲突整次 <code>deny</code>，不再半登记。
+- 归档错误分开提示：活跃会话（<code>WorkspaceActiveSessionError</code>）、未知会话（<code>WorkspaceUnknownSessionError</code>）与其他失败各写文案，不再笼统报错。
+
+## 0.1.0
+
+- 首个版本：根会话 <code>systemPrompt.section</code> 合同注入，子代理与嵌套会话跳过；合同文本外置、出厂兜底、<code>enabled</code> / <code>order</code> 可配、fail-open。

@@ -1,5 +1,11 @@
 # SPEC · dsh-leader
 
+## 发布口径
+
+- npm 包：<code>dsh-leader</code>；发布版本 **0.2.0**，正式版，不挂 beta 标签。
+- 版本事实以 <code>package.json</code> 为准：当前为 <code>0.2.0-beta.2</code>，发布时置为 <code>0.2.0</code>。
+- 本文中「v0.2 / v0.2.0 / 0.2.0」指同一条版本线。
+
 ## 1. Boss 原始口径（2026-11-26）
 
 > 每个工作区新建 session 的主 agent = leader；leader 负责统筹全局、制定计划、审计、编排，只扮演项目大管家；所有我发布的任务命令，leader 要开本 session 的子 agent 去做（agent teams 或 agent 编队）；简单问题可以自己直接处理，复杂问题一定是拉子 agent 而不是自己。目的是上下文窗口与子 agent 复用。
@@ -29,12 +35,12 @@
 8. **反绕过**：不许「先做完再总结」。
 9. **不向子代理注入**：防止子代理继续套娃。
 
-## 4. 未做（v0.2 候选）
+## 4. 未做（v0.1 时列的候选，标注 0.2.0 落地情况）
 
-- UI 设置页（开关 / 门槛 / 文案）
-- /leader 命令（本会话开关、查看当前文本）
-- 每工作区覆盖（workspace 级 protocol）
-- 门槛可配置化（目前写在文本里，模型自己判断）
+- UI 设置页（开关 / 门槛 / 文案）——已随 0.2.0 发布
+- /leader 命令（本会话开关、查看当前文本）——已随 0.2.0 发布
+- 每工作区覆盖（workspace 级 protocol）——未做
+- 门槛可配置化（目前写在文本里，模型自己判断）——未做
 
 ## 5. 验收
 
@@ -43,7 +49,7 @@
 
 ## v0.2（beta1）
 
-> 依据 [`docs/PLAN-v0.2.md`](PLAN-v0.2.md)（rev3）。beta1 只做 host-only 面：注入 + 事件观测 + <code>tools/pre-execute</code> 调用级审计/软拒。beta2（模型菜单行、设置卡、文本编辑）未实现。
+> **已随 0.2.0 正式版发布**（小节标题保留 beta1 的历史叫法）。依据 [`docs/PLAN-v0.2.md`](PLAN-v0.2.md)（rev3）。本节记 host-only 面：注入 + 事件观测 + <code>tools/pre-execute</code> 调用级审计/软拒；设置页、文本编辑与本地 HTTP API 见 §9。模型菜单行（<code>conversation.input.model.options</code>）不在 0.2.0 范围内。
 
 ### 1. 配置面（PLAN §4.1）
 
@@ -52,10 +58,10 @@
 | <code>enabled</code> | <code>true</code> | 注入总开关；可被会话级状态或运行期全局值覆盖 |
 | <code>order</code> | <code>8000</code> | section 顺序 |
 | <code>routeGate</code> | <code>audit</code> | <code>off</code> 不解析 / <code>audit</code> 记账放行 / <code>enforce</code> 缺头或切片冲突 deny |
-| <code>parallelFirst</code> | <code>false</code> | 已归一与暴露；beta1 无行为接线（合同文本未按此插值） |
+| <code>parallelFirst</code> | <code>false</code> | 已归一与暴露；v0.2 无行为接线（合同文本未按此插值） |
 | <code>sliceGroupSize</code> | <code>5</code> | 容量展示：每波 worker/verifier 计算 |
 | <code>maxActiveSubagents</code> | <code>8</code> | 容量展示：宿主硬上限镜像 |
-| <code>routeHeaderRequired</code> | <code>true</code> | 已归一与暴露；beta1 门禁始终解析，未按此键改变判定 |
+| <code>routeHeaderRequired</code> | <code>true</code> | 已归一与暴露；v0.2 门禁始终解析，未按此键改变判定 |
 | <code>archiveOnComplete</code> | <code>false</code> | <code>subagent/end</code> 后是否计时自动归档 |
 | <code>reuseWindowMinutes</code> | <code>15</code> | 自动归档延迟（仅 <code>archiveOnComplete=true</code>） |
 | <code>teamArchiveOnRetire</code> | <code>false</code> | 团队退役后归档：监听 <code>agent_teams_remove_member</code> 成功，id 解析不到则记 degraded 跳过 |
@@ -103,7 +109,7 @@
 - 团队退役：<code>teamArchiveOnRetire=true</code> 时才注册 <code>tools/post-execute</code> 监听（false 时零注册、调用链零副作用）；在 <code>agent_teams_remove_member</code> 成功后，用参数/结果或 <code>session/event</code> 的 <code>team/member</code> 映射解析子会话 id 后归档；解析不到记 <code>degraded</code>（<code>team-retire-unresolved</code>）并跳过，不猜。监听器只包自己的旁路逻辑，<code>next()</code> 原样返回，下游监听器异常照常传播，不吞成 accept。
 - 归档服务通过 <code>ctx.inject(['workspaceRegistry'])</code> 可选获取；缺失/失败记 <code>degraded</code> 并跳过，不抛。
 - <code>stopReason !== 'completed'</code> 计入 <code>abnormalEnds</code> 并落 audit。
-- watchdog：<code>silentMinutes</code> 内无活动且 <code>activeCount&gt;0</code> → 记 <code>event:"watchdog"</code>、<code>watchdogAlerts++</code>；beta1 没有可确认的「安全注入提醒」API，只记账不注入（提醒计费口径留 beta2）。
+- watchdog：<code>silentMinutes</code> 内无活动且 <code>activeCount&gt;0</code> → 记 <code>event:"watchdog"</code>、<code>watchdogAlerts++</code>；v0.2 没有可确认的「安全注入提醒」API，只记账不注入。
 
 ### 6. 审计（PLAN §4.8）
 
@@ -142,12 +148,12 @@
 
 audit.jsonl 验证时 35 条记录、<code>degraded</code> 0 条。
 
-### 9. beta2（设置页与本地 HTTP API）
+### 9. 设置页与本地 HTTP API（v0.2）
 
 - 配置层：`$DSH_HOME/dsh-leader/config.json` > cordis 配置 > 出厂默认；mtime+size 热读，tmp+rename 原子写；`/leader on|off` 的运行期全局覆盖优先于该层，设置页 PATCH `enabled` 会清除覆盖（`GET /state` 的 `globalOverride` 可诊断）。
 - 路由（仅 loopback，方法白名单，≤64KB，统一 JSON 错误）：`GET /dsh-leader/api/state`、`PATCH /config`、`GET|PUT|DELETE /protocol`、`GET|POST /session`。
 - 设置页：`client.js` 手写、零构建，注册 `settings.section`（「Leader 合同」，order 40）；控件覆盖总开关、routeGate、并行优先、复用窗口、组大小、watchdog 阈值；合同文本预览/编辑/恢复出厂；子代理模型只读说明。
-- 版本：`0.2.0-beta.2`。
+- 版本：目标 `0.2.0`（正式版，非 beta）；本仓 `package.json` 当前为 `0.2.0-beta.2`，发布时置为 `0.2.0`。
 
 
 

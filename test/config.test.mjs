@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   DEFAULT_CONFIG,
   ROUTE_GATES,
+  ROUTE_MODEL_CHECKS,
   normalizeConfig,
 } from '../lib/config.js'
 
@@ -11,6 +12,7 @@ test('默认值与 PLAN §4.1 表格一致', () => {
     enabled: true,
     order: 8000,
     routeGate: 'audit',
+    routeModelCheck: 'audit',
     parallelFirst: false,
     sliceGroupSize: 5,
     maxActiveSubagents: 8,
@@ -29,6 +31,7 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     enabled: false,
     order: 9000,
     routeGate: 'enforce',
+    routeModelCheck: 'enforce',
     parallelFirst: true,
     sliceGroupSize: 3,
     maxActiveSubagents: 2,
@@ -43,6 +46,7 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     enabled: false,
     order: 9000,
     routeGate: 'enforce',
+    routeModelCheck: 'enforce',
     parallelFirst: true,
     sliceGroupSize: 3,
     maxActiveSubagents: 2,
@@ -67,6 +71,17 @@ test('routeGate 只接受 off/audit/enforce，其它回落 audit', () => {
   for (const bad of ['bogus', '', 1, null, true, ['enforce'], { gate: 'off' }]) {
     assert.equal(normalizeConfig({ routeGate: bad }).routeGate, 'audit', String(bad))
   }
+})
+
+test('routeModelCheck 只接受 off/audit/enforce，其它回落 audit', () => {
+  assert.equal(normalizeConfig({}).routeModelCheck, 'audit')
+  assert.equal(normalizeConfig({ routeModelCheck: 'off' }).routeModelCheck, 'off')
+  assert.equal(normalizeConfig({ routeModelCheck: ' AUDIT ' }).routeModelCheck, 'audit')
+  assert.equal(normalizeConfig({ routeModelCheck: 'Enforce' }).routeModelCheck, 'enforce')
+  for (const bad of ['bogus', '', 1, null, true, ['audit'], { mode: 'off' }]) {
+    assert.equal(normalizeConfig({ routeModelCheck: bad }).routeModelCheck, 'audit', String(bad))
+  }
+  assert.deepEqual([...ROUTE_MODEL_CHECKS], ['off', 'audit', 'enforce'])
 })
 
 test('正整数项：0/负数/小数/字符串/NaN 全部回落默认', () => {

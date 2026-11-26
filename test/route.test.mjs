@@ -158,6 +158,61 @@ test('字段重复声明与坏字段段', () => {
   assert.ok(r.errors.some((e) => e.includes('坏字段段')), r.errors.join(' / '))
 })
 
+test('可选 model/effort：缺失为 null，provider/model 与纯 model 都接受', () => {
+  const base = '[ROUTE] 形态=subagent｜理由=x｜写入范围=src/｜验收=ok'
+  const none = parseDispatchHeader(base)
+  assert.equal(none.ok, true)
+  assert.equal(none.route.model, null)
+  assert.equal(none.route.effort, null)
+
+  const full = parseDispatchHeader(base + '｜model=DeepSeek/V4.1｜effort=HIGH')
+  assert.equal(full.ok, true)
+  assert.deepEqual(full.errors, [])
+  assert.equal(full.route.model, 'DeepSeek/V4.1')
+  assert.equal(full.route.effort, 'high')
+
+  const bare = parseDispatchHeader(base + '｜Model=gpt-4o｜Effort=xhigh')
+  assert.equal(bare.ok, true)
+  assert.equal(bare.route.model, 'gpt-4o')
+  assert.equal(bare.route.effort, 'xhigh')
+})
+
+test('可选字段不影响必填校验；空值视同未声明', () => {
+  const empty = parseDispatchHeader(
+    '[ROUTE] 形态=subagent｜理由=x｜写入范围=src/｜验收=ok｜model=｜effort=',
+  )
+  assert.equal(empty.ok, true)
+  assert.equal(empty.route.model, null)
+  assert.equal(empty.route.effort, null)
+
+  const missing = parseDispatchHeader('[ROUTE] 形态=subagent｜理由=x｜model=a/b｜effort=high')
+  assert.equal(missing.ok, false)
+  assert.ok(missing.errors.some((e) => e.includes('写入范围')))
+  assert.equal(missing.route.model, 'a/b')
+  assert.equal(missing.route.effort, 'high')
+})
+
+test('effort 不硬校验枚举：未知值只 trim+小写，不报错', () => {
+  const spaced = parseDispatchHeader(
+    '[ROUTE] 形态=subagent｜理由=x｜写入范围=src/｜验收=ok｜effort=  超 级 高  ',
+  )
+  assert.equal(spaced.ok, true)
+  assert.deepEqual(spaced.errors, [])
+  assert.equal(spaced.route.effort, '超 级 高')
+
+  const odd = parseDispatchHeader(
+    '[ROUTE] 形态=subagent｜理由=x｜写入范围=src/｜验收=ok｜effort=HIGHEST',
+  )
+  assert.equal(odd.ok, true)
+  assert.equal(odd.route.effort, 'highest')
+
+  const blank = parseDispatchHeader(
+    '[ROUTE] 形态=subagent｜理由=x｜写入范围=src/｜验收=ok｜effort=   ',
+  )
+  assert.equal(blank.ok, true)
+  assert.equal(blank.route.effort, null)
+})
+
 test('空值字段视同缺字段', () => {
   const r = parseDispatchHeader('[ROUTE] 形态=subagent｜理由=｜写入范围=src/｜验收=ok')
   assert.equal(r.ok, false)
