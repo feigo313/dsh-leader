@@ -142,4 +142,12 @@
 
 audit.jsonl 验证时 35 条记录、<code>degraded</code> 0 条。
 
+### 9. beta2（设置页与本地 HTTP API）
+
+- 配置层：`$DSH_HOME/dsh-leader/config.json` > cordis 配置 > 出厂默认；mtime+size 热读，tmp+rename 原子写；`/leader on|off` 的运行期全局覆盖优先于该层，设置页 PATCH `enabled` 会清除覆盖（`GET /state` 的 `globalOverride` 可诊断）。
+- 路由（仅 loopback，方法白名单，≤64KB，统一 JSON 错误）：`GET /dsh-leader/api/state`、`PATCH /config`、`GET|PUT|DELETE /protocol`、`GET|POST /session`。
+- 设置页：`client.js` 手写、零构建，注册 `settings.section`（「Leader 合同」，order 40）；控件覆盖总开关、routeGate、并行优先、复用窗口、组大小、watchdog 阈值；合同文本预览/编辑/恢复出厂；子代理模型只读说明。
+- 版本：`0.2.0-beta.2`。
+
+
 

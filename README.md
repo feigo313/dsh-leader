@@ -2,7 +2,7 @@
 
 给 DeepSeek Harness 的根会话主代理注入一份「Leader 合同」：主代理只做大管家（统筹/派活/验收），复杂任务必须开子代理；子代理与嵌套会话不注入，避免套娃。
 
-v0.2（beta1）在注入之外增加两条可观测通道：事件记账与调用级派活审计。零依赖，只用 Node 内置模块，ESM，node >= 22。
+v0.2 在注入之外增加两条可观测通道（事件记账、调用级派活审计）与一套设置面（beta2：设置页 + 本地 HTTP API + 运行期配置层）。零依赖，只用 Node 内置模块，ESM，node >= 22。
 
 ## 通道（三条）
 
@@ -44,6 +44,10 @@ v0.2（beta1）在注入之外增加两条可观测通道：事件记账与调�
 
 非法值由 <code>normalizeConfig</code> 回落默认；未知键保留不报错。
 
+**运行期配置层（beta2）**：<code>$DSH_HOME/dsh-leader/config.json</code> 优先于 cordis 配置，再优先于出厂默认；按 mtime+size 热读，原子写（tmp+rename）。设置页改的就是这一层，删掉该文件即回到 cordis 配置。
+
+优先级细节：<code>/leader on|off</code> 在拿不到 session id 时会写**运行期全局覆盖**，它会压住 config.json；此后通过设置页改 <code>enabled</code> 会清除该覆盖并立即生效（<code>GET /state</code> 的 <code>globalOverride</code> 可诊断）。
+
 ## 命令
 
     /leader [status|show|on|off|close <agent>|reset]
@@ -59,6 +63,22 @@ v0.2（beta1）在注入之外增加两条可观测通道：事件记账与调�
 - <code>reset</code>：清本会话覆盖与切片登记；无 session id 时回到配置默认。
 
 命令通过 <code>ctx.inject(['commands'])</code> 可选注册；服务缺失时不注册、不报错。返回值遵循宿主 <code>CommandResult</code>（<code>{kind:'success'|'error', text}</code>）；任务书里的 <code>{kind:'text'}</code> 不是 dsh-commands 的契约，未知 kind 会在宿主边界抛 <code>TypeError</code>。
+
+## 设置页与 HTTP API（beta2）
+
+设置页注册在宿主 <code>settings.section</code>（标题「Leader 合同」），包含：状态卡（enabled / source / lines / order / sessionScoped / activeCount / 容量 / 审计计数）、总开关、routeGate 下拉、并行优先开关（明示费 token）、复用窗口 / 组大小 / watchdog 阈值、合同文本预览与编辑、恢复出厂、子代理模型只读说明。
+
+宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）：
+
+| 方法 | 路径 | 作用 |
+| --- | --- | --- |
+| GET | <code>/dsh-leader/api/state</code> | 当前生效状态与计数（含 <code>globalOverride</code>） |
+| PATCH | <code>/dsh-leader/api/config</code> | 部分配置写入；返回 <code>{ok, config, errors}</code>，允许部分生效 |
+| GET | <code>/dsh-leader/api/protocol</code> | 当前合同文本与来源（override/default） |
+| PUT | <code>/dsh-leader/api/protocol</code> | 写覆盖文件（写前 <code>.bak</code>） |
+| DELETE | <code>/dsh-leader/api/protocol</code> | 删覆盖文件，恢复出厂 |
+| GET | <code>/dsh-leader/api/session?sessionId=…</code> | 会话级开关状态 |
+| POST | <code>/dsh-leader/api/session</code> | 写会话级开关 |
 
 ## 文本来源
 
