@@ -126,3 +126,20 @@
 | 9 | <code>npm test</code> 全绿（65 旧测 + 新增） | CI / 本地 |
 | 10 | <code>/leader off</code> 后 enforce 放行；close 传 <code>stopActivity</code> 并区分活跃/未知；会话关闭与团队退役归档 | integration |
 
+### 8. 真机验证记录（2026-11-26，宿主重启后）
+
+| 项 | 证据 | 结果 |
+| --- | --- | --- |
+| 根会话注入 | 会话 <code>session-626bb321</code> 的 <code>system/message</code> 记录含「Leader 合同」×2 | 通过 |
+| 子代理不注入 | 子会话 <code>293bf366</code> / <code>88f2b6a1</code> 的 system 记录含合同 0 条 | 通过 |
+| 缺头 audit | <code>route-gate ok=false</code>（首行不是 [ROUTE] 头）后仍 <code>subagent-start</code> 放行 | 通过 |
+| 带头解析 | <code>dispatch ok=true form=subagent sliceCount=1 scopes=["tmp/live-slice-test"]</code> | 通过 |
+| 切片冲突 | 同 scope 第二单 <code>conflictCount=1</code>，<code>heldBy=live-slice-test</code> | 通过 |
+| 生命周期 | <code>subagent-start</code> / <code>subagent-end</code> 均落盘，含 <code>durationMs</code> 与 <code>stopReason</code> | 通过 |
+| 会话关闭归档 | 本机 <code>session-close</code> 触发 <code>archive</code>（mnemon 子会话） | 通过 |
+| 图标目视 | <code>package.json icon=assets/icon.svg</code> 已接；UI 显示待目视 | 待验 |
+| <code>/leader</code> 命令 | 工具侧无法调用 slash 命令，需在 UI 输入框手验 | 待手验 |
+
+audit.jsonl 验证时 35 条记录、<code>degraded</code> 0 条。
+
+

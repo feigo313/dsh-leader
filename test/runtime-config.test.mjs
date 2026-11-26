@@ -1,0 +1,263 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import {
+  CONFIG_FILE_VERSION,
+  createRuntimeConfig,
+  runtimeConfigPath,
+} from '../lib/runtime-config.js'
+import { DEFAULT_CONFIG, normalizeConfig } from '../lib/config.js'
+
+/** 每个用例独立目录；返回 dsh-leader/config.json 的完整路径。 */
+function tempConfigFile(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-leader-rc-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return join(dir, 'dsh-leader', 'config.json')
+}
+
+/** 直写补丁层，并把 mtime 推到未来，避免「同毫秒同尺寸」命中旧缓存。 */
+function writeLayer(file, layer) {
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify({ version: 1, config: layer }, null, 2) + '\n', 'utf8')
+  const future = new Date(Date.now() + 1_000 + Math.floor(Math.random() * 500_000))
+  utimesSync(file, future, future)
+}
+
+test('无文件时回落到 cordis 配置 + 出厂默认', (t) => {
+  const file = tempConfigFile(t)
+  const store = createRuntimeConfig({ baseConfig: { order: 9000 }, filePath: file })
+  const cfg = store.get()
+  assert.equal(cfg.order, 9000)
+  assert.equal(cfg.routeGate, 'audit')
+  assert.equal(cfg.enabled, true)
+  assert.equal(cfg.watchdog.silentMinutes, 10)
+  assert.equal(store.overridden(), false)
+  assert.deepEqual(normalizeConfig({ order: 9000 }), cfg)
+})
+
+test('优先级：文件 > cordis 配置 > 默认', (t) => {
+  const file = tempConfigFile(t)
+  writeLayer(file, { order: 1200, enabled: false })
+  const store = createRuntimeConfig({
+    baseConfig: { order: 9000, routeGate: 'enforce' },
+    filePath: file,
+  })
+  const cfg = store.get()
+  assert.equal(cfg.order, 1200) // 文件赢
+  assert.equal(cfg.enabled, false) // 文件赢
+  assert.equal(cfg.routeGate, 'enforce') // 文件没写，回到 cordis 配置
+  assert.equal(cfg.sliceGroupSize, DEFAULT_CONFIG.sliceGroupSize) // 两层都没有，出厂默认
+  assert.equal(store.overridden(), true)
+})
+
+test('热读：文件变化后 get() 立即看到新值（mtime+size 缓存失效）', (t) => {
+  const file = tempConfigFile(t)
+  writeLayer(file, { order: 1111 })
+  const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
+  assert.equal(store.get().order, 1111)
+
+  writeLayer(file, { order: 2222, parallelFirst: true })
+  const next = store.get()
+  assert.equal(next.order, 2222)
+  assert.equal(next.parallelFirst, true)
+})
+
+test('坏 JSON / 坏形状 fail-open 回落到 cordis 配置，且之后能正常重写', (t) => {
+  const file = tempConfigFile(t)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, '{ not json', 'utf8')
+  const store = createRuntimeConfig({ baseConfig: { order: 7000 }, filePath: file })
+  assert.equal(store.get().order, 7000)
+  assert.equal(store.overridden(), false)
+
+  writeFileSync(file, JSON.stringify([1, 2, 3]), 'utf8')
+  utimesSync(file, new Date(Date.now() + 5000), new Date(Date.now() + 5000))
+  assert.equal(store.get().order, 7000)
+
+  const result = store.patch({ order: 7100 })
+  assert.equal(result.ok, true)
+  assert.equal(store.get().order, 7100)
+})
+
+test('patch：原子写（tmp + rename），落盘结构与读回一致', (t) => {
+  const file = tempConfigFile(t)
+  const fixed = 1_800_000_000_000
+  const store = createRuntimeConfig({
+    baseConfig: { order: 8000 },
+    filePath: file,
+    now: () => fixed,
+  })
+  const result = store.patch({ order: 7777, parallelFirst: true })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.errors, [])
+  assert.equal(result.config.order, 7777)
+  assert.equal(result.config.parallelFirst, true)
+
+  // 目录里只剩正式文件：没有残留 tmp
+  assert.deepEqual(readdirSync(dirname(file)), ['config.json'])
+
+  const parsed = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(parsed.version, CONFIG_FILE_VERSION)
+  assert.equal(parsed.updatedAt, new Date(fixed).toISOString())
+  assert.equal(parsed.config.order, 7777)
+  assert.equal(parsed.config.parallelFirst, true)
+
+  // 新实例（无缓存）读回一致
+  const reloaded = createRuntimeConfig({ baseConfig: { order: 8000 }, filePath: file })
+  assert.equal(reloaded.get().order, 7777)
+  assert.equal(reloaded.get().parallelFirst, true)
+})
+
+test('patch：非法值/未知键不落盘，合法键照常生效（ok=false + errors）', (t) => {
+  const file = tempConfigFile(t)
+  const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
+  const result = store.patch({ order: 4321, sliceGroupSize: 0 })
+  assert.equal(result.ok, false)
+  assert.equal(result.config.order, 4321) // 合法值生效
+  assert.equal(result.config.sliceGroupSize, DEFAULT_CONFIG.sliceGroupSize) // 非法值回落
+  assert.equal(result.errors.length, 1)
+  assert.match(result.errors[0], /sliceGroupSize/)
+
+  const parsed = JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual(parsed.config, { order: 4321 }) // 非法值没有写进文件
+})
+
+test('patch：各键逐一校验（布尔/数字/枚举/未知键）', (t) => {
+  const file = tempConfigFile(t)
+  const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
+  const bad = store.patch({
+    enabled: 'no',
+    order: Number.NaN,
+    routeGate: 'bogus',
+    parallelFirst: 1,
+    sliceGroupSize: 1.5,
+    maxActiveSubagents: -1,
+    reuseWindowMinutes: -1,
+    auditLogMaxMB: 0,
+    watchdog: { enabled: 'yes', silentMinutes: -2 },
+    unknownKey: true,
+  })
+  assert.equal(bad.ok, false)
+  assert.equal(bad.errors.length, 11) // watchdog 的两个非法子键各报一条
+  for (const name of ['enabled', 'order', 'routeGate', 'parallelFirst', 'sliceGroupSize',
+    'maxActiveSubagents', 'reuseWindowMinutes', 'auditLogMaxMB', 'watchdog', 'unknownKey']) {
+    assert.ok(bad.errors.some((message) => message.includes(name)), '应报错：' + name)
+  }
+  // 全部非法 ⇒ 不写文件
+  assert.equal(store.overridden(), false)
+})
+
+test('patch：routeGate 归一化（trim + 小写）', (t) => {
+  const file = tempConfigFile(t)
+  const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
+  assert.equal(store.patch({ routeGate: ' ENFORCE ' }).ok, true)
+  assert.equal(store.get().routeGate, 'enforce')
+  assert.equal(store.patch({ routeGate: 'OFF' }).config.routeGate, 'off')
+})
+
+test('watchdog 逐子键合并，不整体覆盖其它层', (t) => {
+  const file = tempConfigFile(t)
+  const store = createRuntimeConfig({
+    baseConfig: { watchdog: { enabled: true, silentMinutes: 10 } },
+    filePath: file,
+  })
+  store.patch({ watchdog: { silentMinutes: 3 } })
+  assert.deepEqual(store.get().watchdog, { enabled: true, silentMinutes: 3 })
+
+  store.patch({ watchdog: { enabled: false } })
+  assert.deepEqual(store.get().watchdog, { enabled: false, silentMinutes: 3 })
+})
+
+test('patch：空补丁 ok=true 且不创建文件', (t) => {
+  const file = tempConfigFile(t)
+  const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
+  const result = store.patch({})
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.errors, [])
+  assert.equal(store.overridden(), false)
+  assert.equal(store.get().order, DEFAULT_CONFIG.order)
+})
+
+test('patch 非对象直接报错，不抛', (t) => {
+  const file = tempConfigFile(t)
+  const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
+  const result = store.patch(null)
+  assert.equal(result.ok, false)
+  assert.equal(result.errors.length, 1)
+  assert.equal(result.config.order, DEFAULT_CONFIG.order)
+})
+
+test('reset：删除补丁层，回到 cordis 配置', (t) => {
+  const file = tempConfigFile(t)
+  writeLayer(file, { order: 1234 })
+  const store = createRuntimeConfig({ baseConfig: { order: 9000 }, filePath: file })
+  assert.equal(store.get().order, 1234)
+
+  const result = store.reset()
+  assert.equal(result.ok, true)
+  assert.equal(result.removed, true)
+  assert.equal(store.get().order, 9000)
+  assert.equal(store.overridden(), false)
+
+  const again = store.reset()
+  assert.equal(again.ok, true)
+  assert.equal(again.removed, false)
+})
+
+test('subscribe：patch/reset 通知，取消后不再通知', (t) => {
+  const file = tempConfigFile(t)
+  const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
+  const seen = []
+  const unsubscribe = store.subscribe((cfg) => seen.push(cfg.order))
+  store.patch({ order: 3000 })
+  store.reset()
+  assert.deepEqual(seen, [3000, DEFAULT_CONFIG.order])
+
+  unsubscribe()
+  store.patch({ order: 4000 })
+  assert.deepEqual(seen, [3000, DEFAULT_CONFIG.order])
+})
+
+test('监听器抛错不影响 patch 结果', (t) => {
+  const file = tempConfigFile(t)
+  const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
+  store.subscribe(() => {
+    throw new Error('boom')
+  })
+  const result = store.patch({ order: 5000 })
+  assert.equal(result.ok, true)
+  assert.equal(store.get().order, 5000)
+})
+
+test('get() 返回全新对象，改它不污染下一次读取', (t) => {
+  const file = tempConfigFile(t)
+  const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
+  const first = store.get()
+  first.watchdog.enabled = false
+  first.order = -1
+  const second = store.get()
+  assert.equal(second.watchdog.enabled, true)
+  assert.equal(second.order, DEFAULT_CONFIG.order)
+})
+
+test('runtimeConfigPath 跟随 DSH_HOME', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-leader-home-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    rmSync(dir, { recursive: true, force: true })
+  })
+  assert.equal(runtimeConfigPath(), join(dir, 'dsh-leader', 'config.json'))
+})

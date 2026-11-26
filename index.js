@@ -6,6 +6,11 @@
  * 2. 事件观测：subagent/start|end 记账（0 token）；watchdog 自维护 unref 计时器。
  * 3. tools/pre-execute 调用级审计/软拒：读 exec.arguments.prompt 并解析 [ROUTE] 头；
  *    不改写参数、不摘工具、不冒充物理限制（PLAN §4.3 / §7）。
+ * 4. 宿主 HTTP API（beta2）：/dsh-leader/api/* 提供状态、运行期配置、协议文本、会话开关；
+ *    webServer 缺失时只跳过并记 degraded，不影响其余通道。
+ *
+ * 配置优先级（PLAN §4.1）：$DSH_HOME/dsh-leader/config.json（UI 写入，热读）
+ *  > cordis apply 传入的 config > DEFAULT_CONFIG；section 与 pre-execute 都读实时值。
  *
  * 红线：任何异常只记录（$DSH_HOME/dsh-leader/audit.jsonl 的 event:"degraded"）不抛；
  * apply 自身不得让宿主加载失败；软拒不等于物理限制。
@@ -16,6 +21,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { normalizeConfig } from './lib/config.js'
 import { auditLogPath, createAuditLog } from './lib/audit.js'
+import { createRuntimeConfig } from './lib/runtime-config.js'
+import { createHttpApi } from './lib/http-api.js'
 import { createSessionStore, dshHome } from './lib/session-state.js'
 import { parseDispatchHeader } from './lib/route.js'
 import { createScopeRegistry, normalizeScope, overlaps, PUBLIC_FILES } from './lib/slices.js'
@@ -77,15 +84,25 @@ function readCached(file) {
   }
 }
 
-/** 覆盖优先，出厂兜底；空文件视为未覆盖。 */
-export function protocolText() {
+/** 协议文本与来源：覆盖优先，出厂兜底；空文件视为未覆盖。 */
+export function protocolStatus() {
   try {
     const override = readCached(overridePath())
-    if (override) return override
-    return readCached(defaultProtocolPath)
+    if (override) return { text: override, source: 'override' }
+    return { text: readCached(defaultProtocolPath), source: 'default' }
   } catch {
-    return ''
+    return { text: '', source: 'default' }
   }
+}
+
+/** 覆盖优先，出厂兜底；空文件视为未覆盖。 */
+export function protocolText() {
+  return protocolStatus().text
+}
+
+/** PUT /protocol 写前备份路径。 */
+export function protocolBackupPath() {
+  return overridePath() + '.bak'
 }
 
 /**
@@ -222,14 +239,41 @@ function sliceDenyReason(conflicts) {
 /**
  * 创建一个 Leader 运行时（配置 + 会话状态 + 审计 + 切片登记 + 生命周期记账）。
  * 所有对外方法都自行兜底，不抛异常；测试可注入 now 固定时钟。
- * @param {{ ctx?: object, config?: object, now?: () => number }} [options]
+ * @param {{ ctx?: object, config?: object, now?: () => number,
+ *   configPath?: string, runtimeConfig?: object }} [options]
  */
 export function createLeaderRuntime(options = {}) {
-  const cfg = normalizeConfig(options.config)
   const clock = typeof options.now === 'function' ? options.now : Date.now
+  const initialConfig = normalizeConfig(options.config)
+  let runtimeConfig
+  try {
+    runtimeConfig = options.runtimeConfig ?? createRuntimeConfig({
+      baseConfig: initialConfig,
+      filePath: options.configPath,
+      now: clock,
+    })
+  } catch {
+    // 运行期配置自身起不来也不能让 apply 抛：退化成「只有 cordis 配置」的只读视图。
+    runtimeConfig = {
+      filePath: null,
+      get: () => initialConfig,
+      patch: () => ({ ok: false, config: initialConfig, errors: ['运行期配置初始化失败'] }),
+      reset: () => ({ ok: false, config: initialConfig, errors: ['运行期配置初始化失败'] }),
+      overridden: () => false,
+      subscribe: () => () => {},
+    }
+  }
+  /** 实时配置：每个调用点重新取（UI 写 config.json 后热生效，PLAN §4.1）。 */
+  const cfg = () => {
+    try {
+      return runtimeConfig.get()
+    } catch {
+      return initialConfig
+    }
+  }
   const registry = createScopeRegistry({ now: clock })
   const state = {
-    globalEnabled: cfg.enabled,
+    globalEnabled: cfg().enabled,
     globalTouched: false,
     activeCount: 0,
     dispatchCount: 0,
@@ -251,10 +295,25 @@ export function createLeaderRuntime(options = {}) {
   let audit = null
   let sessionStore = null
   let sessionStoreOk = false
+  let auditMaxMB = cfg().auditLogMaxMB
+
+  /** auditLogMaxMB 运行期可变：上限变化时重建无状态句柄（失败也不每轮重试）。 */
+  function ensureAuditLimit() {
+    const want = cfg().auditLogMaxMB
+    if (!(want > 0) || want === auditMaxMB) return
+    auditMaxMB = want
+    if (!audit) return
+    try {
+      audit = createAuditLog({ filePath: auditLogPath(), maxMB: want, now: clock })
+    } catch {
+      // 重建失败：沿用旧句柄继续记账
+    }
+  }
 
   function record(entry) {
     if (!audit) return
     try {
+      ensureAuditLimit()
       audit.append(isPlainObject(entry) ? entry : { value: entry })
     } catch {
       // 审计自身失败只能计数，不能再抛
@@ -275,7 +334,7 @@ export function createLeaderRuntime(options = {}) {
   }
 
   try {
-    audit = createAuditLog({ filePath: auditLogPath(), maxMB: cfg.auditLogMaxMB, now: clock })
+    audit = createAuditLog({ filePath: auditLogPath(), maxMB: auditMaxMB, now: clock })
   } catch (error) {
     audit = null
     degrade('audit-init', error)
@@ -286,15 +345,38 @@ export function createLeaderRuntime(options = {}) {
     state.watchdogAlarmed = false
   }
 
+  /**
+   * 全局开关：/leader on|off 显式改过就用运行期值，否则跟随实时配置。
+   * UI 通过 PATCH /config 显式改 enabled 会清掉这层运行期覆盖（见 syncGlobalEnabledPatch）。
+   */
+  function globalEnabled() {
+    return state.globalTouched ? state.globalEnabled : cfg().enabled
+  }
+
+  /** 当前全局开关是否被 /leader on|off 的运行期覆盖压住（HTTP /state 诊断字段）。 */
+  function globalOverridden() {
+    return state.globalTouched
+  }
+
   function effectiveEnabled(sessionId) {
+    const fallback = globalEnabled()
     if (sessionStoreOk && sessionId) {
       try {
-        return sessionStore.get(sessionId, state.globalEnabled)
+        return sessionStore.get(sessionId, fallback)
       } catch (error) {
         degrade('session-state-read', error, { session: sessionId })
       }
     }
-    return state.globalEnabled
+    return fallback
+  }
+
+  /** 是否有非空的 UI 配置补丁层（状态来源展示用）。 */
+  function configOverridden() {
+    try {
+      return runtimeConfig.overridden() === true
+    } catch {
+      return false
+    }
   }
 
   function hasSessionOverride(sessionId) {
@@ -309,13 +391,16 @@ export function createLeaderRuntime(options = {}) {
 
   function statusOf(sessionId, isRoot) {
     const enabled = effectiveEnabled(sessionId)
-    const source = hasSessionOverride(sessionId) || state.globalTouched ? 'override' : 'default'
+    const config = cfg()
+    const source = hasSessionOverride(sessionId) || state.globalTouched || configOverridden()
+      ? 'override'
+      : 'default'
     const text = enabled && isRoot === true ? protocolText() : ''
     return {
       enabled,
       source,
       lines: countLines(text),
-      order: cfg.order,
+      order: config.order,
       isRoot: isRoot === true,
       sessionScoped: Boolean(sessionId && sessionStoreOk),
       activeCount: state.activeCount,
@@ -378,10 +463,11 @@ export function createLeaderRuntime(options = {}) {
   /** 容量/波次（PLAN §4.5）：只读展示，不占槽位、不拦派活。 */
   function capacityPlan(sliceCount) {
     try {
+      const config = cfg()
       return planWaves({
         sliceCount,
-        groupSize: cfg.sliceGroupSize,
-        maxActive: cfg.maxActiveSubagents,
+        groupSize: config.sliceGroupSize,
+        maxActive: config.maxActiveSubagents,
         reserve: 2,
       })
     } catch (error) {
@@ -398,13 +484,14 @@ export function createLeaderRuntime(options = {}) {
 
   function renderStatus(sessionId, isRoot) {
     const json = statusOf(sessionId, isRoot)
+    const maxActive = cfg().maxActiveSubagents
     const sliceCount = sessionSliceCount(sessionId)
     const capacity = sliceCount === null ? null : capacityPlan(sliceCount)
     const capacityLine = sliceCount === null
-      ? '  容量：活跃 ' + json.activeCount + '/' + cfg.maxActiveSubagents
+      ? '  容量：活跃 ' + json.activeCount + '/' + maxActive
         + '；切片数 -；每波 -（reserve 2）'
       : capacity.fits
-        ? '  容量：活跃 ' + json.activeCount + '/' + cfg.maxActiveSubagents
+        ? '  容量：活跃 ' + json.activeCount + '/' + maxActive
           + '；切片数 ' + sliceCount
           + '；每波 ' + capacity.workersPerWave + ' worker + ' + capacity.verifiersPerWave
           + ' verifier（reserve 2）'
@@ -480,8 +567,9 @@ export function createLeaderRuntime(options = {}) {
   }
 
   function scheduleArchive(childId, runId) {
-    if (!cfg.archiveOnComplete) return
-    const minutes = Number(cfg.reuseWindowMinutes)
+    const config = cfg()
+    if (!config.archiveOnComplete) return
+    const minutes = Number(config.reuseWindowMinutes)
     const rawDelay = Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0
     const delay = Math.min(MAX_TIMER_MS, Math.max(0, Math.round(rawDelay)))
     const timer = setTimeout(() => {
@@ -625,7 +713,7 @@ export function createLeaderRuntime(options = {}) {
   async function postExecute(exec, result, next) {
     try {
       const tool = asString(exec?.name)
-      if (cfg.teamArchiveOnRetire && tool && tool.includes(TEAM_RETIRE_TOOL)
+      if (cfg().teamArchiveOnRetire && tool && tool.includes(TEAM_RETIRE_TOOL)
         && result?.isError === false) {
         const args = isPlainObject(exec.arguments) ? exec.arguments : {}
         const name = asString(args.name) ?? asString(args.agent) ?? asString(args.member)
@@ -653,12 +741,20 @@ export function createLeaderRuntime(options = {}) {
   }
 
   function startWatchdog() {
-    if (!cfg.watchdog.enabled || !(Number(cfg.watchdog.silentMinutes) > 0)) return () => {}
-    const silentMs = Number(cfg.watchdog.silentMinutes) * 60_000
-    const tickMs = Math.min(60_000, Math.max(1_000, Math.floor(silentMs / 2)))
+    // 阈值每个 tick 重新读：UI 改 watchdog.* 后无需重启（轮询粒度取创建时的值）。
+    const initialSilent = Number(cfg().watchdog?.silentMinutes)
+    const tickMs = Number.isFinite(initialSilent) && initialSilent > 0
+      ? Math.min(60_000, Math.max(1_000, Math.floor((initialSilent * 60_000) / 2)))
+      : 60_000
     const timer = setInterval(() => {
       try {
         if (state.disposed) return
+        const watchdog = cfg().watchdog
+        if (!watchdog?.enabled || !(Number(watchdog.silentMinutes) > 0)) {
+          state.watchdogAlarmed = false
+          return
+        }
+        const silentMs = Number(watchdog.silentMinutes) * 60_000
         if (state.activeCount <= 0) {
           state.watchdogAlarmed = false
           return
@@ -671,7 +767,7 @@ export function createLeaderRuntime(options = {}) {
           event: 'watchdog',
           kind: 'silent',
           activeCount: state.activeCount,
-          silentMinutes: cfg.watchdog.silentMinutes,
+          silentMinutes: watchdog.silentMinutes,
           idleMs,
         })
       } catch {
@@ -799,7 +895,8 @@ export function createLeaderRuntime(options = {}) {
       const sessionId = getSessionId(exec)
       // F1：合同关闭后彻底不管（连 audit 都不记）。
       if (!effectiveEnabled(sessionId)) return await passThrough()
-      if (cfg.routeGate === 'off') return await passThrough()
+      const gate = cfg().routeGate
+      if (gate === 'off') return await passThrough()
 
       touch()
       const turn = state.dispatchCount + 1
@@ -810,14 +907,14 @@ export function createLeaderRuntime(options = {}) {
       if (!parsed.ok) {
         record({
           event: 'route-gate',
-          gate: cfg.routeGate,
+          gate,
           tool,
           session: sessionId,
           turn,
           ok: false,
           errors: parsed.errors.slice(0, 8),
         })
-        if (cfg.routeGate === 'enforce') {
+        if (gate === 'enforce') {
           state.deniedCount += 1
           return { kind: 'deny', reason: denyReason(parsed.errors) }
         }
@@ -828,7 +925,7 @@ export function createLeaderRuntime(options = {}) {
       const declarations = collectDeclarations(parsed, turn)
       state.lastSliceCount.set(sessionKeyOf(sessionId), parsed.slices.length || declarations.length)
 
-      if (cfg.routeGate === 'audit') {
+      if (gate === 'audit') {
         // audit 不阻断：能登记就登记（与 enforce 共用声明表），冲突只记账。
         const results = registerDeclarations(declarations, sessionId, turn)
         const conflicts = results.flatMap((result) => result.conflicts ?? [])
@@ -937,12 +1034,12 @@ export function createLeaderRuntime(options = {}) {
             registry.clearSession(sessionId)
             state.lastSliceCount.delete(sessionKeyOf(sessionId))
           } else {
-            state.globalEnabled = cfg.enabled
+            state.globalEnabled = cfg().enabled
             state.globalTouched = false
             registry.clearSession(DEFAULT_SESSION_KEY)
             state.lastSliceCount.delete(DEFAULT_SESSION_KEY)
           }
-          return success('已重置 Leader 合同开关与切片登记（回到默认值 enabled=' + cfg.enabled + '）。')
+          return success('已重置 Leader 合同开关与切片登记（回到默认值 enabled=' + cfg().enabled + '）。')
         }
         default:
           return failure('未知子命令「' + verb + '」。用法：/leader [status|show|on|off|close <agent>|reset]')
@@ -994,8 +1091,96 @@ export function createLeaderRuntime(options = {}) {
     state.timers.clear()
   }
 
+  function patchConfig(partial) {
+    let result
+    try {
+      result = runtimeConfig.patch(partial)
+    } catch (error) {
+      degrade('config-patch', error)
+      return { ok: false, config: cfg(), errors: ['写入运行期配置失败：' + renderError(error)] }
+    }
+    syncGlobalEnabledPatch(partial, result)
+    return result
+  }
+
+  /**
+   * UI 显式 PATCH enabled：写盘成功后清掉 /leader on|off 的运行期覆盖。
+   * 不清的话 globalEnabled() 会一直返回旧覆盖值，用户点了开关「没反应」。
+   * 只认合法的布尔 enabled；写入失败或值没真正生效时保持覆盖不动。
+   */
+  function syncGlobalEnabledPatch(partial, result) {
+    if (!isPlainObject(partial) || !Object.prototype.hasOwnProperty.call(partial, 'enabled')) return
+    if (typeof partial.enabled !== 'boolean') return
+    if (!isPlainObject(result)) return
+    const errors = Array.isArray(result.errors) ? result.errors : []
+    if (errors.some((message) => typeof message === 'string' && message.includes('写入'))) return
+    if (isPlainObject(result.config) && result.config.enabled !== partial.enabled) return
+    state.globalTouched = false
+    state.globalEnabled = partial.enabled
+  }
+
+  function resetConfig() {
+    try {
+      return runtimeConfig.reset()
+    } catch (error) {
+      degrade('config-reset', error)
+      return { ok: false, config: cfg(), errors: ['重置运行期配置失败：' + renderError(error)] }
+    }
+  }
+
+  function subscribe(listener) {
+    try {
+      return runtimeConfig.subscribe(listener)
+    } catch {
+      return () => {}
+    }
+  }
+
+  function sessionEnabled(sessionId) {
+    return effectiveEnabled(sessionId)
+  }
+
+  function sessionOverridden(sessionId) {
+    return hasSessionOverride(sessionId)
+  }
+
+  /** 会话状态存储是否可用（HTTP /state 的 sessionScoped 口径，不依赖具体 sessionId）。 */
+  function sessionStateAvailable() {
+    return sessionStoreOk && Boolean(sessionStore)
+  }
+
+  /** HTTP API 的会话级写入：失败不悄悄退回全局开关，而是如实报错。 */
+  function setSessionState(sessionId, enabled) {
+    if (!sessionStoreOk || !sessionStore) {
+      return { ok: false, code: 'unavailable', reason: '会话状态存储不可用' }
+    }
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+      return { ok: false, code: 'invalid', reason: 'sessionId 非法' }
+    }
+    try {
+      const written = sessionStore.set(sessionId, enabled === true)
+      return written
+        ? { ok: true }
+        : { ok: false, code: 'write_failed', reason: '会话状态写入失败（目录不可写？）' }
+    } catch (error) {
+      degrade('session-state-write', error, { session: sessionId })
+      return { ok: false, code: 'write_failed', reason: renderError(error) }
+    }
+  }
+
   return {
-    config: cfg,
+    get config() {
+      return cfg()
+    },
+    runtimeConfig,
+    patchConfig,
+    resetConfig,
+    subscribe,
+    sessionEnabled,
+    sessionOverridden,
+    sessionStateAvailable,
+    setSessionState,
+    globalOverridden,
     text,
     status: statusOf,
     runCommand,
@@ -1017,6 +1202,7 @@ export function createLeaderRuntime(options = {}) {
     paths: {
       audit: audit?.filePath ?? null,
       sessionState: sessionStore?.filePath ?? null,
+      config: runtimeConfig.filePath ?? null,
     },
   }
 }
@@ -1075,15 +1261,23 @@ function createFallbackRuntime(config) {
       globalTouched: false,
     }),
     readAudit: () => [],
+    patchConfig: () => ({ ok: false, config: cfg, errors: ['运行期初始化失败'] }),
+    resetConfig: () => ({ ok: false, config: cfg, errors: ['运行期初始化失败'] }),
+    subscribe: () => () => {},
+    sessionEnabled: () => false,
+    sessionOverridden: () => false,
+    sessionStateAvailable: () => false,
+    setSessionState: () => ({ ok: false, code: 'unavailable', reason: '运行期初始化失败' }),
+    globalOverridden: () => false,
     degrade: () => {},
     dispose: () => {},
-    paths: { audit: null, sessionState: null },
+    paths: { audit: null, sessionState: null, config: null },
   }
 }
 
 /**
  * 插件入口：注册 section，并可选接入 /leader 命令、pre-execute 门禁、
- * subagent 生命周期、workspaceRegistry 归档、watchdog。全部 fail-open。
+ * subagent 生命周期、workspaceRegistry 归档、watchdog 与宿主 HTTP API。全部 fail-open。
  * @param {object} ctx cordis 上下文。
  * @param {object} [config] cordis.patch.yml 的插件配置。
  * @returns {ReturnType<typeof createLeaderRuntime>} 运行期（便于测试与状态断言）。
@@ -1111,15 +1305,75 @@ export function apply(ctx, config = {}) {
     if (!ctx || typeof ctx.effect !== 'function' || typeof ctx.systemPrompt?.section !== 'function') {
       throw new Error('systemPrompt 服务不可用')
     }
-    ctx.effect(
-      () => ctx.systemPrompt.section({
-        name: SECTION_NAME,
-        order: runtime.config.order,
-        interpolate: false,
-        text: runtime.text,
-      }),
-      'dsh-leader: root-session protocol section',
-    )
+    ctx.effect(() => {
+      let disposeSection = null
+      let lastOrder = null
+      // order 读实时配置：UI 改 order 后重挂一次 section（文本回调本来就是实时的）。
+      const mountSection = () => {
+        const order = runtime.config.order
+        if (disposeSection) {
+          try {
+            disposeSection()
+          } catch {
+            // 旧注册注销失败不影响新注册
+          }
+          disposeSection = null
+        }
+        lastOrder = order
+        disposeSection = ctx.systemPrompt.section({
+          name: SECTION_NAME,
+          order,
+          interpolate: false,
+          text: runtime.text,
+        })
+      }
+      mountSection()
+      const unsubscribe = runtime.subscribe(() => {
+        if (runtime.config.order === lastOrder) return
+        try {
+          mountSection()
+        } catch {
+          // 重挂失败保留旧 section，绝不把异常抛进配置写入链路
+        }
+      })
+      return () => {
+        unsubscribe()
+        if (disposeSection) {
+          try {
+            disposeSection()
+          } catch {
+            // 卸载失败不影响其余清理
+          }
+          disposeSection = null
+        }
+      }
+    }, 'dsh-leader: root-session protocol section')
+  })
+
+  safely('http-api', () => {
+    const api = createHttpApi({
+      runtime,
+      protocol: {
+        read: protocolStatus,
+        path: () => overridePath(),
+        backupPath: () => protocolBackupPath(),
+      },
+    })
+    runtime.httpApi = api
+    const mount = (host) => {
+      const webServer = host && (host.webServer
+        || (typeof host.get === 'function' ? host.get('webServer') : undefined))
+      if (!webServer || typeof webServer.register !== 'function') {
+        runtime.degrade('http-api', new Error('webServer 服务不可用，宿主 HTTP API 已跳过'))
+        return
+      }
+      const register = () => webServer.register(api.route)
+      if (typeof host.effect === 'function') host.effect(register, 'dsh-leader: http api')
+      else register()
+    }
+    // apply 期 webServer 往往还没就绪：优先 inject，桩 ctx 没有 inject 时直接尝试。
+    if (typeof ctx?.inject === 'function') ctx.inject(['webServer'], mount)
+    else mount(ctx)
   })
 
   safely('commands', () => {

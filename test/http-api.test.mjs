@@ -1,0 +1,576 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { createServer } from 'node:http'
+import { apply } from '../index.js'
+
+const PREFIX = '/dsh-leader/api'
+
+/** 每个用例独立 $DSH_HOME，避免 audit / 会话状态 / 配置串档。 */
+function tempHome(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-leader-http-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return dir
+}
+
+/**
+ * 最小 stub ctx：webServer.register 捕获路由，systemPrompt.section 记录每次注册。
+ * options.webServer=false 模拟服务缺失；options.inject=false 模拟没有服务发现。
+ */
+function harness(t, options = {}) {
+  const home = tempHome(t)
+  const routes = []
+  const sections = []
+  const handlers = new Map()
+  const ctx = {
+    effect: (fn) => {
+      const disposer = fn()
+      return typeof disposer === 'function' ? disposer : () => {}
+    },
+    systemPrompt: {
+      section: (section) => {
+        sections.push(section)
+        return () => {}
+      },
+    },
+    on: (event, handler) => {
+      handlers.set(event, handler)
+      return () => {}
+    },
+  }
+  if (options.webServer !== false) {
+    ctx.webServer = {
+      register: (route) => {
+        routes.push(route)
+        return () => {}
+      },
+    }
+  }
+  if (options.inject !== false) {
+    ctx.inject = (deps, callback) => {
+      const ready = deps.every((dep) => ctx[dep] !== undefined && ctx[dep] !== null)
+      if (ready) callback(ctx)
+      return () => {}
+    }
+  }
+  const runtime = apply(ctx, options.config ?? {})
+  t.after(() => runtime.dispose())
+  return { home, ctx, routes, sections, handlers, runtime }
+}
+
+/** Node 请求桩：Readable 负责 data/end，附加 method/url/socket。 */
+function makeRequest({
+  method = 'GET',
+  url = '/',
+  body,
+  remoteAddress = '127.0.0.1',
+} = {}) {
+  const chunks = body === undefined
+    ? []
+    : [Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body), 'utf8')]
+  const req = Readable.from(chunks)
+  req.method = method
+  req.url = url
+  req.headers = {}
+  req.socket = remoteAddress === null ? {} : { remoteAddress }
+  return req
+}
+
+/** 响应桩：记录 status/headers/body，模拟 writeHead + end。 */
+function makeResponse() {
+  const res = {
+    statusCode: 0,
+    headers: Object.create(null),
+    body: '',
+    headersSent: false,
+    writableEnded: false,
+  }
+  res.writeHead = (code, headers) => {
+    res.statusCode = code
+    res.headersSent = true
+    Object.assign(res.headers, headers ?? {})
+  }
+  res.end = (text) => {
+    if (typeof text === 'string') res.body += text
+    res.writableEnded = true
+  }
+  return res
+}
+
+async function call(route, options = {}) {
+  const req = makeRequest(options)
+  const res = makeResponse()
+  await route.handler(req, res)
+  let json = null
+  try {
+    json = JSON.parse(res.body)
+  } catch {
+    json = null
+  }
+  assert.notEqual(res.statusCode, 0, 'handler 必须写响应：' + res.body)
+  assert.match(String(res.headers['content-type'] ?? ''), /application\/json/)
+  return { status: res.statusCode, headers: res.headers, body: res.body, json }
+}
+
+function prefixRoute(routes) {
+  assert.equal(routes.length, 1, '应只挂一条 HTTP 路由')
+  const route = routes[0]
+  assert.equal(route.kind, 'prefix')
+  assert.equal(route.path, PREFIX)
+  assert.equal(typeof route.handler, 'function')
+  return route
+}
+
+const api = (sub) => PREFIX + sub
+
+test('注册形态：prefix 路由挂在 /dsh-leader/api', (t) => {
+  const h = harness(t)
+  prefixRoute(h.routes)
+})
+
+test('GET /state：默认状态是完整可断言对象', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const { status, json } = await call(route, { url: api('/state') })
+  assert.equal(status, 200)
+  assert.equal(json.enabled, true)
+  assert.equal(json.source, 'default')
+  assert.equal(json.globalOverride, false)
+  assert.ok(json.lines > 0)
+  assert.equal(json.order, 8000)
+  assert.equal(json.sessionScoped, true)
+  assert.equal(json.activeCount, 0)
+  assert.equal(json.routeGate, 'audit')
+  assert.equal(json.parallelFirst, false)
+  assert.equal(json.reuseWindowMinutes, 15)
+  assert.equal(json.sliceGroupSize, 5)
+  assert.equal(json.maxActiveSubagents, 8)
+  assert.deepEqual(json.watchdog, { enabled: true, silentMinutes: 10 })
+  assert.equal(json.auditLogMaxMB, 5)
+  assert.equal(json.auditCounts.entries, h.runtime.readAudit().length)
+  assert.equal(typeof json.auditCounts.byEvent, 'object')
+})
+
+test('auditCounts 随日志增长刷新（mtime+size 缓存会失效）', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const before = await call(route, { url: api('/state') })
+  const entries = before.json.auditCounts.entries
+
+  h.runtime.degrade('test-probe', new Error('boom'))
+  const after = await call(route, { url: api('/state') })
+  assert.equal(after.json.auditCounts.entries, entries + 1)
+  assert.equal(after.json.auditCounts.byEvent.degraded, (before.json.auditCounts.byEvent.degraded ?? 0) + 1)
+})
+
+test('loopback 判定照 reload-buttons：127./::1/::ffff:127. 放行', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  for (const remoteAddress of ['127.0.0.1', '127.9.8.7', '::1', '::ffff:127.0.0.1']) {
+    const { status } = await call(route, { url: api('/state'), remoteAddress })
+    assert.equal(status, 200, remoteAddress + ' 应放行')
+  }
+})
+
+test('非 loopback 一律 403；缺失 socket 也 403', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  for (const remoteAddress of ['10.0.0.5', '192.168.1.9', '::ffff:10.0.0.5', null]) {
+    const { status, json } = await call(route, { url: api('/state'), remoteAddress })
+    assert.equal(status, 403)
+    assert.equal(json.ok, false)
+    assert.equal(json.error.code, 'forbidden')
+  }
+})
+
+test('403 先于读体：非本机 + 超大请求体仍是 403', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const { status } = await call(route, {
+    method: 'PATCH',
+    url: api('/config'),
+    remoteAddress: '10.0.0.5',
+    body: 'x'.repeat(70 * 1024),
+  })
+  assert.equal(status, 403)
+})
+
+test('404：未知子路径与裸前缀都返回 JSON 错误', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  for (const url of [api('/nope'), PREFIX, '/elsewhere']) {
+    const { status, json } = await call(route, { url })
+    assert.equal(status, 404, url)
+    assert.equal(json.error.code, 'not_found')
+  }
+})
+
+test('405：路径存在但方法不在白名单', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const cases = [
+    { method: 'POST', url: api('/state') },
+    { method: 'GET', url: api('/config') },
+    { method: 'PATCH', url: api('/protocol') },
+    { method: 'DELETE', url: api('/session') },
+  ]
+  for (const item of cases) {
+    const { status, headers, json } = await call(route, item)
+    assert.equal(status, 405, item.method + ' ' + item.url)
+    assert.equal(json.error.code, 'method_not_allowed')
+    assert.ok(String(headers.allow ?? '').length > 0)
+  }
+})
+
+test('PATCH /config：合法补丁 200，且 /state、section 实时生效', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  assert.equal(h.sections.length, 1)
+  assert.equal(h.sections[0].order, 8000)
+
+  const patched = await call(route, {
+    method: 'PATCH',
+    url: api('/config'),
+    body: { order: 9100, parallelFirst: true, routeGate: 'enforce' },
+  })
+  assert.equal(patched.status, 200)
+  assert.equal(patched.json.ok, true)
+  assert.deepEqual(patched.json.errors, [])
+  assert.equal(patched.json.config.order, 9100)
+
+  const state = await call(route, { url: api('/state') })
+  assert.equal(state.json.order, 9100)
+  assert.equal(state.json.parallelFirst, true)
+  assert.equal(state.json.routeGate, 'enforce')
+  assert.equal(state.json.source, 'override')
+
+  // order 变化触发 section 重挂（只挂一次新的）
+  assert.equal(h.sections.length, 2)
+  assert.equal(h.sections[1].order, 9100)
+
+  assert.ok(existsSync(join(h.home, 'dsh-leader', 'config.json')))
+})
+
+test('PATCH /config：enabled=false 实时改变注入（section 文本走实时值）', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  assert.ok(h.runtime.text({}).includes('Leader 合同'))
+
+  const off = await call(route, { method: 'PATCH', url: api('/config'), body: { enabled: false } })
+  assert.equal(off.status, 200)
+  assert.equal(h.runtime.text({}), '')
+  const state = await call(route, { url: api('/state') })
+  assert.equal(state.json.enabled, false)
+
+  await call(route, { method: 'PATCH', url: api('/config'), body: { enabled: true } })
+  assert.ok(h.runtime.text({}).includes('Leader 合同'))
+})
+
+test('优先级修复：/leader off 后 PATCH enabled 立刻生效并清掉运行期覆盖', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+
+  const off = await h.runtime.runCommand({ rawInput: 'off', agent: {} })
+  assert.equal(off.kind, 'success')
+  assert.equal(h.runtime.stats().globalTouched, true)
+
+  const before = await call(route, { url: api('/state') })
+  assert.equal(before.json.enabled, false)
+  assert.equal(before.json.globalOverride, true)
+
+  const patched = await call(route, {
+    method: 'PATCH',
+    url: api('/config'),
+    body: { enabled: true },
+  })
+  assert.equal(patched.status, 200)
+  assert.equal(patched.json.ok, true)
+  assert.equal(patched.json.config.enabled, true)
+
+  const after = await call(route, { url: api('/state') })
+  assert.equal(after.json.enabled, true) // 用户点了开关必须立刻有反应
+  assert.equal(after.json.globalOverride, false)
+  assert.equal(h.runtime.stats().globalTouched, false)
+  assert.ok(h.runtime.text({}).includes('Leader 合同'))
+})
+
+test('优先级修复：PATCH enabled 非法时不动运行期覆盖', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  await h.runtime.runCommand({ rawInput: 'off', agent: {} })
+
+  const bad = await call(route, {
+    method: 'PATCH',
+    url: api('/config'),
+    body: { enabled: 'yes' },
+  })
+  assert.equal(bad.status, 400)
+  assert.equal(bad.json.ok, false)
+
+  const state = await call(route, { url: api('/state') })
+  assert.equal(state.json.enabled, false)
+  assert.equal(state.json.globalOverride, true)
+  assert.equal(h.runtime.stats().globalTouched, true)
+})
+
+test('优先级修复：覆盖为 on 时 PATCH enabled=false 同样立刻生效', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  await h.runtime.runCommand({ rawInput: 'on', agent: {} })
+  assert.equal(h.runtime.stats().globalTouched, true)
+
+  const patched = await call(route, {
+    method: 'PATCH',
+    url: api('/config'),
+    body: { enabled: false },
+  })
+  assert.equal(patched.status, 200)
+  const state = await call(route, { url: api('/state') })
+  assert.equal(state.json.enabled, false)
+  assert.equal(state.json.globalOverride, false)
+  assert.equal(h.runtime.text({}), '')
+})
+
+test('PATCH /config：非法值 400，合法键仍生效', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const bad = await call(route, {
+    method: 'PATCH',
+    url: api('/config'),
+    body: { order: 4200, sliceGroupSize: 0 },
+  })
+  assert.equal(bad.status, 400)
+  assert.equal(bad.json.ok, false)
+  assert.equal(bad.json.config.order, 4200)
+  assert.equal(bad.json.config.sliceGroupSize, 5)
+  assert.equal(bad.json.errors.length, 1)
+
+  const unknown = await call(route, { method: 'PATCH', url: api('/config'), body: { nope: 1 } })
+  assert.equal(unknown.status, 400)
+  assert.ok(unknown.json.errors[0].includes('nope'))
+})
+
+test('PATCH /config：坏 JSON 与超大请求体都 400', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+
+  const invalid = await call(route, { method: 'PATCH', url: api('/config'), body: 'not json' })
+  assert.equal(invalid.status, 400)
+  assert.equal(invalid.json.error.code, 'invalid_json')
+
+  const oversized = await call(route, {
+    method: 'PATCH',
+    url: api('/config'),
+    body: JSON.stringify({ order: 1, pad: 'x'.repeat(70 * 1024) }),
+  })
+  assert.equal(oversized.status, 400)
+  assert.equal(oversized.json.error.code, 'body_too_large')
+
+  const empty = await call(route, { method: 'PATCH', url: api('/config'), body: '' })
+  assert.equal(empty.status, 400)
+  assert.equal(empty.json.error.code, 'invalid_body')
+})
+
+test('GET /protocol：默认源与文本', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const { status, json } = await call(route, { url: api('/protocol') })
+  assert.equal(status, 200)
+  assert.equal(json.source, 'default')
+  assert.ok(json.text.includes('Leader 合同'))
+})
+
+test('PUT /protocol：写覆盖文件（写前备份）+ GET 返回 override；DELETE 恢复出厂', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+
+  const first = await call(route, {
+    method: 'PUT',
+    url: api('/protocol'),
+    body: { text: '# 覆盖协议 A\n[ROUTE] 测试' },
+  })
+  assert.equal(first.status, 200)
+  assert.equal(first.json.ok, true)
+  assert.equal(first.json.lines, 2)
+
+  const overridePath = join(h.home, 'dsh-leader', 'protocol.md')
+  assert.ok(existsSync(overridePath))
+  assert.match(readFileSync(overridePath, 'utf8'), /覆盖协议 A/)
+
+  const read = await call(route, { url: api('/protocol') })
+  assert.equal(read.json.source, 'override')
+  assert.ok(read.json.text.includes('覆盖协议 A'))
+
+  const second = await call(route, {
+    method: 'PUT',
+    url: api('/protocol'),
+    body: { text: '# 覆盖协议 B\n第二行\n第三行' },
+  })
+  assert.equal(second.status, 200)
+  assert.equal(second.json.lines, 3)
+  const backup = readFileSync(overridePath + '.bak', 'utf8')
+  assert.match(backup, /覆盖协议 A/) // 备份的是上一版
+
+  const removed = await call(route, { method: 'DELETE', url: api('/protocol') })
+  assert.equal(removed.status, 200)
+  assert.equal(removed.json.removed, true)
+  assert.equal(existsSync(overridePath), false)
+
+  const back = await call(route, { url: api('/protocol') })
+  assert.equal(back.json.source, 'default')
+
+  const again = await call(route, { method: 'DELETE', url: api('/protocol') })
+  assert.equal(again.json.removed, false)
+})
+
+test('PUT /protocol：缺 text / 非字符串 / 空文本都 400', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const cases = [
+    { body: {}, code: 'invalid_text' },
+    { body: { text: 123 }, code: 'invalid_text' },
+    { body: { text: '   ' }, code: 'empty_text' },
+  ]
+  for (const item of cases) {
+    const { status, json } = await call(route, { method: 'PUT', url: api('/protocol'), body: item.body })
+    assert.equal(status, 400)
+    assert.equal(json.error.code, item.code)
+  }
+})
+
+test('GET/POST /session：会话级读写与状态文件', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+
+  const initial = await call(route, { url: api('/session?sessionId=s-a') })
+  assert.equal(initial.status, 200)
+  assert.deepEqual(initial.json, { enabled: true, overridden: false })
+
+  const written = await call(route, {
+    method: 'POST',
+    url: api('/session'),
+    body: { sessionId: 's-a', enabled: false },
+  })
+  assert.equal(written.status, 200)
+  assert.equal(written.json.ok, true)
+
+  const after = await call(route, { url: api('/session?sessionId=s-a') })
+  assert.deepEqual(after.json, { enabled: false, overridden: true })
+
+  // 其它会话不受影响
+  const other = await call(route, { url: api('/session?sessionId=s-b') })
+  assert.deepEqual(other.json, { enabled: true, overridden: false })
+
+  // 注入侧同样实时生效
+  assert.equal(h.runtime.text({ agent: { id: 's-a' } }), '')
+  assert.ok(h.runtime.text({ agent: { id: 's-b' } }).includes('Leader 合同'))
+
+  const stateFile = JSON.parse(readFileSync(join(h.home, 'dsh-leader', 'session-state.json'), 'utf8'))
+  assert.equal(stateFile.sessions['s-a'].enabled, false)
+})
+
+test('GET/POST /session：参数缺失或类型错都 400', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const cases = [
+    { method: 'GET', url: api('/session'), code: 'invalid_session_id' },
+    { method: 'GET', url: api('/session?sessionId=%20'), code: 'invalid_session_id' },
+    { method: 'POST', url: api('/session'), body: {}, code: 'invalid_session_id' },
+    { method: 'POST', url: api('/session'), body: { sessionId: 's1' }, code: 'invalid_enabled' },
+    {
+      method: 'POST',
+      url: api('/session'),
+      body: { sessionId: 's1', enabled: 'yes' },
+      code: 'invalid_enabled',
+    },
+  ]
+  for (const item of cases) {
+    const { status, json } = await call(route, item)
+    assert.equal(status, 400, JSON.stringify(item))
+    assert.equal(json.error.code, item.code)
+  }
+})
+
+test('pre-execute 读实时 routeGate：audit → enforce → off', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const exec = { name: 'subagent', arguments: { prompt: '没有 ROUTE 头的派活' } }
+  let allowed = 0
+  const next = async () => {
+    allowed += 1
+    return { kind: 'allow' }
+  }
+
+  assert.equal((await h.runtime.preExecute(exec, next)).kind, 'allow') // 默认 audit
+
+  await call(route, { method: 'PATCH', url: api('/config'), body: { routeGate: 'enforce' } })
+  const denied = await h.runtime.preExecute(exec, next)
+  assert.equal(denied.kind, 'deny')
+
+  const allowedBefore = allowed
+  await call(route, { method: 'PATCH', url: api('/config'), body: { routeGate: 'off' } })
+  assert.equal((await h.runtime.preExecute(exec, next)).kind, 'allow')
+  assert.equal(allowed, allowedBefore + 1)
+})
+
+test('真实 HTTP 冒烟：200/404/400 与 64KB 上限（loopback 全链路）', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const server = createServer((req, res) => {
+    void route.handler(req, res)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise((resolve) => {
+    server.closeAllConnections?.()
+    server.close(() => resolve())
+  }))
+  const { port } = server.address()
+  const base = 'http://127.0.0.1:' + port
+  const jsonHeaders = { 'content-type': 'application/json' }
+
+  const state = await fetch(base + api('/state'))
+  assert.equal(state.status, 200)
+  assert.equal((await state.json()).enabled, true)
+
+  const missing = await fetch(base + api('/nope'))
+  assert.equal(missing.status, 404)
+
+  const invalid = await fetch(base + api('/config'), {
+    method: 'PATCH',
+    headers: jsonHeaders,
+    body: '{bad json',
+  })
+  assert.equal(invalid.status, 400)
+
+  const patched = await fetch(base + api('/config'), {
+    method: 'PATCH',
+    headers: jsonHeaders,
+    body: JSON.stringify({ order: 6200 }),
+  })
+  assert.equal(patched.status, 200)
+  assert.equal((await patched.json()).config.order, 6200)
+
+  const oversized = await fetch(base + api('/config'), {
+    method: 'PATCH',
+    headers: jsonHeaders,
+    body: JSON.stringify({ order: 1, pad: 'x'.repeat(70 * 1024) }),
+  })
+  assert.equal(oversized.status, 400)
+})
+
+test('webServer 缺失：跳过路由并记 degraded（不抛）', (t) => {
+  const h = harness(t, { webServer: false, inject: false })
+  assert.equal(h.routes.length, 0)
+  const degraded = h.runtime.readAudit().filter((row) => row.event === 'degraded' && row.where === 'http-api')
+  assert.equal(degraded.length, 1)
+  assert.match(degraded[0].message, /webServer/)
+})
