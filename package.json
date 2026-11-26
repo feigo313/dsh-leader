@@ -1,0 +1,33 @@
+{
+  "name": "dsh-leader",
+  "version": "0.1.0",
+  "description": "Root-session leader contract for DeepSeek Harness: orchestrate, delegate to subagents, audit.",
+  "type": "module",
+  "main": "index.js",
+  "license": "MIT",
+  "author": "MYCAIGC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/feigo313/dsh-leader.git"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "protocol.default.md",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

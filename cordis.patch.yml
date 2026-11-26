@@ -1,0 +1,6 @@
+- insert:
+    - id: dsh-leader
+      name: dsh-leader
+      config:
+        enabled: true
+        order: 8000
