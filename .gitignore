@@ -1,0 +1,5 @@
+# 本地产物 / 索引，不入库
+node_modules/
+asar_index.pkl
+*.tmp
+asgrep.py

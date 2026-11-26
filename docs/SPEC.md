@@ -40,3 +40,89 @@
 
 - 单元测试：根会话注入、子代理/嵌套跳过、开关、order。
 - 集成：宿主加载后，根会话 system prompt 应出现「Leader 合同」；子代理不应出现。
+
+## v0.2（beta1）
+
+> 依据 [`docs/PLAN-v0.2.md`](PLAN-v0.2.md)（rev3）。beta1 只做 host-only 面：注入 + 事件观测 + <code>tools/pre-execute</code> 调用级审计/软拒。beta2（模型菜单行、设置卡、文本编辑）未实现。
+
+### 1. 配置面（PLAN §4.1）
+
+| 配置 | 默认 | 生效点 |
+| --- | --- | --- |
+| <code>enabled</code> | <code>true</code> | 注入总开关；可被会话级状态或运行期全局值覆盖 |
+| <code>order</code> | <code>8000</code> | section 顺序 |
+| <code>routeGate</code> | <code>audit</code> | <code>off</code> 不解析 / <code>audit</code> 记账放行 / <code>enforce</code> 缺头或切片冲突 deny |
+| <code>parallelFirst</code> | <code>false</code> | 已归一与暴露；beta1 无行为接线（合同文本未按此插值） |
+| <code>sliceGroupSize</code> | <code>5</code> | 容量展示：每波 worker/verifier 计算 |
+| <code>maxActiveSubagents</code> | <code>8</code> | 容量展示：宿主硬上限镜像 |
+| <code>routeHeaderRequired</code> | <code>true</code> | 已归一与暴露；beta1 门禁始终解析，未按此键改变判定 |
+| <code>archiveOnComplete</code> | <code>false</code> | <code>subagent/end</code> 后是否计时自动归档 |
+| <code>reuseWindowMinutes</code> | <code>15</code> | 自动归档延迟（仅 <code>archiveOnComplete=true</code>） |
+| <code>teamArchiveOnRetire</code> | <code>false</code> | 团队退役后归档：监听 <code>agent_teams_remove_member</code> 成功，id 解析不到则记 degraded 跳过 |
+| <code>watchdog.enabled</code> | <code>true</code> | 是否启动静默 watchdog |
+| <code>watchdog.silentMinutes</code> | <code>10</code> | 静默阈值 |
+| <code>auditLogMaxMB</code> | <code>5</code> | audit.jsonl 轮转上限（当前 + 2 份归档） |
+
+- <code>normalizeConfig</code> 收敛非法值、保留未知键；<code>apply</code> 只读一次配置快照。
+- 会话级开关落 <code>$DSH_HOME/dsh-leader/session-state.json</code>（原子写：同目录 tmp + rename）。
+- 拿不到 session id 或会话状态不可写时，<code>/leader on|off</code> 写**运行期全局值**（不落 cordis 配置，重启恢复），状态里 <code>sessionScoped:false</code>。
+
+### 2. 命令（PLAN §4.7）
+
+<code>/leader [status|show|on|off|close &lt;agent&gt;|reset]</code>
+
+- 注册：<code>ctx.inject(['commands'], ...)</code>；服务缺失时不注册、不报错。
+- 返回：宿主 <code>CommandResult</code> 的 <code>{kind:'success'|'error', text}</code>。**与任务书差异**：任务书写 <code>{kind:'text', text}</code>，但 <code>dsh-commands/src/index.ts</code> 的 <code>normalizeResult</code> 只接受 <code>success</code>/<code>error</code>，未知 kind 会在注册边界抛 <code>TypeError</code>；故按宿主契约返回，文本内容不变。
+- <code>status</code> 末行机器可读 JSON（字段固定 7 个）：
+  <code>{"enabled":bool,"source":"override|default","lines":n,"order":n,"isRoot":bool,"sessionScoped":bool,"activeCount":n}</code>
+- <code>on</code>/<code>off</code>：能取 session id 且状态可写 → 写会话级；否则全局运行期。
+- <code>close &lt;agent&gt;</code>：<code>agent</code> 接受子代理 session id 或 runId；调 <code>workspaceRegistry.archiveSession(childId, { stopActivity: true })</code>，活跃被拒（<code>WorkspaceActiveSessionError</code>）、未知会话（<code>WorkspaceUnknownSessionError</code>）与其他失败分开写文案。
+- <code>reset</code>：清本会话覆盖与切片登记；无 session id 时回配置默认。
+
+### 3. 路由头与门禁（PLAN §4.3）
+
+- 只处理 <code>subagent</code> / <code>subagent_fork</code> / <code>subagent_omp</code>；读 <code>exec.arguments.prompt</code>，用 <code>parseDispatchHeader</code> 解析 <code>[ROUTE]</code> 与 <code>[SLICE-n]</code>。
+- <code>audit</code>：缺头/坏格式只记 <code>route-gate</code> 并调用 <code>next()</code>；合法头记 <code>dispatch</code> 并登记切片。
+- <code>enforce</code>：缺头/坏格式返回 <code>{kind:'deny', reason}</code>，reason 指回 §4.3，且不调用 <code>next()</code>。
+- 非字符串/超长 prompt 与缺头同路径处理。
+- 边界：不能改写参数（F9）、不能摘工具；只能验证「声明存在且互不冲突」，不能验证「声明属实」。<code>audit</code> 的 allow 决策没有 model-facing 文本字段，提示无法附加，只落 audit（PLAN §4.3 的「若可」）。
+- 任何异常记 <code>degraded</code> 后放行（fail-open）。
+
+### 4. 切片与容量（PLAN §4.4 / §4.5）
+
+- 会话级 <code>createScopeRegistry</code>：scope 归一（小写、正斜杠、去 <code>./</code>、解析 <code>..</code>）；前缀相交判冲突；公共文件白名单（README / package.json / index.js / 锁文件）单 owner。
+- <code>enforce</code>：先只读预检（本次全部声明，全有或全无），冲突整次 deny，不做半登记；已派出的不撤销（F15）。
+- <code>audit</code>：与 enforce 共用声明表，能登记就登记，冲突只记 <code>conflictCount</code>。
+- 无 <code>[SLICE-n]</code> 时按 <code>[ROUTE]</code> 的「写入范围」登记 <code>route#turn</code>；写入范围支持顿号/逗号/分号分隔多路径。
+- 容量：<code>planWaves</code> 以 <code>maxActiveSubagents</code>（8）、reserve 2、<code>sliceGroupSize</code>（5）算每波 <code>w + ceil(w/groupSize)</code>；<code>/leader status</code> 展示「活跃/上限、切片数、每波 worker + verifier」。切片数取本会话已登记 scope 数，其次最近一次派活的切片数，都没有显示 <code>-</code>；watchdog 是 0 token 监听，不占槽位。
+
+### 5. 生命周期（PLAN §4.6）
+
+- <code>subagent/start</code> / <code>subagent/end</code>：记 runId、子会话 id、父会话 id、provider、stopReason、耗时；<code>activeCount</code> 减到 0 为止。
+- 默认不归档。三个显式时机：① <code>/leader close</code>；② <code>archiveOnComplete=true</code> 时按 <code>reuseWindowMinutes</code> 设 <code>unref</code> 计时器到期归档；③ 会话关闭（<code>session/disposed</code>）归档该会话已跟踪的直接子代理。
+- 团队退役：<code>teamArchiveOnRetire=true</code> 时才注册 <code>tools/post-execute</code> 监听（false 时零注册、调用链零副作用）；在 <code>agent_teams_remove_member</code> 成功后，用参数/结果或 <code>session/event</code> 的 <code>team/member</code> 映射解析子会话 id 后归档；解析不到记 <code>degraded</code>（<code>team-retire-unresolved</code>）并跳过，不猜。监听器只包自己的旁路逻辑，<code>next()</code> 原样返回，下游监听器异常照常传播，不吞成 accept。
+- 归档服务通过 <code>ctx.inject(['workspaceRegistry'])</code> 可选获取；缺失/失败记 <code>degraded</code> 并跳过，不抛。
+- <code>stopReason !== 'completed'</code> 计入 <code>abnormalEnds</code> 并落 audit。
+- watchdog：<code>silentMinutes</code> 内无活动且 <code>activeCount&gt;0</code> → 记 <code>event:"watchdog"</code>、<code>watchdogAlerts++</code>；beta1 没有可确认的「安全注入提醒」API，只记账不注入（提醒计费口径留 beta2）。
+
+### 6. 审计（PLAN §4.8）
+
+- <code>$DSH_HOME/dsh-leader/audit.jsonl</code>：append-only JSONL，自动补 ts，按 <code>auditLogMaxMB</code> 轮转（当前 + 2 份归档）。
+- 事件：<code>dispatch</code>、<code>route-gate</code>、<code>slice-conflict</code>、<code>subagent-start</code>、<code>subagent-end</code>、<code>session-disposed</code>、<code>team-retire</code>、<code>archive</code>、<code>watchdog</code>、<code>degraded</code>。
+- 所有失败路径统一 <code>event:"degraded"</code>（<code>where</code> / <code>message</code> / 上下文）；审计自身失败只计数，绝不抛。
+
+### 7. 验收口径（PLAN §6）
+
+| # | 口径 | 覆盖 |
+| --- | --- | --- |
+| 1 | 根会话注入；子代理 / 嵌套不注入 | <code>test/leader.test.mjs</code> |
+| 2 | <code>enabled=false</code> 不注入；order 可配 | <code>test/leader.test.mjs</code> + <code>test/integration.test.mjs</code> |
+| 3 | <code>sessionScoped=false</code> 时 <code>/leader off</code> 全局生效，status 标 false | integration |
+| 4 | status JSON 7 字段可断言 | integration |
+| 5 | audit 缺头放行并记账；enforce 缺头 deny 且不调 next | integration |
+| 6 | 切片冲突后到 deny；公共文件单 owner；audit 冲突只记账 | integration |
+| 7 | <code>/leader close</code> 调 <code>archiveSession</code>（假实现） | integration |
+| 8 | 服务缺失不抛 | integration |
+| 9 | <code>npm test</code> 全绿（65 旧测 + 新增） | CI / 本地 |
+| 10 | <code>/leader off</code> 后 enforce 放行；close 传 <code>stopActivity</code> 并区分活跃/未知；会话关闭与团队退役归档 | integration |
+

@@ -1,0 +1,165 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { parseDispatchHeader, normalizeRouteForm, MAX_PROMPT_CHARS } from '../lib/route.js'
+
+const good = [
+  '[ROUTE] 形态=subagent｜理由=单点实现｜写入范围=src/a/｜验收=npm test 全绿',
+  '[SLICE-1] owner=worker-a｜scope=src/a/｜产出=src/a/index.js｜验收=npm test',
+  '',
+  '任务正文：只改 src/a，不要碰 index.js。',
+].join('\n')
+
+test('正常头：全角分隔符，ROUTE 与切片字段全部解析', () => {
+  const r = parseDispatchHeader(good)
+  assert.equal(r.ok, true)
+  assert.deepEqual(r.errors, [])
+  assert.equal(r.route.form, 'subagent')
+  assert.equal(r.route.formRaw, 'subagent')
+  assert.equal(r.route.reason, '单点实现')
+  assert.equal(r.route.writeScope, 'src/a/')
+  assert.equal(r.route.acceptance, 'npm test 全绿')
+  assert.equal(r.slices.length, 1)
+  const slice = r.slices[0]
+  assert.equal(slice.id, 1)
+  assert.equal(slice.owner, 'worker-a')
+  assert.equal(slice.scope, 'src/a/')
+  assert.equal(slice.deliverable, 'src/a/index.js')
+  assert.equal(slice.acceptance, 'npm test')
+  assert.deepEqual(slice.errors, [])
+})
+
+test('半角 | 与 = 同样接受；形态别名 subagent_fork 归一为 fork', () => {
+  const r = parseDispatchHeader(
+    '[ROUTE] 形态=subagent_fork | 理由=x | 写入范围=src/ | 验收=ok\n[SLICE-1] owner=w1 | scope=src/ | 产出=f | 验收=ok',
+  )
+  assert.equal(r.ok, true)
+  assert.equal(r.route.form, 'fork')
+  assert.equal(r.route.formRaw, 'subagent_fork')
+})
+
+test('normalizeRouteForm：合法值、大小写、别名、未知', () => {
+  assert.equal(normalizeRouteForm(' SUBAGENT '), 'subagent')
+  assert.equal(normalizeRouteForm('subagent_omp'), 'omp')
+  assert.equal(normalizeRouteForm('parallel_slices'), 'parallel-slices')
+  assert.equal(normalizeRouteForm('teams'), 'teams')
+  assert.equal(normalizeRouteForm('solo'), null)
+  assert.equal(normalizeRouteForm(undefined), null)
+})
+
+test('缺 ROUTE 必填字段：逐条报错，仍回填已解析的形态', () => {
+  const r = parseDispatchHeader('[ROUTE] 形态=subagent｜理由=x')
+  assert.equal(r.ok, false)
+  assert.equal(r.route.form, 'subagent')
+  assert.equal(r.route.writeScope, null)
+  assert.ok(r.errors.some((e) => e.includes('缺字段「写入范围」')), r.errors.join(' / '))
+  assert.ok(r.errors.some((e) => e.includes('缺字段「验收」')), r.errors.join(' / '))
+})
+
+test('形态不在枚举内：报错并列出全部合法值', () => {
+  const r = parseDispatchHeader('[ROUTE] 形态=solo｜理由=x｜写入范围=src/｜验收=ok')
+  assert.equal(r.ok, false)
+  assert.equal(r.route.form, null)
+  const error = r.errors.find((e) => e.includes('solo'))
+  assert.ok(error)
+  assert.ok(error.includes('parallel-slices'))
+})
+
+test('缺 SLICE 字段：按切片编号定位，好切片不受牵连', () => {
+  const r = parseDispatchHeader(
+    [
+      '[ROUTE] 形态=parallel-slices｜理由=x｜写入范围=src/｜验收=ok',
+      '[SLICE-1] owner=w1｜scope=src/a/',
+      '[SLICE-2] owner=w2｜scope=src/b/｜产出=f｜验收=ok',
+    ].join('\n'),
+  )
+  assert.equal(r.ok, false)
+  assert.ok(r.errors.some((e) => e.startsWith('[SLICE-1]') && e.includes('产出')), r.errors.join(' / '))
+  assert.ok(r.errors.some((e) => e.startsWith('[SLICE-1]') && e.includes('验收')), r.errors.join(' / '))
+  assert.equal(r.slices.length, 2)
+  assert.equal(r.slices[1].owner, 'w2')
+  assert.deepEqual(r.slices[1].errors, [])
+})
+
+test('坏分隔符（逗号）：点名坏分隔符，同时报出被吞掉的字段', () => {
+  const r = parseDispatchHeader('[ROUTE] 形态=subagent，理由=x｜写入范围=src/｜验收=ok')
+  assert.equal(r.ok, false)
+  assert.ok(r.errors.some((e) => e.includes('坏分隔符')), r.errors.join(' / '))
+  assert.ok(r.errors.some((e) => e.includes('理由')), r.errors.join(' / '))
+})
+
+test('非字符串 prompt：ok=false 并说明收到的类型', () => {
+  for (const bad of [null, undefined, 42, { prompt: 'x' }, ['[ROUTE]']]) {
+    const r = parseDispatchHeader(bad)
+    assert.equal(r.ok, false)
+    assert.equal(r.route, null)
+    assert.deepEqual(r.slices, [])
+    assert.ok(r.errors[0].includes('字符串'), r.errors[0])
+  }
+})
+
+test('超长 prompt：按长度先拒，不做解析', () => {
+  const r = parseDispatchHeader('x'.repeat(MAX_PROMPT_CHARS + 1))
+  assert.equal(r.ok, false)
+  assert.equal(r.route, null)
+  assert.ok(r.errors[0].includes('超长'), r.errors[0])
+  assert.ok(r.errors[0].includes(String(MAX_PROMPT_CHARS)), r.errors[0])
+})
+
+test('空 prompt / 首行不是 ROUTE / ROUTE 不在第一行', () => {
+  const empty = parseDispatchHeader('   \n\n')
+  assert.equal(empty.ok, false)
+  assert.ok(empty.errors[0].includes('[ROUTE]'), empty.errors[0])
+
+  // [ROUTE] 只在行中间出现（不是头）→ 按「首行不是头」报，不误判成位置错误
+  const noHead = parseDispatchHeader('先做点别的\n再写 [ROUTE]')
+  assert.equal(noHead.ok, false)
+  assert.ok(noHead.errors[0].includes('首行不是 [ROUTE] 头'), noHead.errors[0])
+
+  const misplaced = parseDispatchHeader('任务标题\n[ROUTE] 形态=subagent｜理由=x｜写入范围=s｜验收=ok')
+  assert.equal(misplaced.ok, false)
+  assert.ok(misplaced.errors[0].includes('第 2 行'), misplaced.errors[0])
+})
+
+test('ROUTE 前的空行与头之间的正文行都不影响解析', () => {
+  const r = parseDispatchHeader(
+    [
+      '',
+      '',
+      '[ROUTE] 形态=teams｜理由=x｜写入范围=src/｜验收=ok',
+      '正文一句',
+      '[SLICE-1] owner=w1｜scope=src/｜产出=f｜验收=ok',
+      '再一句正文',
+    ].join('\n'),
+  )
+  assert.equal(r.ok, true)
+  assert.equal(r.route.form, 'teams')
+  assert.equal(r.slices.length, 1)
+  assert.equal(r.slices[0].scope, 'src/')
+})
+
+test('切片编号重复 / 坏切片头都要报错', () => {
+  const r = parseDispatchHeader(
+    [
+      '[ROUTE] 形态=parallel-slices｜理由=x｜写入范围=src/｜验收=ok',
+      '[SLICE-1] owner=a｜scope=src/a｜产出=f｜验收=ok',
+      '[SLICE-1] owner=b｜scope=src/b｜产出=f｜验收=ok',
+      '[SLICE-x] owner=c｜scope=src/c｜产出=f｜验收=ok',
+    ].join('\n'),
+  )
+  assert.equal(r.ok, false)
+  assert.ok(r.errors.some((e) => e.includes('编号重复')), r.errors.join(' / '))
+  assert.ok(r.errors.some((e) => e.includes('坏切片头')), r.errors.join(' / '))
+})
+
+test('字段重复声明与坏字段段', () => {
+  const r = parseDispatchHeader('[ROUTE] 形态=subagent｜理由=a｜理由=b｜写入范围=src/｜验收=ok｜孤段')
+  assert.equal(r.ok, false)
+  assert.ok(r.errors.some((e) => e.includes('重复声明')), r.errors.join(' / '))
+  assert.ok(r.errors.some((e) => e.includes('坏字段段')), r.errors.join(' / '))
+})
+
+test('空值字段视同缺字段', () => {
+  const r = parseDispatchHeader('[ROUTE] 形态=subagent｜理由=｜写入范围=src/｜验收=ok')
+  assert.equal(r.ok, false)
+  assert.ok(r.errors.some((e) => e.includes('理由') && e.includes('空')), r.errors.join(' / '))
+})

@@ -1,0 +1,170 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { normalizeScope, overlaps, createScopeRegistry, PUBLIC_FILES } from '../lib/slices.js'
+
+test('normalizeScope：Windows/Unix 统一、去尾斜杠、小写、去 ./、解析 ..', () => {
+  assert.equal(normalizeScope('Src\\A\\'), 'src/a')
+  assert.equal(normalizeScope('src/a///'), 'src/a')
+  assert.equal(normalizeScope('./src/a'), 'src/a')
+  assert.equal(normalizeScope('  SRC/A  '), 'src/a')
+  assert.equal(normalizeScope('src/./a'), 'src/a')
+  assert.equal(normalizeScope('src/../a'), 'a')
+  assert.equal(normalizeScope('src/**'), 'src')
+})
+
+test('normalizeScope：根形态与无效输入', () => {
+  for (const root of ['.', './', '*', '**', '/', '\\']) assert.equal(normalizeScope(root), '.')
+  assert.equal(normalizeScope('src/'), 'src')
+  assert.equal(normalizeScope('src'), 'src')
+  assert.equal(normalizeScope(''), '')
+  assert.equal(normalizeScope('   '), '')
+  assert.equal(normalizeScope(null), '')
+  assert.equal(normalizeScope(undefined), '')
+  assert.equal(normalizeScope(42), '')
+})
+
+test('overlaps：真前缀 / 相等 / 同名前缀陷阱 / 根', () => {
+  assert.equal(overlaps('src/a', 'src/a'), true)
+  assert.equal(overlaps('src/a/', 'SRC\\A\\b.js'), true)
+  assert.equal(overlaps('src/a/b', 'src/a'), true)
+  assert.equal(overlaps('docs', 'docs/x/y/z'), true)
+  // 前缀必须落在路径分隔符上，src/a 不能吃 src/ab
+  assert.equal(overlaps('src/a', 'src/ab'), false)
+  assert.equal(overlaps('src/a', 'src/b'), false)
+  assert.equal(overlaps('.', 'src/any'), true)
+  assert.equal(overlaps('src/a', '.'), true)
+  // 无效 scope 不参与相交
+  assert.equal(overlaps('', 'src/a'), false)
+})
+
+test('registry：第二位 owner 的相交范围被拒，且冲突不落库', () => {
+  const reg = createScopeRegistry({ now: () => 1000 })
+  const first = reg.tryRegister({ owner: 'worker-a', scopes: ['src/a/'], sessionId: 's1', turn: 1 })
+  assert.equal(first.ok, true)
+  assert.deepEqual(first.conflicts, [])
+
+  const blocked = reg.tryRegister({ owner: 'worker-b', scopes: ['src/a/index.js'], sessionId: 's1', turn: 1 })
+  assert.equal(blocked.ok, false)
+  assert.equal(blocked.conflicts.length, 1)
+  const [conflict] = blocked.conflicts
+  assert.equal(conflict.kind, 'scope-overlap')
+  assert.equal(conflict.owner, 'worker-b')
+  assert.equal(conflict.heldBy, 'worker-a')
+  assert.equal(conflict.scope, 'src/a/index.js')
+  assert.equal(conflict.registeredScope, 'src/a')
+  assert.equal(conflict.turn, 1)
+
+  const after = reg.tryRegister({ owner: 'worker-b', scopes: ['src/b/'], sessionId: 's1', turn: 1 })
+  assert.equal(after.ok, true)
+  const snapshot = reg.snapshot()
+  assert.equal(snapshot.sessions.length, 1)
+  assert.deepEqual(snapshot.sessions[0].entries.map((e) => e.owner), ['worker-a', 'worker-b'])
+  assert.deepEqual(snapshot.sessions[0].entries[0], {
+    owner: 'worker-a',
+    scopes: ['src/a'],
+    sessionId: 's1',
+    turn: 1,
+    at: 1000,
+  })
+})
+
+test('registry：非相交范围并行放行；同名前缀陷阱不误判', () => {
+  const reg = createScopeRegistry()
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: ['src/a'], sessionId: 's1', turn: 1 }).ok, true)
+  assert.equal(reg.tryRegister({ owner: 'b', scopes: ['src/ab'], sessionId: 's1', turn: 1 }).ok, true)
+  assert.equal(reg.tryRegister({ owner: 'c', scopes: ['docs'], sessionId: 's1', turn: 1 }).ok, true)
+  assert.equal(reg.snapshot().sessions[0].entries.length, 3)
+})
+
+test('registry：同 owner 追加范围合并为一条，且不与自己冲突', () => {
+  const reg = createScopeRegistry({ now: () => 7 })
+  reg.tryRegister({ owner: 'w', scopes: ['src/a'], sessionId: 's1', turn: 1 })
+  const again = reg.tryRegister({ owner: 'w', scopes: ['src/a/b', 'docs'], sessionId: 's1', turn: 2 })
+  assert.equal(again.ok, true)
+  const entries = reg.snapshot().sessions[0].entries
+  assert.equal(entries.length, 1)
+  assert.deepEqual(entries[0].scopes, ['src/a', 'docs'])
+  assert.equal(entries[0].turn, 2)
+})
+
+test('registry：公共文件单 owner，跨 owner 第二次登记即冲突', () => {
+  const reg = createScopeRegistry()
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: [PUBLIC_FILES[0]], sessionId: 's1', turn: 1 }).ok, true)
+  const blocked = reg.tryRegister({ owner: 'b', scopes: ['README.md'], sessionId: 's1', turn: 2 })
+  assert.equal(blocked.ok, false)
+  assert.equal(blocked.conflicts.length, 1)
+  assert.equal(blocked.conflicts[0].kind, 'public-file')
+  assert.equal(blocked.conflicts[0].scope, 'readme.md')
+  assert.equal(blocked.conflicts[0].heldBy, 'a')
+})
+
+test('registry：锁文件 / 入口 / package.json 同样走白名单', () => {
+  const reg = createScopeRegistry()
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: ['package.json', 'pnpm-lock.yaml', 'index.js'], sessionId: 's1', turn: 1 }).ok, true)
+  const blocked = reg.tryRegister({ owner: 'b', scopes: ['PNPM-LOCK.YAML'], sessionId: 's1', turn: 1 })
+  assert.equal(blocked.ok, false)
+  assert.equal(blocked.conflicts[0].kind, 'public-file')
+})
+
+test('registry：同 owner 重登公共文件是幂等的（单 owner 语义不变）', () => {
+  const reg = createScopeRegistry()
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: ['package.json'], sessionId: 's1', turn: 1 }).ok, true)
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: ['PACKAGE.JSON'], sessionId: 's1', turn: 2 }).ok, true)
+  const snapshot = reg.snapshot()
+  assert.deepEqual(snapshot.sessions[0].publicOwners, { 'package.json': 'a' })
+  assert.equal(snapshot.sessions[0].entries.length, 1)
+})
+
+test('registry：会话隔离，clearSession 只清指定会话', () => {
+  const reg = createScopeRegistry()
+  reg.tryRegister({ owner: 'a', scopes: ['src/a'], sessionId: 's1', turn: 1 })
+  assert.equal(reg.tryRegister({ owner: 'b', scopes: ['src/a'], sessionId: 's2', turn: 1 }).ok, true)
+  assert.equal(reg.clearSession('s1'), 1)
+  assert.deepEqual(reg.snapshot().sessions.map((s) => s.sessionId), ['s2'])
+  assert.equal(reg.clearSession(), 1)
+  assert.deepEqual(reg.snapshot().sessions, [])
+})
+
+test('registry：非法入参一律拒绝且不落库', () => {
+  const reg = createScopeRegistry()
+  const noOwner = reg.tryRegister({ owner: '  ', scopes: ['src/a'], sessionId: 's1' })
+  assert.equal(noOwner.ok, false)
+  assert.equal(noOwner.conflicts[0].kind, 'invalid-owner')
+
+  // 单字符串 scopes 也接受
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: 'src/a', sessionId: 's1' }).ok, true)
+
+  const emptyScope = reg.tryRegister({ owner: 'b', scopes: [''], sessionId: 's1' })
+  assert.equal(emptyScope.ok, false)
+  assert.equal(emptyScope.conflicts[0].kind, 'invalid-scope')
+
+  const noScopes = reg.tryRegister({ owner: 'b', scopes: [], sessionId: 's1' })
+  assert.equal(noScopes.ok, false)
+  assert.equal(noScopes.conflicts[0].kind, 'no-scopes')
+
+  const wrongType = reg.tryRegister({ owner: 'b', scopes: 42, sessionId: 's1' })
+  assert.equal(wrongType.ok, false)
+  assert.equal(wrongType.conflicts[0].kind, 'invalid-scopes')
+
+  assert.deepEqual(reg.snapshot().sessions[0].entries.map((e) => e.owner), ['a'])
+})
+
+test('registry：快照是深拷贝，改它不影响内部状态', () => {
+  const reg = createScopeRegistry()
+  reg.tryRegister({ owner: 'a', scopes: ['src/a'], sessionId: 's1', turn: 1 })
+  const snapshot = reg.snapshot()
+  snapshot.sessions[0].entries[0].scopes.push('src/z')
+  snapshot.sessions[0].entries.push({ owner: 'x' })
+  snapshot.sessions[0].publicOwners['index.js'] = 'x'
+  const fresh = reg.snapshot()
+  assert.deepEqual(fresh.sessions[0].entries.map((e) => e.owner), ['a'])
+  assert.deepEqual(fresh.sessions[0].entries[0].scopes, ['src/a'])
+  assert.deepEqual(fresh.sessions[0].publicOwners, {})
+})
+
+test('registry：未给 sessionId 时落到默认会话，不与具名会话串号', () => {
+  const reg = createScopeRegistry()
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: ['src/a'], turn: 1 }).ok, true)
+  assert.equal(reg.tryRegister({ owner: 'b', scopes: ['src/a'], sessionId: 's1', turn: 1 }).ok, true)
+  assert.deepEqual(reg.snapshot().sessions.map((s) => s.sessionId), ['(default)', 's1'])
+})

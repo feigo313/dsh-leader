@@ -1,19 +1,41 @@
 /**
- * dsh-leader — 根会话主代理的 Leader 合同。
+ * dsh-leader — 根会话主代理的 Leader 合同（v0.2 beta1）。
  *
- * 通道只有一条：systemPrompt.section。只对根会话注入；子代理与嵌套会话自动跳过。
- * 文本来源：$DSH_HOME/dsh-leader/protocol.md（用户覆盖）→ 包内 protocol.default.md（出厂）。
- * 两地都按 mtime+size 缓存，改完即生效，不需要重启。
- * fail-open 红线：任何异常只返回空串，绝不让回合失败。
+ * 三条通道（docs/PLAN-v0.2.md §0）：
+ * 1. systemPrompt.section 注入：只对根会话注入；子代理与嵌套会话跳过。
+ * 2. 事件观测：subagent/start|end 记账（0 token）；watchdog 自维护 unref 计时器。
+ * 3. tools/pre-execute 调用级审计/软拒：读 exec.arguments.prompt 并解析 [ROUTE] 头；
+ *    不改写参数、不摘工具、不冒充物理限制（PLAN §4.3 / §7）。
+ *
+ * 红线：任何异常只记录（$DSH_HOME/dsh-leader/audit.jsonl 的 event:"degraded"）不抛；
+ * apply 自身不得让宿主加载失败；软拒不等于物理限制。
  */
 import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { normalizeConfig } from './lib/config.js'
+import { auditLogPath, createAuditLog } from './lib/audit.js'
+import { createSessionStore, dshHome } from './lib/session-state.js'
+import { parseDispatchHeader } from './lib/route.js'
+import { createScopeRegistry, normalizeScope, overlaps, PUBLIC_FILES } from './lib/slices.js'
+import { planWaves } from './lib/capacity.js'
 
 export const name = 'dsh-leader'
 export const inject = ['systemPrompt']
 export const SECTION_NAME = 'dsh-leader:protocol'
+
+/** /leader 命令名（宿主要求小写，不带斜杠）。 */
+export const COMMAND_NAME = 'leader'
+
+/** 三个派活工具：只有它们的 prompt 参数参与 [ROUTE] 门禁（PLAN §4.3）。 */
+export const DISPATCH_TOOLS = Object.freeze(['subagent', 'subagent_fork', 'subagent_omp'])
+
+/** 派活合同引用（deny reason 里指回合同）。 */
+export const ROUTE_CONTRACT_REF = 'docs/PLAN-v0.2.md §4.3'
+
+/** 团队退役可观测点：AgentTeams 的移除成员工具（MCP 工具名，按包含匹配）。 */
+export const TEAM_RETIRE_TOOL = 'agent_teams_remove_member'
 
 const here = dirname(fileURLToPath(import.meta.url))
 export const defaultProtocolPath = join(here, 'protocol.default.md')
@@ -66,25 +88,1129 @@ export function protocolText() {
   }
 }
 
-export function apply(ctx, config = {}) {
-  const order = Number.isFinite(config?.order) ? config.order : 8000
-  const enabled = config?.enabled !== false
-  const text = (context) => {
+/**
+ * 会话身份安全探针（PLAN §4.7 P0 探针）。
+ *
+ * 注入侧 AssembleContext 形如 { agent, scope, signal }（dsh-agent/src/dispatch.ts:174
+ * assembleContextFor 返回 { agent, scope: agent }）；不同宿主版本/上游还可能只给
+ * context.scope.session.header。这里按「从最可靠到最宽松」逐个尝试，任何一步抛错
+ * （getter/Proxy）都跳过，全部拿不到时返回 null，绝不猜测。
+ * @param {unknown} context 注入回调的 AssembleContext，或命令侧的 invocation/agent。
+ * @returns {string|null} 非空 session id，或 null。
+ */
+const SESSION_ID_READERS = [
+  (c) => c.agent.id,
+  (c) => c.agent.session.id,
+  (c) => c.agent.session.header.id,
+  (c) => c.scope.id,
+  (c) => c.scope.session.id,
+  (c) => c.scope.session.header.id,
+  (c) => c.scope.sessionId,
+  (c) => c.sessionId,
+  (c) => c.session.id,
+]
+
+export function getSessionId(context) {
+  for (const read of SESSION_ID_READERS) {
     try {
-      if (!enabled) return ''
+      const value = read(context ?? {})
+      if (typeof value === 'string' && value.length > 0) return value
+    } catch {
+      // 单一取法失败不影响后续取法
+    }
+  }
+  return null
+}
+
+const isPlainObject = (value) =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+const asString = (value) => (typeof value === 'string' && value.length > 0 ? value : null)
+
+function renderError(value) {
+  try {
+    if (value instanceof Error) return value.name + ': ' + value.message
+    if (typeof value === 'string') return value
+    const json = JSON.stringify(value)
+    return typeof json === 'string' ? json : String(value)
+  } catch {
+    return '<unrenderable error>'
+  }
+}
+
+function countLines(text) {
+  return typeof text === 'string' && text.length > 0 ? text.split('\n').length : 0
+}
+
+const DEFAULT_SESSION_KEY = '(default)'
+const PUBLIC_FILE_SET = new Set(PUBLIC_FILES.map((file) => normalizeScope(file)))
+const MAX_TRACKED_RUNS = 50
+const MAX_TEAM_MEMBERS = 200
+const MAX_TIMER_MS = 2_147_483_647
+
+function sessionKeyOf(sessionId) {
+  return typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : DEFAULT_SESSION_KEY
+}
+
+/** writeScope 允许用顿号/逗号/分号分隔多个路径。 */
+function splitScopeList(text) {
+  if (typeof text !== 'string') return []
+  return text
+    .split(/[，,、;；]/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+}
+
+/**
+ * 把一次派活解析结果收敛成登记项：
+ * - 有 [SLICE-n] 时，每个切片一条（owner 取自切片，缺失时用 slice#turn-id 兜底）；
+ * - 只有 [ROUTE] 写入范围时，按 route#turn 登记一条。
+ */
+function collectDeclarations(parsed, turn) {
+  const declarations = []
+  for (const slice of parsed?.slices ?? []) {
+    if (typeof slice?.scope !== 'string' || !slice.scope.trim()) continue
+    const owner = asString(slice.owner)?.trim() || 'slice#' + turn + '-' + slice.id
+    declarations.push({ owner, scopes: [slice.scope], source: 'slice', sliceId: slice.id })
+  }
+  if (declarations.length === 0) {
+    const routeScope = parsed?.route?.writeScope
+    const scopes = splitScopeList(routeScope)
+    if (scopes.length > 0) {
+      declarations.push({ owner: 'route#' + turn, scopes, source: 'route', sliceId: null })
+    }
+  }
+  return declarations
+}
+
+function compactConflict(conflict) {
+  return {
+    kind: conflict?.kind ?? 'scope-overlap',
+    scope: conflict?.scope ?? null,
+    owner: conflict?.owner ?? null,
+    heldBy: conflict?.heldBy ?? null,
+    registeredScope: conflict?.registeredScope ?? null,
+    reason: conflict?.reason ?? null,
+  }
+}
+
+function conflictReason(conflict) {
+  if (conflict?.reason) return conflict.reason
+  if (conflict?.kind === 'public-file') {
+    return '公共文件「' + (conflict.scope ?? '?') + '」本会话已由 ' + (conflict.heldBy ?? '?') + ' 独占'
+  }
+  return 'scope「' + (conflict?.scope ?? '?') + '」与 ' + (conflict?.heldBy ?? '?') + ' 已登记的「'
+    + (conflict?.registeredScope ?? '?') + '」相交'
+}
+
+function denyReason(errors) {
+  const detail = Array.isArray(errors) && errors.length > 0
+    ? errors.slice(0, 3).join('；')
+    : '未提供可解析的 [ROUTE] 头'
+  return 'leader 驳回：派活 prompt 缺少合法的 [ROUTE] 声明头（合同 ' + ROUTE_CONTRACT_REF
+    + '）。' + detail
+    + '。请以「[ROUTE] 形态=…｜理由=…｜写入范围=…｜验收=…」开头；多切片再逐条写 [SLICE-n]。'
+    + '本插件只做调用级软拒：不改写参数、不摘工具，也不冒充物理限制。'
+}
+
+function sliceDenyReason(conflicts) {
+  const detail = conflicts.slice(0, 3).map((conflict) => conflictReason(conflict)).join('；')
+  return 'leader 驳回：切片写入范围与已登记 owner 冲突（合同 docs/PLAN-v0.2.md §4.4）。'
+    + detail + '。已派出的不撤销；请改为互不相交的 scope，或复用已有 owner。'
+}
+
+/**
+ * 创建一个 Leader 运行时（配置 + 会话状态 + 审计 + 切片登记 + 生命周期记账）。
+ * 所有对外方法都自行兜底，不抛异常；测试可注入 now 固定时钟。
+ * @param {{ ctx?: object, config?: object, now?: () => number }} [options]
+ */
+export function createLeaderRuntime(options = {}) {
+  const cfg = normalizeConfig(options.config)
+  const clock = typeof options.now === 'function' ? options.now : Date.now
+  const registry = createScopeRegistry({ now: clock })
+  const state = {
+    globalEnabled: cfg.enabled,
+    globalTouched: false,
+    activeCount: 0,
+    dispatchCount: 0,
+    deniedCount: 0,
+    degradedCount: 0,
+    watchdogAlerts: 0,
+    abnormalEnds: 0,
+    archivedCount: 0,
+    lastActivityAt: clock(),
+    watchdogAlarmed: false,
+    runs: new Map(),
+    lastSliceCount: new Map(),
+    teamMembers: new Map(),
+    workspaceRegistry: null,
+    timers: new Set(),
+    disposed: false,
+  }
+
+  let audit = null
+  let sessionStore = null
+  let sessionStoreOk = false
+
+  function record(entry) {
+    if (!audit) return
+    try {
+      audit.append(isPlainObject(entry) ? entry : { value: entry })
+    } catch {
+      // 审计自身失败只能计数，不能再抛
+    }
+  }
+
+  function degrade(where, error, extra) {
+    state.degradedCount += 1
+    const base = isPlainObject(extra) ? { ...extra } : {}
+    record({ event: 'degraded', where, message: renderError(error), ...base })
+  }
+
+  try {
+    sessionStore = createSessionStore({ now: clock })
+    sessionStoreOk = true
+  } catch (error) {
+    degrade('session-store-init', error)
+  }
+
+  try {
+    audit = createAuditLog({ filePath: auditLogPath(), maxMB: cfg.auditLogMaxMB, now: clock })
+  } catch (error) {
+    audit = null
+    degrade('audit-init', error)
+  }
+
+  function touch() {
+    state.lastActivityAt = clock()
+    state.watchdogAlarmed = false
+  }
+
+  function effectiveEnabled(sessionId) {
+    if (sessionStoreOk && sessionId) {
+      try {
+        return sessionStore.get(sessionId, state.globalEnabled)
+      } catch (error) {
+        degrade('session-state-read', error, { session: sessionId })
+      }
+    }
+    return state.globalEnabled
+  }
+
+  function hasSessionOverride(sessionId) {
+    if (!sessionStoreOk || !sessionId) return false
+    try {
+      return sessionStore.list().some((entry) => entry.sessionId === sessionId)
+    } catch (error) {
+      degrade('session-state-list', error, { session: sessionId })
+      return false
+    }
+  }
+
+  function statusOf(sessionId, isRoot) {
+    const enabled = effectiveEnabled(sessionId)
+    const source = hasSessionOverride(sessionId) || state.globalTouched ? 'override' : 'default'
+    const text = enabled && isRoot === true ? protocolText() : ''
+    return {
+      enabled,
+      source,
+      lines: countLines(text),
+      order: cfg.order,
+      isRoot: isRoot === true,
+      sessionScoped: Boolean(sessionId && sessionStoreOk),
+      activeCount: state.activeCount,
+    }
+  }
+
+  /** 注入文本函数：异常一律返回空串，绝不让回合失败。 */
+  function text(context) {
+    try {
       if (isSubagentContext(context)) return ''
       if (!isRootSessionContext(context)) return ''
+      const sessionId = getSessionId(context)
+      if (!effectiveEnabled(sessionId)) return ''
       return protocolText()
     } catch {
       return ''
     }
   }
+
+  function setGlobal(enabled) {
+    state.globalEnabled = enabled === true
+    state.globalTouched = true
+  }
+
+  /** 会话级写优先；拿不到 session id 或写失败时退回全局运行期开关。 */
+  function applyEnabled(enabled, sessionId) {
+    if (sessionId && sessionStoreOk) {
+      try {
+        if (sessionStore.set(sessionId, enabled)) return { scoped: true }
+      } catch (error) {
+        degrade('session-state-write', error, { session: sessionId })
+      }
+    }
+    setGlobal(enabled)
+    return { scoped: false }
+  }
+
+  function success(textValue) {
+    return { kind: 'success', text: textValue }
+  }
+
+  function failure(textValue) {
+    return { kind: 'error', text: textValue }
+  }
+
+  /** 本会话真实声明数：优先已登记 scope 数，其次最近一次派活的切片数；都没有返回 null。 */
+  function sessionSliceCount(sessionId) {
+    let scopeCount = 0
+    try {
+      const bucket = registry.snapshot().sessions.find((row) => row.sessionId === sessionKeyOf(sessionId))
+      if (bucket) scopeCount = bucket.entries.reduce((total, entry) => total + entry.scopes.length, 0)
+    } catch (error) {
+      degrade('capacity-snapshot', error)
+    }
+    if (scopeCount > 0) return scopeCount
+    const last = state.lastSliceCount.get(sessionKeyOf(sessionId))
+    return Number.isInteger(last) && last > 0 ? last : null
+  }
+
+  /** 容量/波次（PLAN §4.5）：只读展示，不占槽位、不拦派活。 */
+  function capacityPlan(sliceCount) {
+    try {
+      return planWaves({
+        sliceCount,
+        groupSize: cfg.sliceGroupSize,
+        maxActive: cfg.maxActiveSubagents,
+        reserve: 2,
+      })
+    } catch (error) {
+      degrade('capacity', error)
+      return {
+        fits: false,
+        reason: '容量计算失败',
+        workersPerWave: 0,
+        verifiersPerWave: 0,
+        waves: 0,
+      }
+    }
+  }
+
+  function renderStatus(sessionId, isRoot) {
+    const json = statusOf(sessionId, isRoot)
+    const sliceCount = sessionSliceCount(sessionId)
+    const capacity = sliceCount === null ? null : capacityPlan(sliceCount)
+    const capacityLine = sliceCount === null
+      ? '  容量：活跃 ' + json.activeCount + '/' + cfg.maxActiveSubagents
+        + '；切片数 -；每波 -（reserve 2）'
+      : capacity.fits
+        ? '  容量：活跃 ' + json.activeCount + '/' + cfg.maxActiveSubagents
+          + '；切片数 ' + sliceCount
+          + '；每波 ' + capacity.workersPerWave + ' worker + ' + capacity.verifiersPerWave
+          + ' verifier（reserve 2）'
+        : '  容量：无可行解（' + (capacity.reason ?? '未知') + '）；切片数 ' + sliceCount
+    return [
+      'Leader 合同状态',
+      '  开关：' + (json.enabled ? '开' : '关') + '（来源：' + json.source + '）',
+      '  会话：' + (json.isRoot ? '根会话' : '非根会话（不注入）')
+        + '；sessionScoped=' + json.sessionScoped,
+      '  注入文本：' + json.lines + ' 行；order=' + json.order,
+      '  活跃子代理：' + json.activeCount,
+      '  watchdog：告警 ' + state.watchdogAlerts + '；异常结束 ' + state.abnormalEnds,
+      capacityLine,
+      JSON.stringify(json),
+    ].join('\n')
+  }
+
+  /** <agent> 支持 runId 或子代理 session id；两者都认不出时按 session id 原样尝试。 */
+  function resolveAgentTarget(target) {
+    const needle = String(target ?? '').trim()
+    if (!needle) return ''
+    const runs = [...state.runs.values()]
+    for (let index = runs.length - 1; index >= 0; index -= 1) {
+      const run = runs[index]
+      if (run.id === needle || run.runId === needle) return run.id ?? needle
+    }
+    return needle
+  }
+
+  /** 归档失败分类（F2）：活跃被拒、未知会话、其他失败分开写文案。 */
+  function classifyArchiveError(error) {
+    const name = error instanceof Error ? error.name : ''
+    if (name === 'WorkspaceActiveSessionError') {
+      return {
+        kind: 'active',
+        message: '子代理会话仍在运行，宿主拒绝归档（stopActivity 未生效）；请等它结束或先停止后再试：'
+          + renderError(error),
+      }
+    }
+    if (name === 'WorkspaceUnknownSessionError') {
+      return {
+        kind: 'unknown',
+        message: '宿主不认识该 session id（可能已删除或不属于当前工作区）：' + renderError(error),
+      }
+    }
+    return { kind: 'error', message: '归档失败：' + renderError(error) }
+  }
+
+  async function archiveChild(childId, trigger) {
+    if (typeof childId !== 'string' || childId.length === 0) {
+      degrade('archive', new Error('缺少子代理 session id'), { trigger: trigger ?? null })
+      return { ok: false, reason: '缺少子代理 session id' }
+    }
+    const service = state.workspaceRegistry
+    if (!service || typeof service.archiveSession !== 'function') {
+      degrade('archive-unavailable', new Error('workspaceRegistry.archiveSession 不可用'), {
+        childId,
+        trigger: trigger ?? null,
+      })
+      return { ok: false, reason: 'workspaceRegistry 不可用（服务缺失，已跳过归档）' }
+    }
+    try {
+      // stopActivity：运行中的子代理由宿主先停再归档，避免 WorkspaceActiveSessionError（PLAN §4.6）。
+      await service.archiveSession(childId, { stopActivity: true })
+      state.archivedCount += 1
+      record({ event: 'archive', childId, trigger: trigger ?? 'manual' })
+      return { ok: true }
+    } catch (error) {
+      const failure = classifyArchiveError(error)
+      degrade('archive', error, { childId, trigger: trigger ?? null, kind: failure.kind })
+      return { ok: false, kind: failure.kind, reason: failure.message }
+    }
+  }
+
+  function scheduleArchive(childId, runId) {
+    if (!cfg.archiveOnComplete) return
+    const minutes = Number(cfg.reuseWindowMinutes)
+    const rawDelay = Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0
+    const delay = Math.min(MAX_TIMER_MS, Math.max(0, Math.round(rawDelay)))
+    const timer = setTimeout(() => {
+      state.timers.delete(timer)
+      void archiveChild(childId, 'auto').catch((error) => degrade('archive-auto', error, { childId, runId }))
+    }, delay)
+    if (typeof timer.unref === 'function') timer.unref()
+    state.timers.add(timer)
+  }
+
+  function onSubagentStart(info) {
+    touch()
+    try {
+      if (!isPlainObject(info)) return
+      const runId = asString(info.runId) ?? 'anonymous-' + (state.runs.size + 1)
+      state.activeCount += 1
+      state.runs.set(runId, {
+        runId,
+        id: asString(info.id),
+        parentSessionId: asString(info.parentSessionId),
+        provider: asString(info.provider),
+        startedAt: clock(),
+        endedAt: null,
+        stopReason: null,
+        durationMs: null,
+      })
+      if (state.runs.size > MAX_TRACKED_RUNS) {
+        for (const key of state.runs.keys()) {
+          if (state.runs.size <= MAX_TRACKED_RUNS) break
+          state.runs.delete(key)
+        }
+      }
+      record({
+        event: 'subagent-start',
+        runId,
+        id: asString(info.id),
+        parentSessionId: asString(info.parentSessionId),
+        provider: asString(info.provider),
+      })
+    } catch (error) {
+      degrade('subagent-start', error)
+    }
+  }
+
+  function onSubagentEnd(info) {
+    touch()
+    try {
+      if (!isPlainObject(info)) return
+      state.activeCount = Math.max(0, state.activeCount - 1)
+      const runId = asString(info.runId)
+      const run = runId ? state.runs.get(runId) : undefined
+      const stopReason = asString(info.stopReason) ?? 'unknown'
+      const durationMs = run ? Math.max(0, clock() - run.startedAt) : null
+      const abnormal = stopReason !== 'completed'
+      if (abnormal) state.abnormalEnds += 1
+      const childId = asString(info.id) ?? run?.id ?? null
+      if (run) {
+        run.endedAt = clock()
+        run.stopReason = stopReason
+        run.durationMs = durationMs
+      }
+      record({
+        event: 'subagent-end',
+        runId,
+        id: childId,
+        parentSessionId: asString(info.parentSessionId),
+        stopReason,
+        durationMs,
+        abnormal,
+        archived: false,
+      })
+      if (childId) scheduleArchive(childId, runId)
+    } catch (error) {
+      degrade('subagent-end', error)
+    }
+  }
+
+  /** 会话关闭时机（PLAN §4.6）：归档该会话已跟踪的直接子代理，不归档会话自身（避免误隐藏主会话）。 */
+  function onSessionDisposed(session) {
+    try {
+      const sessionId = asString(session?.id) ?? asString(session?.header?.id)
+      if (!sessionId) return
+      record({ event: 'session-disposed', session: sessionId })
+      const childIds = []
+      for (const run of state.runs.values()) {
+        if (run.id && run.parentSessionId === sessionId) childIds.push(run.id)
+      }
+      for (const childId of childIds) {
+        void archiveChild(childId, 'session-close')
+          .catch((error) => degrade('session-close-archive', error, { childId, session: sessionId }))
+      }
+    } catch (error) {
+      degrade('session-disposed', error)
+    }
+  }
+
+  /** team/member 事件是团队退役时 name → session id 的映射来源（仅在 teamArchiveOnRetire 时注册）。 */
+  function onSessionEvent(session, event) {
+    try {
+      if (!isPlainObject(event) || event.type !== 'team/member') return
+      const data = isPlainObject(event.data) ? event.data : {}
+      const member = isPlainObject(data.member) ? data.member : {}
+      const name = asString(member.name)
+      const id = asString(member.id)
+      if (!name || !id) return
+      state.teamMembers.set(name, id)
+      if (state.teamMembers.size > MAX_TEAM_MEMBERS) {
+        for (const key of state.teamMembers.keys()) {
+          if (state.teamMembers.size <= MAX_TEAM_MEMBERS) break
+          state.teamMembers.delete(key)
+        }
+      }
+    } catch (error) {
+      degrade('session-event', error)
+    }
+  }
+
+  function pickSessionIdFrom(value) {
+    if (!isPlainObject(value)) return null
+    for (const key of ['sessionId', 'session_id', 'agentId', 'agent_id', 'childId', 'child_id']) {
+      const found = asString(value[key])
+      if (found) return found
+    }
+    return null
+  }
+
+  /** 团队退役（PLAN §4.6）：先从参数/结果取 session id，取不到再用 team/member 的 name→id 映射。 */
+  function resolveTeamRetireTarget(exec, result) {
+    const args = isPlainObject(exec?.arguments) ? exec.arguments : {}
+    const direct = pickSessionIdFrom(args) ?? pickSessionIdFrom(result?.value)
+    if (direct) return direct
+    const name = asString(args.name) ?? asString(args.agent) ?? asString(args.member)
+    return name ? state.teamMembers.get(name) ?? null : null
+  }
+
+  /**
+   * tools/post-execute：团队退役观察者。
+   * 只包自己的旁路逻辑；next() 原样返回，下游监听器的异常/拒绝必须照常传播，
+   * 不被吞成 accept（宿主把它转成 isError 的语义由宿主决定）。
+   */
+  async function postExecute(exec, result, next) {
+    try {
+      const tool = asString(exec?.name)
+      if (cfg.teamArchiveOnRetire && tool && tool.includes(TEAM_RETIRE_TOOL)
+        && result?.isError === false) {
+        const args = isPlainObject(exec.arguments) ? exec.arguments : {}
+        const name = asString(args.name) ?? asString(args.agent) ?? asString(args.member)
+        const target = resolveTeamRetireTarget(exec, result)
+        if (target) {
+          record({ event: 'team-retire', tool, name, target, resolved: true })
+          void archiveChild(target, 'team-retire')
+            .catch((error) => degrade('team-retire-archive', error, { target }))
+        } else {
+          state.degradedCount += 1
+          record({ event: 'team-retire', tool, name, resolved: false })
+          record({
+            event: 'degraded',
+            where: 'team-retire-unresolved',
+            message: 'agent_teams_remove_member 成功，但参数/结果/team-member 映射里没有可解析的 session id',
+            tool,
+            name,
+          })
+        }
+      }
+    } catch (error) {
+      degrade('post-execute', error)
+    }
+    return typeof next === 'function' ? next() : { kind: 'accept' }
+  }
+
+  function startWatchdog() {
+    if (!cfg.watchdog.enabled || !(Number(cfg.watchdog.silentMinutes) > 0)) return () => {}
+    const silentMs = Number(cfg.watchdog.silentMinutes) * 60_000
+    const tickMs = Math.min(60_000, Math.max(1_000, Math.floor(silentMs / 2)))
+    const timer = setInterval(() => {
+      try {
+        if (state.disposed) return
+        if (state.activeCount <= 0) {
+          state.watchdogAlarmed = false
+          return
+        }
+        const idleMs = clock() - state.lastActivityAt
+        if (idleMs < silentMs || state.watchdogAlarmed) return
+        state.watchdogAlarmed = true
+        state.watchdogAlerts += 1
+        record({
+          event: 'watchdog',
+          kind: 'silent',
+          activeCount: state.activeCount,
+          silentMinutes: cfg.watchdog.silentMinutes,
+          idleMs,
+        })
+      } catch {
+        // 定时器回调内绝不抛
+      }
+    }, tickMs)
+    if (typeof timer.unref === 'function') timer.unref()
+    state.timers.add(timer)
+    return () => {
+      clearInterval(timer)
+      state.timers.delete(timer)
+    }
+  }
+
+  function declarationScopes(declarations) {
+    const scopes = []
+    for (const declaration of declarations) {
+      for (const raw of declaration.scopes) {
+        const scope = normalizeScope(raw)
+        if (scope && !scopes.includes(scope)) scopes.push(scope)
+      }
+    }
+    return scopes
+  }
+
+  /** 只读预检：把本次声明的全部 scope 与快照 + 本次先前声明比较，全有或全无。 */
+  function findConflicts(declarations, sessionId) {
+    if (declarations.length === 0) return []
+    let snapshot
+    try {
+      snapshot = registry.snapshot()
+    } catch (error) {
+      degrade('slice-snapshot', error)
+      return []
+    }
+    const bucket = snapshot.sessions.find((row) => row.sessionId === sessionKeyOf(sessionId))
+    const entries = bucket ? bucket.entries.map((entry) => ({ owner: entry.owner, scopes: [...entry.scopes] })) : []
+    const publicOwners = bucket ? { ...bucket.publicOwners } : {}
+    const pending = []
+    const conflicts = []
+
+    for (const declaration of declarations) {
+      for (const raw of declaration.scopes) {
+        const scope = normalizeScope(raw)
+        if (!scope) continue
+        if (PUBLIC_FILE_SET.has(scope)) {
+          const held = publicOwners[scope]
+            ?? pending.find((row) => row.owner !== declaration.owner && row.scopes.includes(scope))?.owner
+          if (held && held !== declaration.owner) {
+            conflicts.push({
+              kind: 'public-file',
+              scope,
+              owner: declaration.owner,
+              heldBy: held,
+              registeredScope: scope,
+              reason: '公共文件「' + scope + '」本会话已由 ' + held + ' 独占',
+            })
+          }
+        }
+        for (const entry of entries) {
+          if (entry.owner === declaration.owner) continue
+          for (const held of entry.scopes) {
+            if (!overlaps(scope, held)) continue
+            conflicts.push({
+              kind: 'scope-overlap',
+              scope,
+              owner: declaration.owner,
+              heldBy: entry.owner,
+              registeredScope: held,
+              reason: 'scope「' + scope + '」与 ' + entry.owner + ' 已登记的「' + held + '」相交',
+            })
+          }
+        }
+        for (const row of pending) {
+          if (row.owner === declaration.owner) continue
+          for (const held of row.scopes) {
+            if (!overlaps(scope, held)) continue
+            conflicts.push({
+              kind: 'scope-overlap',
+              scope,
+              owner: declaration.owner,
+              heldBy: row.owner,
+              registeredScope: held,
+              reason: 'scope「' + scope + '」与 ' + row.owner + ' 已登记的「' + held + '」相交',
+            })
+          }
+        }
+      }
+      const normalized = declaration.scopes.map((raw) => normalizeScope(raw)).filter(Boolean)
+      const existing = pending.find((row) => row.owner === declaration.owner)
+      if (existing) {
+        for (const scope of normalized) if (!existing.scopes.includes(scope)) existing.scopes.push(scope)
+      } else {
+        pending.push({ owner: declaration.owner, scopes: normalized })
+      }
+    }
+    return conflicts
+  }
+
+  function registerDeclarations(declarations, sessionId, turn) {
+    const results = []
+    for (const declaration of declarations) {
+      try {
+        results.push(registry.tryRegister({
+          owner: declaration.owner,
+          scopes: declaration.scopes,
+          sessionId: sessionId ?? undefined,
+          turn,
+        }))
+      } catch (error) {
+        degrade('slice-register', error, { owner: declaration.owner })
+        results.push({ ok: false, conflicts: [] })
+      }
+    }
+    return results
+  }
+
+  /** tools/pre-execute：只处理三个派活工具；读 prompt 头的存在与切片冲突。 */
+  async function preExecute(exec, next) {
+    const passThrough = async () => (typeof next === 'function' ? await next() : { kind: 'allow' })
+    try {
+      const tool = asString(exec?.name)
+      if (!tool || !DISPATCH_TOOLS.includes(tool)) return await passThrough()
+
+      const sessionId = getSessionId(exec)
+      // F1：合同关闭后彻底不管（连 audit 都不记）。
+      if (!effectiveEnabled(sessionId)) return await passThrough()
+      if (cfg.routeGate === 'off') return await passThrough()
+
+      touch()
+      const turn = state.dispatchCount + 1
+      state.dispatchCount = turn
+      const args = isPlainObject(exec?.arguments) ? exec.arguments : {}
+      const parsed = parseDispatchHeader(args.prompt)
+
+      if (!parsed.ok) {
+        record({
+          event: 'route-gate',
+          gate: cfg.routeGate,
+          tool,
+          session: sessionId,
+          turn,
+          ok: false,
+          errors: parsed.errors.slice(0, 8),
+        })
+        if (cfg.routeGate === 'enforce') {
+          state.deniedCount += 1
+          return { kind: 'deny', reason: denyReason(parsed.errors) }
+        }
+        return await passThrough()
+      }
+
+      const form = parsed.route?.form ?? null
+      const declarations = collectDeclarations(parsed, turn)
+      state.lastSliceCount.set(sessionKeyOf(sessionId), parsed.slices.length || declarations.length)
+
+      if (cfg.routeGate === 'audit') {
+        // audit 不阻断：能登记就登记（与 enforce 共用声明表），冲突只记账。
+        const results = registerDeclarations(declarations, sessionId, turn)
+        const conflicts = results.flatMap((result) => result.conflicts ?? [])
+        record({
+          event: 'dispatch',
+          gate: 'audit',
+          tool,
+          session: sessionId,
+          turn,
+          ok: true,
+          form,
+          sliceCount: parsed.slices.length,
+          scopes: declarationScopes(declarations),
+          conflictCount: conflicts.length,
+          conflicts: conflicts.length > 0 ? conflicts.map(compactConflict) : undefined,
+        })
+        return await passThrough()
+      }
+
+      // enforce：先全量预检，任何一条冲突整次拒绝，不做半登记。
+      const conflicts = findConflicts(declarations, sessionId)
+      if (conflicts.length > 0) {
+        state.deniedCount += 1
+        record({
+          event: 'slice-conflict',
+          gate: 'enforce',
+          tool,
+          session: sessionId,
+          turn,
+          conflicts: conflicts.map(compactConflict),
+        })
+        return { kind: 'deny', reason: sliceDenyReason(conflicts) }
+      }
+      const late = registerDeclarations(declarations, sessionId, turn)
+        .flatMap((result) => result.conflicts ?? [])
+      if (late.length > 0) {
+        state.deniedCount += 1
+        record({
+          event: 'slice-conflict',
+          gate: 'enforce',
+          tool,
+          session: sessionId,
+          turn,
+          conflicts: late.map(compactConflict),
+        })
+        return { kind: 'deny', reason: sliceDenyReason(late) }
+      }
+      record({
+        event: 'dispatch',
+        gate: 'enforce',
+        tool,
+        session: sessionId,
+        turn,
+        ok: true,
+        form,
+        sliceCount: parsed.slices.length,
+        scopes: declarationScopes(declarations),
+      })
+      return await passThrough()
+    } catch (error) {
+      degrade('pre-execute', error)
+      // F6：catch 内不再调 next（next 抛错后再调会二次派发）；fail-open 直接放行。
+      return { kind: 'allow' }
+    }
+  }
+
+  async function runCommand(invocation) {
+    try {
+      const sessionId = getSessionId(invocation)
+      const isRoot = isRootSessionContext({ agent: invocation?.agent })
+      const raw = typeof invocation?.rawInput === 'string' ? invocation.rawInput.trim() : ''
+      const words = raw.split(/\s+/).filter(Boolean)
+      const verb = (words[0] ?? 'status').toLowerCase()
+      const arg = words.slice(1).join(' ').trim()
+
+      switch (verb) {
+        case 'status':
+          return success(renderStatus(sessionId, isRoot))
+        case 'show': {
+          const body = protocolText()
+          return body ? success(body) : failure('协议文本为空：检查 protocol.default.md 或 $DSH_HOME/dsh-leader/protocol.md。')
+        }
+        case 'on':
+        case 'off': {
+          const enabled = verb === 'on'
+          const applied = applyEnabled(enabled, sessionId)
+          const source = applied.scoped ? '会话级' : '全局运行期'
+          return success('Leader 合同已' + (enabled ? '开启' : '关闭') + '（' + source + '）。'
+            + (applied.scoped ? '' : ' 未取得 session id 或会话状态不可写，已退回全局开关。'))
+        }
+        case 'close': {
+          if (!arg) return failure('用法：/leader close <agent>（子代理 session id 或 runId）')
+          const target = resolveAgentTarget(arg)
+          const result = await archiveChild(target, 'command')
+          return result.ok
+            ? success('已归档子代理会话：' + target + '（界面管理，不回收磁盘；可 unarchive 恢复）。')
+            : failure(result.reason)
+        }
+        case 'reset': {
+          if (sessionId && sessionStoreOk) {
+            try {
+              sessionStore.clear(sessionId)
+            } catch (error) {
+              degrade('session-state-clear', error, { session: sessionId })
+            }
+            registry.clearSession(sessionId)
+            state.lastSliceCount.delete(sessionKeyOf(sessionId))
+          } else {
+            state.globalEnabled = cfg.enabled
+            state.globalTouched = false
+            registry.clearSession(DEFAULT_SESSION_KEY)
+            state.lastSliceCount.delete(DEFAULT_SESSION_KEY)
+          }
+          return success('已重置 Leader 合同开关与切片登记（回到默认值 enabled=' + cfg.enabled + '）。')
+        }
+        default:
+          return failure('未知子命令「' + verb + '」。用法：/leader [status|show|on|off|close <agent>|reset]')
+      }
+    } catch (error) {
+      degrade('command', error)
+      return failure('leader 命令失败：' + renderError(error))
+    }
+  }
+
+  function setWorkspaceRegistry(service) {
+    state.workspaceRegistry = service && typeof service.archiveSession === 'function' ? service : null
+  }
+
+  function stats() {
+    return {
+      activeCount: state.activeCount,
+      dispatchCount: state.dispatchCount,
+      deniedCount: state.deniedCount,
+      degradedCount: state.degradedCount,
+      watchdogAlerts: state.watchdogAlerts,
+      abnormalEnds: state.abnormalEnds,
+      archivedCount: state.archivedCount,
+      trackedRuns: state.runs.size,
+      globalEnabled: state.globalEnabled,
+      globalTouched: state.globalTouched,
+    }
+  }
+
+  function readAudit() {
+    if (!audit) return []
+    try {
+      return audit.readAll()
+    } catch {
+      return []
+    }
+  }
+
+  function dispose() {
+    state.disposed = true
+    for (const timer of state.timers) {
+      try {
+        clearTimeout(timer)
+        clearInterval(timer)
+      } catch {
+        // 单个 timer 清理失败不影响其余
+      }
+    }
+    state.timers.clear()
+  }
+
+  return {
+    config: cfg,
+    text,
+    status: statusOf,
+    runCommand,
+    preExecute,
+    onSubagentStart,
+    onSubagentEnd,
+    onSessionDisposed,
+    onSessionEvent,
+    postExecute,
+    archiveChild,
+    capacity: capacityPlan,
+    startWatchdog,
+    setWorkspaceRegistry,
+    getSessionId,
+    stats,
+    readAudit,
+    degrade,
+    dispose,
+    paths: {
+      audit: audit?.filePath ?? null,
+      sessionState: sessionStore?.filePath ?? null,
+    },
+  }
+}
+
+/** createLeaderRuntime 自身意外失败时的空操作运行期：保证 apply 绝不抛。 */
+function createFallbackRuntime(config) {
+  let cfg
   try {
+    cfg = normalizeConfig(config)
+  } catch {
+    cfg = { enabled: false, order: 8000 }
+  }
+  return {
+    config: cfg,
+    text: () => '',
+    status: () => ({
+      enabled: false,
+      source: 'default',
+      lines: 0,
+      order: cfg.order ?? 8000,
+      isRoot: true,
+      sessionScoped: false,
+      activeCount: 0,
+    }),
+    runCommand: async () => ({
+      kind: 'error',
+      text: 'leader 运行期初始化失败，已降级为空操作；请检查 audit / 会话状态目录权限。',
+    }),
+    preExecute: async (_exec, next) => (typeof next === 'function' ? next() : { kind: 'allow' }),
+    onSubagentStart: () => {},
+    onSubagentEnd: () => {},
+    onSessionDisposed: () => {},
+    onSessionEvent: () => {},
+    postExecute: async (_exec, _result, next) => (typeof next === 'function' ? next() : { kind: 'accept' }),
+    archiveChild: async () => ({ ok: false, reason: '运行期初始化失败' }),
+    capacity: () => ({
+      fits: false,
+      reason: '运行期初始化失败',
+      workersPerWave: 0,
+      verifiersPerWave: 0,
+      waves: 0,
+    }),
+    startWatchdog: () => () => {},
+    setWorkspaceRegistry: () => {},
+    getSessionId,
+    stats: () => ({
+      activeCount: 0,
+      dispatchCount: 0,
+      deniedCount: 0,
+      degradedCount: 1,
+      watchdogAlerts: 0,
+      abnormalEnds: 0,
+      archivedCount: 0,
+      trackedRuns: 0,
+      globalEnabled: false,
+      globalTouched: false,
+    }),
+    readAudit: () => [],
+    degrade: () => {},
+    dispose: () => {},
+    paths: { audit: null, sessionState: null },
+  }
+}
+
+/**
+ * 插件入口：注册 section，并可选接入 /leader 命令、pre-execute 门禁、
+ * subagent 生命周期、workspaceRegistry 归档、watchdog。全部 fail-open。
+ * @param {object} ctx cordis 上下文。
+ * @param {object} [config] cordis.patch.yml 的插件配置。
+ * @returns {ReturnType<typeof createLeaderRuntime>} 运行期（便于测试与状态断言）。
+ */
+export function apply(ctx, config = {}) {
+  let runtime
+  try {
+    runtime = createLeaderRuntime({ ctx, config })
+  } catch {
+    runtime = createFallbackRuntime(config)
+  }
+  const safely = (label, fn) => {
+    try {
+      fn()
+    } catch (error) {
+      try {
+        runtime.degrade(label, error)
+      } catch {
+        // 连降级记录都失败也不能抛：apply 不得让宿主加载失败
+      }
+    }
+  }
+
+  safely('section', () => {
+    if (!ctx || typeof ctx.effect !== 'function' || typeof ctx.systemPrompt?.section !== 'function') {
+      throw new Error('systemPrompt 服务不可用')
+    }
     ctx.effect(
-      () => ctx.systemPrompt.section({ name: SECTION_NAME, order, interpolate: false, text }),
+      () => ctx.systemPrompt.section({
+        name: SECTION_NAME,
+        order: runtime.config.order,
+        interpolate: false,
+        text: runtime.text,
+      }),
       'dsh-leader: root-session protocol section',
     )
-  } catch {
-    // 注册失败就静默降级：不注入，但不影响会话。
-  }
+  })
+
+  safely('commands', () => {
+    const register = (host) => {
+      if (!host || typeof host.commands?.register !== 'function') return
+      host.effect(() => host.commands.register({
+        name: COMMAND_NAME,
+        description: 'Leader 合同：status / show / on / off / close / reset',
+        input: { hint: '[status|show|on|off|close <agent>|reset]' },
+        handler: (invocation) => runtime.runCommand(invocation),
+      }), 'dsh-leader: /leader command')
+    }
+    if (typeof ctx?.inject === 'function') ctx.inject(['commands'], (child) => register(child))
+    else register(ctx)
+  })
+
+  safely('workspaceRegistry', () => {
+    const bind = (host) => {
+      if (!host || typeof host.effect !== 'function') return
+      if (!host.workspaceRegistry) return
+      host.effect(() => {
+        runtime.setWorkspaceRegistry(host.workspaceRegistry)
+        return () => runtime.setWorkspaceRegistry(null)
+      }, 'dsh-leader: workspace registry')
+    }
+    if (typeof ctx?.inject === 'function') ctx.inject(['workspaceRegistry'], (child) => bind(child))
+    else bind(ctx)
+  })
+
+  safely('pre-execute', () => {
+    if (!ctx || typeof ctx.on !== 'function' || typeof ctx.effect !== 'function') return
+    ctx.effect(
+      () => ctx.on('tools/pre-execute', (exec, next) => runtime.preExecute(exec, next)),
+      'dsh-leader: dispatch gate',
+    )
+  })
+
+  safely('subagent-start', () => {
+    if (!ctx || typeof ctx.on !== 'function' || typeof ctx.effect !== 'function') return
+    ctx.effect(
+      () => ctx.on('subagent/start', (info) => runtime.onSubagentStart(info)),
+      'dsh-leader: subagent start',
+    )
+  })
+
+  safely('subagent-end', () => {
+    if (!ctx || typeof ctx.on !== 'function' || typeof ctx.effect !== 'function') return
+    ctx.effect(
+      () => ctx.on('subagent/end', (info) => runtime.onSubagentEnd(info)),
+      'dsh-leader: subagent end',
+    )
+  })
+
+  safely('session-disposed', () => {
+    if (!ctx || typeof ctx.on !== 'function' || typeof ctx.effect !== 'function') return
+    ctx.effect(
+      () => ctx.on('session/disposed', (session) => runtime.onSessionDisposed(session)),
+      'dsh-leader: session disposed',
+    )
+  })
+
+  safely('post-execute', () => {
+    // teamArchiveOnRetire=false 时完全不注册：调用链零副作用（复审 medium）。
+    if (!runtime.config.teamArchiveOnRetire) return
+    if (!ctx || typeof ctx.on !== 'function' || typeof ctx.effect !== 'function') return
+    ctx.effect(
+      () => ctx.on('tools/post-execute', (exec, result, next) => runtime.postExecute(exec, result, next)),
+      'dsh-leader: team retire observer',
+    )
+  })
+
+  safely('team-member-events', () => {
+    // 只有开启 teamArchiveOnRetire 才需要 name→session 映射；默认零开销。
+    if (!runtime.config.teamArchiveOnRetire) return
+    if (!ctx || typeof ctx.on !== 'function' || typeof ctx.effect !== 'function') return
+    ctx.effect(
+      () => ctx.on('session/event', (session, event) => runtime.onSessionEvent(session, event)),
+      'dsh-leader: team member map',
+    )
+  })
+
+  safely('watchdog', () => {
+    if (!ctx || typeof ctx.effect !== 'function') return
+    ctx.effect(() => runtime.startWatchdog(), 'dsh-leader: watchdog')
+  })
+
+  safely('dispose', () => {
+    // F6：插件卸载时清掉全部计时器（watchdog + 自动归档），避免泄漏。
+    if (!ctx || typeof ctx.effect !== 'function') return
+    ctx.effect(() => () => runtime.dispose(), 'dsh-leader: dispose')
+  })
+
+  return runtime
 }

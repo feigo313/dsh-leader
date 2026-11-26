@@ -1,0 +1,538 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { apply, getSessionId, DISPATCH_TOOLS } from '../index.js'
+
+/** 每个用例独立 $DSH_HOME，避免 audit/会话状态串档。 */
+function tempHome(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-leader-int-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return dir
+}
+
+/** 最小 stub ctx：effect/on/inject/commands/workspaceRegistry 都可按需缺失。 */
+function harness(options = {}) {
+  const handlers = new Map()
+  const commands = []
+  const archived = []
+  const archiveCalls = []
+  const disposers = []
+  const ctx = {
+    effect: (fn) => {
+      const disposer = fn()
+      if (typeof disposer === 'function') disposers.push(disposer)
+      return () => {}
+    },
+  }
+  if (options.systemPrompt !== false) {
+    ctx.systemPrompt = {
+      section: (section) => {
+        ctx.section = section
+        return () => {}
+      },
+    }
+  }
+  if (options.events !== false) {
+    ctx.on = (event, handler) => {
+      handlers.set(event, handler)
+      return () => {}
+    }
+  }
+  if (options.commands !== false) {
+    ctx.commands = {
+      register: (definition) => {
+        commands.push(definition)
+        return () => {}
+      },
+    }
+  }
+  if (options.workspaceRegistry !== false) {
+    ctx.workspaceRegistry = {
+      archiveSession: async (sessionId, archiveOptions) => {
+        archiveCalls.push({ sessionId, options: archiveOptions })
+        if (typeof options.archiveImpl === 'function') {
+          await options.archiveImpl(sessionId, archiveOptions)
+          return
+        }
+        archived.push(sessionId)
+      },
+    }
+  }
+  if (options.inject !== false) {
+    ctx.inject = (dependencies, callback) => {
+      const ready = dependencies.every((dep) => ctx[dep] !== undefined && ctx[dep] !== null)
+      if (ready) callback(ctx)
+      return () => {}
+    }
+  }
+  return { ctx, handlers, commands, archived, archiveCalls, disposers }
+}
+
+function mount(t, { config = {}, ...options } = {}) {
+  tempHome(t)
+  const h = harness(options)
+  const runtime = apply(h.ctx, config)
+  t.after(() => runtime.dispose())
+  return { ...h, runtime }
+}
+
+/** status 文本的最后一行是机器可读 JSON。 */
+function statusOf(text) {
+  const line = text.split('\n').find((row) => row.trim().startsWith('{'))
+  assert.ok(line, 'status 输出应含一行 JSON：\n' + text)
+  return JSON.parse(line)
+}
+
+async function run(h, rawInput, agent) {
+  const definition = h.commands[0]
+  assert.ok(definition, '/leader 命令应已注册')
+  assert.equal(definition.name, 'leader')
+  return definition.handler({ rawInput, agent, signal: new AbortController().signal })
+}
+
+function routePrompt(scope, owner = 'worker-a') {
+  return [
+    '[ROUTE] 形态=parallel-slices｜理由=切片实现｜写入范围=' + scope + '｜验收=npm test',
+    '[SLICE-1] owner=' + owner + '｜scope=' + scope + '｜产出=out.txt｜验收=npm test',
+  ].join('\n')
+}
+
+const allowNext = async () => ({ kind: 'allow' })
+
+test('enabled=false 不注入；order 默认为 8000', (t) => {
+  const h = mount(t, { config: { enabled: false } })
+  assert.equal(h.ctx.section.text({}), '')
+  assert.equal(h.ctx.section.order, 8000)
+  assert.equal(h.ctx.section.interpolate, false)
+})
+
+test('order 可配置', (t) => {
+  const h = mount(t, { config: { order: 9000 } })
+  assert.equal(h.ctx.section.order, 9000)
+})
+
+test('sessionScoped=false 时 /leader off 写全局运行期开关', async (t) => {
+  const h = mount(t)
+  assert.ok(h.ctx.section.text({}).includes('Leader 合同'))
+
+  const off = await run(h, 'off', {})
+  assert.equal(off.kind, 'success')
+  assert.equal(h.ctx.section.text({}), '')
+
+  const status = statusOf((await run(h, 'status', {})).text)
+  assert.equal(status.sessionScoped, false)
+  assert.equal(status.enabled, false)
+  assert.equal(status.source, 'override')
+
+  const on = await run(h, 'on', {})
+  assert.equal(on.kind, 'success')
+  assert.ok(h.ctx.section.text({}).includes('Leader 合同'))
+})
+
+test('/leader status 的 JSON 可断言', async (t) => {
+  const h = mount(t)
+  const result = await run(h, 'status', { id: 'root-1' })
+  assert.equal(result.kind, 'success')
+  const status = statusOf(result.text)
+  assert.deepEqual(Object.keys(status).sort(), [
+    'activeCount',
+    'enabled',
+    'isRoot',
+    'lines',
+    'order',
+    'sessionScoped',
+    'source',
+  ])
+  assert.equal(status.enabled, true)
+  assert.equal(status.source, 'default')
+  assert.equal(status.order, 8000)
+  assert.equal(status.isRoot, true)
+  assert.equal(status.sessionScoped, true)
+  assert.equal(status.activeCount, 0)
+  assert.ok(status.lines > 0)
+})
+
+test('会话级 on/off 只影响本会话；reset 恢复默认', async (t) => {
+  const h = mount(t)
+  await run(h, 'off', { id: 's1' })
+  assert.equal(h.ctx.section.text({ agent: { id: 's1' } }), '')
+  assert.ok(h.ctx.section.text({ agent: { id: 's2' } }).includes('Leader 合同'))
+
+  const status = statusOf((await run(h, 'status', { id: 's1' })).text)
+  assert.equal(status.enabled, false)
+  assert.equal(status.source, 'override')
+
+  await run(h, 'reset', { id: 's1' })
+  assert.ok(h.ctx.section.text({ agent: { id: 's1' } }).includes('Leader 合同'))
+})
+
+test('getSessionId 探针：多路径与抛错 getter', () => {
+  assert.equal(getSessionId({ agent: { id: 'a' } }), 'a')
+  assert.equal(getSessionId({ agent: { session: { id: 'b' } } }), 'b')
+  assert.equal(getSessionId({ scope: { session: { header: { id: 'c' } } } }), 'c')
+  assert.equal(getSessionId({ scope: { sessionId: 'd' } }), 'd')
+  assert.equal(getSessionId({}), null)
+  assert.equal(getSessionId(null), null)
+
+  const hostile = {}
+  Object.defineProperty(hostile, 'agent', {
+    get() {
+      throw new Error('boom')
+    },
+  })
+  assert.equal(getSessionId(hostile), null)
+  assert.deepEqual([...DISPATCH_TOOLS], ['subagent', 'subagent_fork', 'subagent_omp'])
+})
+
+test('pre-execute audit：缺 [ROUTE] 仍放行并记账', async (t) => {
+  const h = mount(t, { config: { routeGate: 'audit' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  assert.equal(typeof gate, 'function')
+
+  let nextCalls = 0
+  const decision = await gate(
+    { name: 'subagent', arguments: { prompt: '普通任务，没有头' }, agent: { id: 'root-1' } },
+    async () => {
+      nextCalls += 1
+      return { kind: 'allow' }
+    },
+  )
+  assert.deepEqual(decision, { kind: 'allow' })
+  assert.equal(nextCalls, 1)
+  assert.ok(h.runtime.readAudit().some((row) => row.event === 'route-gate' && row.ok === false))
+
+  const untouched = await gate({ name: 'read', arguments: {} }, allowNext)
+  assert.deepEqual(untouched, { kind: 'allow' })
+})
+
+test('pre-execute enforce：缺头 deny 且不调用 next；合法头放行', async (t) => {
+  const h = mount(t, { config: { routeGate: 'enforce' } })
+  const gate = h.handlers.get('tools/pre-execute')
+
+  let nextCalls = 0
+  const denied = await gate(
+    { name: 'subagent', arguments: { prompt: '没有头的任务' }, agent: { id: 'root-1' } },
+    async () => {
+      nextCalls += 1
+      return { kind: 'allow' }
+    },
+  )
+  assert.equal(denied.kind, 'deny')
+  assert.match(denied.reason, /§4\.3/)
+  assert.equal(nextCalls, 0)
+
+  const allowed = await gate(
+    { name: 'subagent', arguments: { prompt: routePrompt('src/a/') }, agent: { id: 'root-1' } },
+    async () => {
+      nextCalls += 1
+      return { kind: 'allow' }
+    },
+  )
+  assert.deepEqual(allowed, { kind: 'allow' })
+  assert.equal(nextCalls, 1)
+  assert.equal(h.runtime.stats().deniedCount, 1)
+})
+
+test('enforce 切片冲突：后到 deny，公共文件单 owner', async (t) => {
+  const h = mount(t, { config: { routeGate: 'enforce' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  const dispatch = (prompt) => gate({ name: 'subagent', arguments: { prompt }, agent: { id: 'root-1' } }, allowNext)
+
+  assert.equal((await dispatch(routePrompt('src/a/', 'worker-a'))).kind, 'allow')
+  const conflict = await dispatch(routePrompt('src/a/index.js', 'worker-b'))
+  assert.equal(conflict.kind, 'deny')
+  assert.match(conflict.reason, /§4\.4/)
+  assert.match(conflict.reason, /worker-a/)
+
+  assert.equal((await dispatch(routePrompt('src/b/', 'worker-c'))).kind, 'allow')
+
+  assert.equal((await dispatch(routePrompt('README.md', 'owner-readme'))).kind, 'allow')
+  const publicConflict = await dispatch(routePrompt('README.md', 'owner-other'))
+  assert.equal(publicConflict.kind, 'deny')
+  assert.match(publicConflict.reason, /公共文件/)
+})
+
+test('audit 模式下的切片冲突只记账、不阻断', async (t) => {
+  const h = mount(t, { config: { routeGate: 'audit' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  const dispatch = (prompt) => gate({ name: 'subagent', arguments: { prompt }, agent: { id: 'root-1' } }, allowNext)
+
+  assert.equal((await dispatch(routePrompt('src/a/', 'worker-a'))).kind, 'allow')
+  assert.equal((await dispatch(routePrompt('src/a/', 'worker-b'))).kind, 'allow')
+  const logged = h.runtime.readAudit().find((row) => row.event === 'dispatch' && row.conflictCount > 0)
+  assert.ok(logged, 'audit 应记录冲突数')
+})
+
+test('/leader close 调 workspaceRegistry.archiveSession（假实现）', async (t) => {
+  const h = mount(t)
+  const result = await run(h, 'close child-1', { id: 'root-1' })
+  assert.equal(result.kind, 'success')
+  assert.deepEqual(h.archived, ['child-1'])
+  assert.deepEqual(h.archiveCalls, [{ sessionId: 'child-1', options: { stopActivity: true } }])
+  assert.ok(h.runtime.readAudit().some((row) => row.event === 'archive' && row.childId === 'child-1'))
+})
+
+test('subagent/start|end 记账：activeCount、耗时、stopReason；close 支持 runId', async (t) => {
+  const h = mount(t)
+  const start = h.handlers.get('subagent/start')
+  const end = h.handlers.get('subagent/end')
+  assert.equal(typeof start, 'function')
+  assert.equal(typeof end, 'function')
+
+  start({ runId: 'r1', id: 'child-1', parentSessionId: 'root-1', provider: 'subagent', local: true })
+  assert.equal(h.runtime.stats().activeCount, 1)
+  end({
+    runId: 'r1',
+    id: 'child-1',
+    parentSessionId: 'root-1',
+    provider: 'subagent',
+    local: true,
+    stopReason: 'completed',
+  })
+  assert.equal(h.runtime.stats().activeCount, 0)
+
+  const record = h.runtime.readAudit().find((row) => row.event === 'subagent-end')
+  assert.ok(record)
+  assert.equal(record.stopReason, 'completed')
+  assert.equal(typeof record.durationMs, 'number')
+
+  const statusText = (await run(h, 'status', { id: 'root-1' })).text
+  const status = statusOf(statusText)
+  assert.equal(status.activeCount, 0)
+  assert.match(statusText, /watchdog：告警 0；异常结束 0/)
+
+  const result = await run(h, 'close r1', { id: 'root-1' })
+  assert.equal(result.kind, 'success')
+  assert.deepEqual(h.archived, ['child-1'])
+})
+
+test('archiveOnComplete=true 到期自动归档；默认 false 不归档', async (t) => {
+  const auto = mount(t, { config: { archiveOnComplete: true, reuseWindowMinutes: 0 } })
+  auto.handlers.get('subagent/start')({ runId: 'r-auto', id: 'child-auto', parentSessionId: 'root-1' })
+  auto.handlers.get('subagent/end')({
+    runId: 'r-auto',
+    id: 'child-auto',
+    parentSessionId: 'root-1',
+    stopReason: 'completed',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.deepEqual(auto.archived, ['child-auto'])
+  assert.ok(auto.runtime.readAudit().some((row) => row.event === 'archive' && row.trigger === 'auto'))
+
+  const manual = mount(t)
+  manual.handlers.get('subagent/start')({ runId: 'r-keep', id: 'child-keep', parentSessionId: 'root-1' })
+  manual.handlers.get('subagent/end')({
+    runId: 'r-keep',
+    id: 'child-keep',
+    parentSessionId: 'root-1',
+    stopReason: 'completed',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.deepEqual(manual.archived, [])
+})
+
+test('异常结束计入 abnormalEnds', async (t) => {
+  const h = mount(t)
+  h.handlers.get('subagent/start')({ runId: 'r2', id: 'child-2', parentSessionId: 'root-1' })
+  h.handlers.get('subagent/end')({ runId: 'r2', id: 'child-2', parentSessionId: 'root-1', stopReason: 'error' })
+  assert.equal(h.runtime.stats().abnormalEnds, 1)
+})
+
+test('服务缺失不抛：无 systemPrompt 也能 apply', (t) => {
+  tempHome(t)
+  assert.doesNotThrow(() => apply({}, {}))
+  const h = harness({ systemPrompt: false, commands: false, events: false, inject: false, workspaceRegistry: false })
+  assert.doesNotThrow(() => apply(h.ctx, {}))
+})
+
+test('workspaceRegistry 缺失时 close 只记 degraded、不抛', async (t) => {
+  const h = mount(t, { workspaceRegistry: false })
+  const result = await run(h, 'close child-1', { id: 'root-1' })
+  assert.equal(result.kind, 'error')
+  assert.match(result.text, /workspaceRegistry 不可用/)
+  assert.ok(
+    h.runtime.readAudit().some((row) => row.event === 'degraded' && row.where === 'archive-unavailable'),
+  )
+})
+
+test('F2 /leader close 传 stopActivity，并区分活跃/未知错误', async (t) => {
+  const active = mount(t, {
+    archiveImpl: async () => {
+      const error = new Error('active')
+      error.name = 'WorkspaceActiveSessionError'
+      throw error
+    },
+  })
+  const activeResult = await run(active, 'close child-active', { id: 'root-1' })
+  assert.equal(activeResult.kind, 'error')
+  assert.match(activeResult.text, /仍在运行/)
+  assert.ok(active.runtime.readAudit().some((row) => row.event === 'degraded' && row.kind === 'active'))
+
+  const unknown = mount(t, {
+    archiveImpl: async () => {
+      const error = new Error('unknown')
+      error.name = 'WorkspaceUnknownSessionError'
+      throw error
+    },
+  })
+  const unknownResult = await run(unknown, 'close child-missing', { id: 'root-1' })
+  assert.equal(unknownResult.kind, 'error')
+  assert.match(unknownResult.text, /不认识该 session id/)
+})
+
+test('F1 /leader off 后 enforce 门禁彻底放行', async (t) => {
+  const h = mount(t, { config: { routeGate: 'enforce' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  await run(h, 'off', {})
+
+  let nextCalls = 0
+  const allowed = await gate(
+    { name: 'subagent', arguments: { prompt: '没有头的任务' }, agent: { id: 'root-1' } },
+    async () => {
+      nextCalls += 1
+      return { kind: 'allow' }
+    },
+  )
+  assert.deepEqual(allowed, { kind: 'allow' })
+  assert.equal(nextCalls, 1)
+
+  await run(h, 'on', {})
+  const denied = await gate(
+    { name: 'subagent', arguments: { prompt: '没有头的任务' }, agent: { id: 'root-1' } },
+    async () => {
+      nextCalls += 1
+      return { kind: 'allow' }
+    },
+  )
+  assert.equal(denied.kind, 'deny')
+  assert.equal(nextCalls, 1)
+})
+
+test('F3 会话关闭时归档已跟踪子代理', async (t) => {
+  const h = mount(t)
+  h.handlers.get('subagent/start')({ runId: 'r-close', id: 'child-close', parentSessionId: 'root-1' })
+  h.handlers.get('subagent/end')({
+    runId: 'r-close',
+    id: 'child-close',
+    parentSessionId: 'root-1',
+    stopReason: 'completed',
+  })
+  h.handlers.get('session/disposed')({ id: 'root-1' })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.deepEqual(h.archived, ['child-close'])
+  assert.ok(
+    h.runtime.readAudit().some((row) => row.event === 'session-disposed' && row.session === 'root-1'),
+  )
+})
+
+test('F3 团队退役：team/member 映射后归档；解析不到记 degraded', async (t) => {
+  const h = mount(t, { config: { teamArchiveOnRetire: true } })
+  const memberEvent = h.handlers.get('session/event')
+  assert.equal(typeof memberEvent, 'function')
+  memberEvent({ id: 'lead-1' }, {
+    type: 'team/member',
+    data: { member: { name: 'worker-a', id: 'child-team' } },
+  })
+
+  const post = h.handlers.get('tools/post-execute')
+  assert.equal(typeof post, 'function')
+  let nextCalls = 0
+  const decision = await post(
+    { name: 'agent_teams_remove_member', arguments: { name: 'worker-a' } },
+    { isError: false },
+    async () => {
+      nextCalls += 1
+      return { kind: 'accept' }
+    },
+  )
+  assert.deepEqual(decision, { kind: 'accept' })
+  assert.equal(nextCalls, 1)
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.deepEqual(h.archived, ['child-team'])
+
+  const unresolved = await post(
+    { name: 'agent_teams_remove_member', arguments: { name: 'worker-unknown' } },
+    { isError: false },
+    async () => ({ kind: 'accept' }),
+  )
+  assert.deepEqual(unresolved, { kind: 'accept' })
+  assert.ok(h.runtime.readAudit().some((row) => row.event === 'team-retire' && row.resolved === false))
+  assert.ok(
+    h.runtime.readAudit().some((row) => row.event === 'degraded' && row.where === 'team-retire-unresolved'),
+  )
+})
+
+test('postExecute 不吞下游异常；teamArchiveOnRetire=false 不注册', async (t) => {
+  const off = mount(t)
+  assert.equal(off.handlers.has('tools/post-execute'), false)
+
+  const on = mount(t, { config: { teamArchiveOnRetire: true } })
+  const post = on.handlers.get('tools/post-execute')
+  assert.equal(typeof post, 'function')
+  await assert.rejects(
+    post(
+      { name: 'read', arguments: {} },
+      { isError: false },
+      async () => {
+        throw new Error('downstream boom')
+      },
+    ),
+    /downstream boom/,
+  )
+})
+
+test('F6 pre-execute 异常不调用 next（fail-open allow）', async (t) => {
+  const h = mount(t, { config: { routeGate: 'enforce' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  const args = {}
+  Object.defineProperty(args, 'prompt', {
+    get() {
+      throw new Error('boom')
+    },
+  })
+
+  let nextCalls = 0
+  const decision = await gate(
+    { name: 'subagent', arguments: args, agent: { id: 'root-1' } },
+    async () => {
+      nextCalls += 1
+      return { kind: 'allow' }
+    },
+  )
+  assert.deepEqual(decision, { kind: 'allow' })
+  assert.equal(nextCalls, 0)
+  assert.ok(h.runtime.readAudit().some((row) => row.event === 'degraded' && row.where === 'pre-execute'))
+})
+
+test('F7 status 容量行使用真实声明数，缺省显示 -', async (t) => {
+  const h = mount(t)
+  const before = (await run(h, 'status', { id: 'root-1' })).text
+  assert.match(before, /切片数 -/)
+
+  const gate = h.handlers.get('tools/pre-execute')
+  await gate(
+    { name: 'subagent', arguments: { prompt: routePrompt('src/a/') }, agent: { id: 'root-1' } },
+    allowNext,
+  )
+  const after = (await run(h, 'status', { id: 'root-1' })).text
+  assert.match(after, /切片数 1/)
+})
+
+test('未知子命令与缺参返回 error，不抛', async (t) => {
+  const h = mount(t)
+  const unknown = await run(h, 'bogus', { id: 'root-1' })
+  assert.equal(unknown.kind, 'error')
+  assert.match(unknown.text, /未知子命令/)
+
+  const missing = await run(h, 'close', { id: 'root-1' })
+  assert.equal(missing.kind, 'error')
+  assert.match(missing.text, /用法/)
+})
