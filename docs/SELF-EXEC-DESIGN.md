@@ -1,0 +1,100 @@
+# 主代理自我执行检测（selfExecCheck）设计
+
+版本：dsh-leader 0.2.x。实现：index.js（pre-execute 挂钩）+ lib/self-exec.js（纯判定模块）；配置
+selfExecCheck = off | audit | enforce，默认 audit，走 DEFAULT_CONFIG / normalizeConfig / runtime-config 白名单 / GET /dsh-leader/api/state。
+
+## 1. 问题
+
+合同把「实现类工作交给子代理」写成文字约束，但主代理完全可以不派活、自己读文件、跑命令、改文件。
+routeGate 只审「派活时的 [ROUTE] 头」，对「根本没有派活」这件事不可见。本检测补上可观测、可拦截的触发规则。
+
+## 2. 生效范围（只有根会话）
+
+- 仅根会话：沿用 index.js 的 isRootSessionContext（origin=subagent、delegationDepth>0、
+  parentSession/parentSessionId 均判非根；缺少 header 时按根处理，宁可观测不漏）。
+- 取不到 session id 时不判定（避免跨会话串号）。
+- 本会话已派出过子代理（派活被放行，或 subagent/start 的 parentSessionId）→ 不判定、不记账。
+  派活是解除检测的开关。
+
+## 3. 两条判定线
+
+### 3.1 变更类调用（mutation，阈值 2 个不同路径）
+
+识别（lib/self-exec.js 的 classifyMutation）：已知写工具（write/edit/multi_edit/apply_patch/
+create_file/delete_file/move_file/copy_file、ops_* 写变体）；任意非只读工具的 args 含 file_path/filePath
+或真值 write（read/read_* 等只读工具豁免，否则读文件会被误判）；shell 里的明显写盘（重定向 > / >>、
+tee、sed/perl -i、truncate、dd of=、touch/mkdir/rm/mv/cp/ln/chmod/chown、git apply/checkout/...、
+PowerShell Set-Content/Out-File 等）。
+
+计数：按「不同路径」累计（复用 lib/slices.js 的 normalizeScope：小写、正斜杠、去 ./ 与尾斜杠，
+「./src/a.js」与「src/a.js」等价）；同一文件反复编辑只算 1 条；一个调用命中 N 个新路径算 N 条；
+解析不出路径的变更类调用（如 git checkout）每次折算 1 条未知路径。第 2 条不同路径的调用即触线：
+audit 放行并记 1 条事件；enforce 直接拒绝这次调用（主代理因此最多只改到 1 个文件）。
+
+### 3.2 连续读/跑命令（read-run，阈值 3 次）
+
+- 「读」= read/read_*、ops_read_*、ops_stat/grep/glob/diff、grep/glob（只认本地文件）；
+  「跑」= 所有 shell 工具调用（含写盘命令）。
+- 连续计数；任何其它工具调用会把连击清零。第 3 次连续读/跑触线：audit 每次连击只记首条；
+  enforce 拒绝第 3 次（重试仍拒，但派活/其它工具不受影响）。
+
+## 4. enforce 语义与死锁分析
+
+- 只 deny 当前这一次工具调用，不改参数、不摘工具、不引入物理限制；deny 后模型仍可调用任意工具。
+- 派活工具在 selfExecGate 之前分流，从不被它检查/拒绝 → 不存在「必须先派活才能解锁、但派活被拒」的死锁。
+- 被拒不落账：拒绝的变更调用不写路径、不推进连续计数；读/跑被拒后连击停在阈值-1。
+- reason 明确给出：主代理不得自己改 ≥2 个文件 / 不得连续自己读+跑 ≥3 次、请先派子代理（[ROUTE] 头）、
+  /leader off 或 config.json / PATCH /dsh-leader/api/config 关闭（设置页控件随下个版本提供）。
+- 合同 enabled=false 或 /leader off（会话级）时不判定；检测/记账异常只写 degraded，放行工具（fail-open）。
+
+## 5. 事件（audit.jsonl）
+
+event=self-execution，与 dispatch/slice-conflict 同台账，只新增、不改旧字段：
+
+    { event, kind: 'mutation'|'read-run', gate: 'audit'|'enforce', tool, session, ok, denied,
+      count, distinctPaths?, paths?, tools, recentTools, dispatched, ts }
+
+- session：会话标识，便于跨会话对账；tools：read-run 的连续序列 / mutation 的最近工具序列（≤6 个）；
+  recentTools：含非读跑调用的最近窗口，便于还原现场。
+- audit：read-run 每次连击只记首条；mutation 触线后每新增一个不同路径记 1 条（同路径重写不重复）；
+  同一次调用同时触线时只记 mutation（enforce 也按 mutation 理由拒）；enforce 每次拒绝记 1 条（denied=true）。
+- 原有 dispatch / route-gate / slice-conflict 字段不变。
+
+## 6. 配置与暴露
+
+- DEFAULT_CONFIG.selfExecCheck='audit'；normalizeConfig 只接受 off/audit/enforce（trim+小写），
+  非法回落 audit；未知键照旧保留。
+- runtime-config 白名单校验 selfExecCheck；GET /dsh-leader/api/state 返回 selfExecCheck；
+  PATCH /config 可热改（无需重启）。
+- /leader reset 清空本会话的自我执行计数（mutation 路径、连续连击、已派活标记）。
+- /leader status 的 lines 是合同实时行数（本版 73），示例不要照抄旧值 29。
+
+## 7. 误伤边界（明确不判）
+
+- 脚本内部写盘（node -e fs.writeFileSync、python 脚本、构建工具产物）、npm/pnpm install、docker、
+  terminal_send 打字、run_code 内 node:fs：静态不可见，不判。
+- 只读工具参数里的 path 不算变更；通用探针只认 file_path/filePath 与真值 write，且 read/read_* 豁免。
+- sed -i 只取最后一个非选项 token 当路径；多目标命令（chmod a b）可能只记一个，计数偏少。
+- 同一文件反复改只算 1 条，所以「一个文件改 10 次」不会触发 mutation；行数不参与判定
+  （无法静态判断时按次数折算）。
+- 已派活即永久解除：先派一个空转任务即可绕过后续检测（当前口径的取舍，见 §8）。
+- 连续读/跑只认本地 read/shell；web 检索、todo/render 等会清零连击，不判。
+- enforce 下连续读 3 个文件即拦（第 3 次读/跑调用被 deny）；日常排障建议保持 audit，
+  只有确实要硬规则时再开 enforce。
+- 子代理与嵌套会话完全不判。
+
+## 8. 残余风险
+
+- 空转派活绕过；派活后主代理继续自执行不会被拦。
+- 写盘识别是启发式：读写混合工具、脚本封装、stdin 管道写盘会漏判；shell 变量路径（> "$OUT"）
+  记成未知路径而非真实路径。
+- git add/commit 这类只改索引/对象、不直接落工作区的命令不判。
+- pwsh -Command "Set-Content …" 把写命令藏在参数里的调用漏判（只识别命令头与显式 -Path）。
+- 检测状态在内存：宿主重启/插件重载后计数清零（audit 台账保留历史）。
+- 派活放行即视为「已派活」（即使下游 hook 最终拒绝该次派发）；被 routeGate 拒绝的派发不计入。
+- 只 deny 单次调用，不阻止模型换一个工具继续（如改用 run_code），属于软拒定位。
+
+## 9. 测试
+
+test/self-exec.test.mjs 覆盖：audit 记账（mutation/read-run）、enforce 两种拒绝、已派活不拦、
+off 不记、子代理会话不生效、同路径去重与 ./ 归一、ops_bash 写盘识别、session 与工具序列字段、/state 暴露。

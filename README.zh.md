@@ -1,0 +1,154 @@
+# dsh-leader
+
+[English](README.md) | [中文](README.zh.md)
+
+给 DeepSeek Harness 的根会话主代理注入一份「Leader 合同」：主代理只做大管家（统筹 / 切片 / 派活 / 验收），实现类工作交给子代理；子代理与嵌套会话不注入，避免套娃。
+
+注入之外还提供两条可观测通道（事件记账、调用级派活审计）和一套设置面（设置页 + 本地 HTTP API + 运行期配置层）。零运行时依赖，只用 Node 内置模块；ESM，需要 Node.js 22 或更新。
+
+变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 注入什么
+
+注入的是一份约束主代理分工方式的合同，要点：
+
+- **角色**：本会话主代理是 leader——理解目标、定计划、切片、派活、审计、整合、汇报；实现类工作默认交给子代理，只有切不开的部分才自己动手。
+- **什么时候必须派**：要改 ≥2 个文件；需要 ≥3 次工具调用的调研、验证或排障；有可并行的独立分支；预计产出 >200 行代码或要大量读取；交付物 >1 个。
+- **`[ROUTE]` 头**：每次派活的 prompt 第一行是 `[ROUTE] 形态=…｜理由=…｜写入范围=…｜验收=…`。四个字段名是固定的中文词（门禁按字面解析），值可自由书写；`model=` 与 `effort=` 可选。
+- **切片**：并行只切互不相交的片。同一产物路径只允许一个 owner；公共文件（README、package.json、入口文件、锁文件）单点处理；每片自带验收。
+- **验收分离**：写代码的不给自己签字，由 verifier 或 leader 核对 diff、数字与回滚路径。
+- **反绕过**：明确不许「先直接做完再总结」。
+
+合同文本是外置的：`$DSH_HOME/dsh-leader/protocol.md`（用户覆盖）优先于包内 `protocol.default.md`（出厂兜底）。两份都按 mtime+size 热读，改完下一轮生效，不用重启。出厂文本是中文，且可整份替换——想换成英文合同，覆盖这个文件即可。
+
+## 通道（三条）
+
+| # | 通道 | 做什么 | 不做什么 |
+| --- | --- | --- | --- |
+| 1 | `systemPrompt.section` 注入 | 根会话 system prompt 出现合同；子代理 / 嵌套会话跳过 | 不碰工具权限、不 append 消息 |
+| 2 | 事件观测 | 监听 `subagent/start`、`subagent/end` 记账（0 token）、watchdog 计时、`/leader status` 计数 | 不阻塞、不等待子代理、不自动替人决策 |
+| 3 | `tools/pre-execute` 调用级审计 / 软拒 | 读 `exec.arguments.prompt` 的 `[ROUTE]` 头；`audit` 记账、`enforce` 对缺头或切片冲突 `deny` | **不摘工具、不改参数、不冒充物理限制** |
+
+第 3 条只是**调用级软拒**：工具始终可见，参数原样传给下游；`deny` 只拒绝这一次调用，模型仍可再次发起。插件只能验证「声明存在且互不冲突」，不能验证「声明属实」（见「边界」一节）。
+
+## 行为
+
+- **注入**：只对根会话返回合同文本；`origin=subagent`、`delegationDepth>0`、有 `parentSession(Id)` 的会话一律返回空串。
+- **开关**：默认跟随配置 `enabled`。取得 session id 且会话状态可写时，`/leader on|off` 只改本会话；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 `sessionScoped:false`。
+- **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不解析。
+- **模型 / effort 对账**：`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
+- **切片登记**：会话级 scope 表；同一产物路径只允许一个 owner（按声明判定）。公共文件（README / package.json / index.js / 锁文件）默认单 owner。`enforce` 下后到的冲突调用被整次拒绝，已派出的不撤销。
+- **生命周期**：`subagent/end` 记 runId / 子会话 id / 父会话 id / stopReason / 耗时；默认**不自动归档**。`/leader close <agent>` 显式调 `workspaceRegistry.archiveSession(childId, {stopActivity:true})`（活跃 / 未知会话错误分开提示）；`archiveOnComplete=true` 时按 `reuseWindowMinutes` 计时归档（计时器 `unref`，进程可退出）。另两个归档时机：`session/disposed`（会话关闭）归档该会话已跟踪的直接子代理；`teamArchiveOnRetire=true` 时在 `agent_teams_remove_member` 成功后，用参数 / 结果 / `team/member` 映射解析 session id 归档，解析不到记 `degraded` 跳过。
+- **watchdog**：按 `watchdog.silentMinutes` 自维护 `unref` 计时器；有活跃子代理且长时间无活动时记审计并计数，绝不阻塞。没有可确认的「安全注入提醒」API，因此只记账，不注入提醒。
+- **fail-open**：任何异常只记录不抛；`apply` 自身失败也不会让宿主加载失败。
+
+## 自我执行检测
+
+同一个 `pre-execute` hook 还负责发现「主代理没派活、自己把实现做了」。判断口径是「本会话有没有派出过子代理」，不看正文怎么写。
+
+- **作用范围**：只对根会话、合同已开启、且本会话尚未派出过子代理时生效；派出第一个子代理后，本会话不再干预。
+- **档位**：`selfExecCheck` 为 `off` / `audit`（默认）/ `enforce`。
+- **变更类记账**：写工具、带 `file_path` / `path` 或 `write` 参数的调用，以及 shell 里的明显写盘命令（重定向、`tee`、`sed -i`、`dd of=`、git 写子命令、PowerShell 写 cmdlet）。按「不同路径」在会话内累计，同一文件反复改只算 1 条；解析不出路径的变更类调用按「一次调用 = 一条未知路径」折算。
+- **连续读跑记账**：连续的「读本地文件 / 跑命令」调用会累计成一条 streak，其他工具调用会把它清零。
+- **触线**：第 2 条不同路径，或连续第 3 次读 / 跑调用。
+- **结果**：`audit` 往 `audit.jsonl` 记一条 `self-execution` 事件后放行；`enforce` 拒绝这一次调用——被拒的调用不算已执行，工具仍可见、参数不改，重试仍会被拒。派活本身不受这条检测影响，不会把会话卡死。
+- **关闭方式**：设置页没有这个开关，直接写运行期配置层 `$DSH_HOME/dsh-leader/config.json` 的 `{"selfExecCheck":"off"}`；删掉该键回到默认档。
+
+## 设置页与 HTTP API
+
+设置页注册在宿主 `settings.section`，标题「Leader 合同」。包含：状态卡（enabled / source / lines / order / sessionScoped / activeCount / 容量 / 审计计数）、总开关、路由门禁、模型 / 推理等级核对、并行优先开关（明示费 token）、复用窗口 / 组大小 / watchdog 阈值、合同文本预览与编辑、恢复出厂、子代理模型只读说明。
+
+宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）：
+
+| 方法 | 路径 | 作用 |
+| --- | --- | --- |
+| GET | `/dsh-leader/api/state` | 当前生效状态与计数（含 `globalOverride`） |
+| PATCH | `/dsh-leader/api/config` | 部分配置写入；返回 `{ok, config, errors}`，允许部分生效 |
+| GET | `/dsh-leader/api/protocol` | 当前合同文本与来源（override / default） |
+| PUT | `/dsh-leader/api/protocol` | 写覆盖文件（写前 `.bak`） |
+| DELETE | `/dsh-leader/api/protocol` | 删覆盖文件，恢复出厂 |
+| GET | `/dsh-leader/api/session?sessionId=…` | 会话级开关状态 |
+| POST | `/dsh-leader/api/session` | 写会话级开关 |
+
+## 安装
+
+`dsh-leader` 是 DeepSeek Harness 的插件包：自带 bundle patch（`cordis.patch.yml`）与 Web 客户端，零运行时依赖、无需构建，要求 Node.js 22 或更新。
+
+从插件市场安装：搜 `dsh-leader` 装上即可，DSH 会补上依赖与 bundle 条目；包内 patch 以 `enabled: true`、`order: 8000` 启动插件。
+
+本地检出（改代码时）：改两处 profile 的 `package.json`——`dependencies` 里加 `"dsh-leader": "link:<检出目录>"`，`dsh.profile.bundles` 里加 `"dsh-leader"`；再用该 profile 的包管理器装好依赖，重载 DSH。
+
+装好后在根会话执行 `/leader status`，或打开设置页的「Leader 合同」，两处都应有响应。
+
+## 配置（cordis.patch.yml）
+
+| 配置 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 合同总开关（会话级覆盖见上） |
+| `order` | `8000` | section 顺序 |
+| `routeGate` | `audit` | `off` / `audit` / `enforce`：只校验 prompt 头存在与切片冲突 |
+| `routeModelCheck` | `audit` | `off` / `audit` / `enforce`：核对 `[ROUTE]` 的 `model=` / `effort=` 声明与实际派发参数 |
+| `selfExecCheck` | `audit` | `off` / `audit` / `enforce`：统计主代理在派活前自己动手的变更类调用与连续读跑调用 |
+| `parallelFirst` | `false` | 已归一与暴露；合同文本未按此插值，当前实现无行为接线 |
+| `sliceGroupSize` | `5` | 每组切片数（容量计算） |
+| `maxActiveSubagents` | `8` | 宿主硬上限镜像，用于容量展示 |
+| `routeHeaderRequired` | `true` | 合同要求每次派活带 `[ROUTE]`；门禁始终解析，此键不改变判定 |
+| `archiveOnComplete` | `false` | 默认不自动归档 |
+| `reuseWindowMinutes` | `15` | 仅 `archiveOnComplete=true` 时生效 |
+| `teamArchiveOnRetire` | `false` | 团队退役后归档（监听 `agent_teams_remove_member`；id 解析不到则跳过） |
+| `watchdog.enabled` | `true` | 事件监听（0 token） |
+| `watchdog.silentMinutes` | `10` | 静默阈值 |
+| `auditLogMaxMB` | `5` | `audit.jsonl` 轮转上限（当前 + 2 份归档） |
+
+非法值由 `normalizeConfig` 回落默认；未知键保留不报错。
+
+**运行期配置层**：`$DSH_HOME/dsh-leader/config.json` 优先于 cordis 配置，再优先于出厂默认；按 mtime+size 热读，原子写（tmp+rename）。设置页改的就是这一层，删掉该文件即回到 cordis 配置。
+
+优先级细节：`/leader on|off` 在拿不到 session id 时会写**运行期全局覆盖**，它会压住 config.json；此后通过设置页改 `enabled` 会清除该覆盖并立即生效（`GET /state` 的 `globalOverride` 可诊断）。
+
+## 命令
+
+    /leader [status|show|on|off|close <agent>|reset]
+
+- `status`：人读摘要 + 末行机器可读 JSON：
+
+        {"enabled":true,"source":"default","lines":29,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+
+  `source` 为 `override`（会话级覆盖或运行期全局覆盖）或 `default`（配置值）。
+- `show`：打印当前生效的合同文本。
+- `on` / `off`：会话级优先，退化时写运行期全局开关。
+- `close <agent>`：接受子代理 session id 或 `runId`，调 `workspaceRegistry.archiveSession`。归档是界面管理，不回收磁盘，可 `unarchive` 恢复。
+- `reset`：清本会话覆盖与切片登记；无 session id 时回到配置默认。
+
+命令通过 `ctx.inject(['commands'])` 可选注册；服务缺失时不注册、不报错。返回值遵循宿主 `CommandResult`（`{kind:'success'|'error', text}`）；`{kind:'text'}` 不是 dsh-commands 的契约，未知 kind 会在宿主边界抛 `TypeError`。
+
+## 文本来源
+
+1. `$DSH_HOME/dsh-leader/protocol.md`（用户覆盖，推荐改这份）
+2. 包内 `protocol.default.md`（出厂兜底）
+
+两份都按 mtime+size 缓存，改完下一轮生效，不用重启。
+
+## 审计与状态文件
+
+- `$DSH_HOME/dsh-leader/audit.jsonl`：append-only JSONL，按 `auditLogMaxMB` 轮转（当前 + 2 份归档）。事件：`dispatch`、`route-gate`、`slice-conflict`、`subagent-start`、`subagent-end`、`session-disposed`、`team-retire`、`archive`、`watchdog`、`degraded`、`self-execution`。
+- `$DSH_HOME/dsh-leader/session-state.json`：会话级开关（原子写）。
+
+## 边界
+
+- 不摘工具、不改参数、不冒充物理限制；`deny` 不是沙箱。
+- 只按声明判冲突，不读磁盘、不验声明属实。
+- 团队退役归档是尽力而为：参数 / 结果 / `team/member` 映射能解析出 session id 才归档，解析不到只记 `degraded`，不猜。
+- 模型菜单行（`conversation.input.model.options`）未做：会话级开关走 `/leader on|off` 或设置页；子代理模型只读展示，不建第二真源。
+
+## 不做什么
+
+- **不做 worktree 隔离**：不替子代理建分支或工作树，也不做合并评审；要隔离请用宿主或其他插件。
+- **不做团队运行时**：不自建成员名册、任务 DAG、邮箱与调度器；团队编制交给宿主的 AgentTeams（或专门的团队运行时插件）。
+- **不做上下文压缩 / 磁盘清理**：归档只影响界面与唤醒门禁，不回收磁盘；压缩交给上下文插件，本插件不写第二套。
+
+## 开发
+
+    npm test
+
+测试跑在 Node 内置的 test runner 上（`node --test test/*.test.mjs`），没有构建步骤。

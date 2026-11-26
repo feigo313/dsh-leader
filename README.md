@@ -1,112 +1,159 @@
 # dsh-leader
 
-给 DeepSeek Harness 的根会话主代理注入一份「Leader 合同」：主代理只做大管家（统筹/派活/验收），复杂任务必须开子代理；子代理与嵌套会话不注入，避免套娃。
+[English](README.md) | [中文](README.zh.md)
 
-**v0.2.0（正式版，非 beta）**。在注入之外增加两条可观测通道（事件记账、调用级派活审计）与一套设置面（设置页 + 本地 HTTP API + 运行期配置层）。零依赖，只用 Node 内置模块，ESM，node >= 22。
+A plugin for DeepSeek Harness. It injects a leader contract into the root session's system prompt: the main agent plans, splits the work, dispatches subagents, and checks what comes back, while implementation work runs in those subagents. Subagents and nested sessions are not injected, so the contract never recurses.
 
-> 版本口径：npm 包 <code>dsh-leader</code> 目标版本 **0.2.0**；本仓 <code>package.json</code> 当前记为 <code>0.2.0-beta.2</code>，发布时置为 <code>0.2.0</code>。变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+Outside the injection, the plugin provides two observability channels — event accounting and call-level dispatch auditing — and a settings surface: a settings page, a local HTTP API, and a runtime config layer. It has no runtime dependencies and uses only Node built-ins. It is ESM and requires Node.js 22 or newer.
 
-## 通道（三条）
+Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
-| # | 通道 | 做什么 | 不做什么 |
+## What gets injected
+
+The injected text is a contract for how the main agent divides work. Its main points:
+
+- **Role.** The main agent is the leader of this session: understand the goal, plan, slice the work, dispatch, audit, integrate, report. Implementation work goes to subagents by default; the leader edits only what cannot be split.
+- **When to delegate.** Any of: two or more files; three or more tool calls of research, verification, or debugging; independent branches that can run in parallel; more than 200 lines of code or heavy reading; more than one deliverable.
+- **The `[ROUTE]` header.** Every dispatch prompt opens with `[ROUTE] 形态=…｜理由=…｜写入范围=…｜验收=…`. The four field names are fixed Chinese words, because the gate parses them literally; the values are free text. `model=` and `effort=` are optional.
+- **Slicing.** Parallel work is split into non-overlapping slices. One owner per output path; public files (README, package.json, entry files, lock files) are handled once; every slice carries its own acceptance criteria.
+- **Verification separation.** Whoever wrote the code does not sign it off; a verifier or the leader checks the diff, the numbers, and the rollback path.
+- **Anti-bypass.** "Finish the work first, summarize afterwards" is explicitly not allowed.
+
+The contract text is external. `$DSH_HOME/dsh-leader/protocol.md` (user override) wins over the packaged `protocol.default.md`. Both are read hot by mtime+size, so an edit applies on the next turn without a restart. The text ships in Chinese and can be replaced as a whole, so an English contract can be dropped in at the same path.
+
+## Channels (three)
+
+| # | Channel | Does | Does not |
 | --- | --- | --- | --- |
-| 1 | <code>systemPrompt.section</code> 注入 | 根会话 system prompt 出现合同；子代理 / 嵌套会话跳过 | 不碰工具权限、不 append 消息 |
-| 2 | 事件观测 | 监听 <code>subagent/start</code>、<code>subagent/end</code> 记账（0 token）、watchdog 计时、<code>/leader status</code> 计数 | 不阻塞、不等待子代理、不自动替人决策 |
-| 3 | <code>tools/pre-execute</code> 调用级审计 / 软拒 | 读 <code>exec.arguments.prompt</code> 的 <code>[ROUTE]</code> 头；<code>audit</code> 记账、<code>enforce</code> 对缺头或切片冲突 <code>deny</code> | **不摘工具、不改参数、不冒充物理限制** |
+| 1 | `systemPrompt.section` injection | Puts the contract into the root session's system prompt; skips subagents and nested sessions | Does not touch tool permissions; does not append messages |
+| 2 | Event observation | Listens to `subagent/start` and `subagent/end` (0 tokens), runs a watchdog timer, keeps the counters behind `/leader status` | Does not block; does not wait on subagents; does not decide for the user |
+| 3 | `tools/pre-execute` call-level audit / soft deny | Reads the `[ROUTE]` header from `exec.arguments.prompt`; `audit` records, `enforce` returns `deny` for a missing header or a slice conflict | Does not remove the tool; does not rewrite arguments; is not a physical limit |
 
-第 3 条只是**调用级软拒**：工具始终可见，参数原样传给下游；<code>deny</code> 拒绝的是本次调用，模型仍可再次发起。插件只能验证「声明存在且互不冲突」，不能验证「声明属实」（PLAN §4.3 / §7 B2）。
+Channel 3 is a call-level soft deny. The tool stays visible and the arguments pass through unchanged; `deny` rejects this one call only, and the model can try again. The plugin can verify that a declaration exists and does not conflict with another one; it cannot verify that a declaration is true (see Boundaries).
 
-## 行为
+## Behavior
 
-- **注入**：只对根会话返回合同文本；<code>origin=subagent</code>、<code>delegationDepth&gt;0</code>、有 <code>parentSession(Id)</code> 的会话一律返回空串。
-- **开关**：默认跟随配置 <code>enabled</code>。取得 session id 且会话状态可写时，<code>/leader on|off</code> 只改本会话；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 <code>sessionScoped:false</code>。
-- **派活门禁**：仅 <code>subagent</code> / <code>subagent_fork</code> / <code>subagent_omp</code> 三个工具的 <code>prompt</code> 参与解析。<code>routeGate=audit</code> 缺头只记账并放行；<code>routeGate=enforce</code> 缺头返回 <code>deny</code>（reason 指回合同 §4.3）；<code>routeGate=off</code> 不解析。
-- **切片登记**：会话级 scope 表；同一产物路径只允许一个 owner（按声明判定）。公共文件（README / package.json / index.js / 锁文件）默认单 owner。<code>enforce</code> 下后到的冲突调用被整次拒绝，已派出的不撤销（F15）。
-- **生命周期**：<code>subagent/end</code> 记 runId / 子会话 id / 父会话 id / stopReason / 耗时；默认**不自动归档**。<code>/leader close &lt;agent&gt;</code> 显式调 <code>workspaceRegistry.archiveSession(childId, {stopActivity:true})</code>（活跃 / 未知会话错误分开提示）；<code>archiveOnComplete=true</code> 时按 <code>reuseWindowMinutes</code> 计时归档（计时器 <code>unref</code>，进程可退出）。另两个归档时机：<code>session/disposed</code>（会话关闭）归档该会话已跟踪的直接子代理；<code>teamArchiveOnRetire=true</code> 时在 <code>agent_teams_remove_member</code> 成功后用参数/结果或 <code>team/member</code> 映射解析 session id 归档，解析不到记 <code>degraded</code> 跳过。
-- **watchdog**：按 <code>watchdog.silentMinutes</code> 自维护 <code>unref</code> 计时器；有活跃子代理且长时间无活动时记 audit 并计数，绝不阻塞。本版没有可确认的「安全注入提醒」API，因此只记账，不注入提醒。
-- **fail-open**：任何异常只记录不抛；<code>apply</code> 自身失败也不会让宿主加载失败。
+- **Injection.** Contract text is returned for the root session only. Sessions with `origin=subagent`, `delegationDepth>0`, or a `parentSession(Id)` get an empty string.
+- **Switch.** Follows the configured `enabled` by default. With a session id and writable session state, `/leader on|off` changes only that session; without one it falls back to a runtime global switch (not written to the cordis config, lost on restart) and reports `sessionScoped:false`.
+- **Dispatch gate.** Only the `prompt` argument of `subagent`, `subagent_fork`, and `subagent_omp` is parsed. `routeGate=audit` records a missing header and allows the call; `enforce` returns `deny` with a reason that points back to the dispatch contract; `off` does not parse.
+- **Model and effort check.** `routeModelCheck=off` skips it. `audit` records any difference between the `model=` / `effort=` declared in `[ROUTE]` and the actual dispatch arguments (`provider` / `model` / `reasoning_effort`) in the `dispatch` event, then allows the call; `enforce` returns `deny` on a mismatch. An undeclared field is not an error. `model` accepts `provider/model` or a bare model name; `effort` comparison ignores case.
+- **Slice registry.** A per-session scope table. An output path has one owner at a time, decided from declarations. Public files (README, package.json, index.js, lock files) are single-owner by default. Under `enforce`, a later conflicting call is rejected as a whole; calls that were already dispatched are not revoked.
+- **Lifecycle.** `subagent/end` records runId, child session id, parent session id, stopReason, and duration. Automatic archiving is off by default. `/leader close <agent>` calls `workspaceRegistry.archiveSession(childId, {stopActivity:true})`, with separate messages for active and unknown sessions. With `archiveOnComplete=true`, archiving is scheduled after `reuseWindowMinutes` (the timer is `unref`ed, so it never holds the process open). Two more archiving points: `session/disposed` archives the tracked direct subagents of the closed session; with `teamArchiveOnRetire=true`, a successful `agent_teams_remove_member` archives that member's session when its id resolves from arguments, results, or the `team/member` map, and otherwise records `degraded` and skips.
+- **Watchdog.** A self-maintained, `unref`ed timer. When subagents are active and nothing happens for `watchdog.silentMinutes`, it records an event and increments a counter. It never blocks. No confirmed host API exists for injecting a reminder, so this build only records.
+- **Fail-open.** Exceptions are recorded, never thrown. A failing `apply` does not keep the host from loading.
 
-## 配置（cordis.patch.yml）
+## Self-execution check
 
-| 配置 | 默认 | 说明 |
+The same `pre-execute` hook watches for the main agent doing implementation work itself instead of dispatching.
+
+- **Scope.** Root session only, contract enabled, and only until that session dispatches its first subagent. After a dispatch, the check stands down for that session.
+- **Modes.** `selfExecCheck`: `off`, `audit` (default), `enforce`.
+- **Mutation accounting.** Write tools, arguments that carry `file_path` / `path` or `write`, and shell commands that write (redirection, `tee`, `sed -i`, `dd of=`, git write subcommands, PowerShell write cmdlets). Distinct paths accumulate per session, so editing the same file again counts once. A mutating call whose path cannot be resolved counts as one unknown path.
+- **Sequence accounting.** Consecutive local read/run calls — reading files or running commands — form a streak; any other tool call resets it.
+- **Thresholds.** The second distinct path, or the third consecutive read/run call.
+- **Outcome.** `audit` writes a `self-execution` event to `audit.jsonl` and lets the call through. `enforce` denies that call: it is not counted as executed, the tool stays visible, and a retry is denied again. Dispatching a subagent is never blocked by this check, so it cannot deadlock the session.
+- **Switch.** The settings page does not expose a control for it. Turn it off with `$DSH_HOME/dsh-leader/config.json` containing `{"selfExecCheck":"off"}`, or remove the key to return to the default.
+
+## Settings page and HTTP API
+
+The settings page registers under the host's `settings.section`, titled "Leader 合同". It contains a status card (enabled, source, lines, order, sessionScoped, activeCount, capacity, audit counts), the global switch, the route gate, the model/effort check, a parallel-first switch labelled as costing more tokens, the reuse window / group size / watchdog threshold, a contract text preview with edit and restore-default, and a read-only note on subagent models. The page text is Chinese.
+
+Host routes, loopback only, method allowlist, request body up to 64 KB, JSON errors throughout:
+
+| Method | Path | Purpose |
 | --- | --- | --- |
-| <code>enabled</code> | <code>true</code> | 合同总开关（会话级覆盖见上） |
-| <code>order</code> | <code>8000</code> | section 顺序 |
-| <code>routeGate</code> | <code>audit</code> | <code>off</code> / <code>audit</code> / <code>enforce</code>：只校验 prompt 头存在与切片冲突 |
-| <code>parallelFirst</code> | <code>false</code> | 已归一与暴露；本版无行为接线（合同文本未按此插值） |
-| <code>sliceGroupSize</code> | <code>5</code> | 每组切片数（容量计算） |
-| <code>maxActiveSubagents</code> | <code>8</code> | 宿主硬上限镜像，用于容量展示 |
-| <code>routeHeaderRequired</code> | <code>true</code> | 合同要求每次派活带 <code>[ROUTE]</code> |
-| <code>archiveOnComplete</code> | <code>false</code> | 默认不自动归档 |
-| <code>reuseWindowMinutes</code> | <code>15</code> | 仅 <code>archiveOnComplete=true</code> 时生效 |
-| <code>teamArchiveOnRetire</code> | <code>false</code> | 团队退役后归档（监听 <code>agent_teams_remove_member</code>；id 解析不到则跳过） |
-| <code>watchdog.enabled</code> | <code>true</code> | 事件监听（0 token） |
-| <code>watchdog.silentMinutes</code> | <code>10</code> | 静默阈值 |
-| <code>auditLogMaxMB</code> | <code>5</code> | <code>audit.jsonl</code> 轮转上限（保留 3 份） |
+| GET | `/dsh-leader/api/state` | Effective state and counters, including `globalOverride` |
+| PATCH | `/dsh-leader/api/config` | Partial config write; returns `{ok, config, errors}` and allows partial success |
+| GET | `/dsh-leader/api/protocol` | Contract text in effect and its source (`override` or `default`) |
+| PUT | `/dsh-leader/api/protocol` | Write the override file (a `.bak` is written first) |
+| DELETE | `/dsh-leader/api/protocol` | Delete the override file, back to the packaged text |
+| GET | `/dsh-leader/api/session?sessionId=…` | Per-session switch state |
+| POST | `/dsh-leader/api/session` | Write the per-session switch |
 
-非法值由 <code>normalizeConfig</code> 回落默认；未知键保留不报错。
+## Install
 
-**运行期配置层**：<code>$DSH_HOME/dsh-leader/config.json</code> 优先于 cordis 配置，再优先于出厂默认；按 mtime+size 热读，原子写（tmp+rename）。设置页改的就是这一层，删掉该文件即回到 cordis 配置。
+`dsh-leader` is a DeepSeek Harness plugin package. It declares a bundle patch (`cordis.patch.yml`) and a web client, has no runtime dependencies, and needs no build step. Node.js 22 or newer.
 
-优先级细节：<code>/leader on|off</code> 在拿不到 session id 时会写**运行期全局覆盖**，它会压住 config.json；此后通过设置页改 <code>enabled</code> 会清除该覆盖并立即生效（<code>GET /state</code> 的 <code>globalOverride</code> 可诊断）。
+From the plugin marketplace: install the `dsh-leader` listing. DSH adds the dependency and the bundle entry, and the bundled patch starts the plugin with `enabled: true` and `order: 8000`.
 
-## 命令
+From a local checkout, edit your DSH profile's `package.json` in two places:
+
+1. `dependencies`: add `"dsh-leader": "link:<path-to-this-checkout>"`
+2. `dsh.profile.bundles`: add `"dsh-leader"`
+
+Install the profile's dependencies with the package manager the profile uses, then reload DSH.
+
+Either way, `/leader status` in a root session and the "Leader 合同" settings page should both respond.
+
+## Configuration (cordis.patch.yml)
+
+| Config | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Master switch for the contract (per-session override above) |
+| `order` | `8000` | Section order |
+| `routeGate` | `audit` | `off` / `audit` / `enforce`: checks that the prompt header exists and that slices do not conflict |
+| `routeModelCheck` | `audit` | `off` / `audit` / `enforce`: compares the `model=` / `effort=` declared in `[ROUTE]` with the actual dispatch arguments |
+| `selfExecCheck` | `audit` | `off` / `audit` / `enforce`: counts the main agent's own mutating and read/run calls before it dispatches |
+| `parallelFirst` | `false` | Normalized and exposed; the contract text is not interpolated from it, so nothing is wired to it yet |
+| `sliceGroupSize` | `5` | Slices per group (capacity math) |
+| `maxActiveSubagents` | `8` | Mirror of the host's hard limit, used for capacity display |
+| `routeHeaderRequired` | `true` | The contract requires a `[ROUTE]` header on every dispatch; the gate always parses it, and this key does not change the decision |
+| `archiveOnComplete` | `false` | Do not archive automatically by default |
+| `reuseWindowMinutes` | `15` | Only applies when `archiveOnComplete=true` |
+| `teamArchiveOnRetire` | `false` | Archive a retired team member (listens to `agent_teams_remove_member`; skips when no id resolves) |
+| `watchdog.enabled` | `true` | Event listening (0 tokens) |
+| `watchdog.silentMinutes` | `10` | Silence threshold |
+| `auditLogMaxMB` | `5` | `audit.jsonl` rotation limit (current plus two archives) |
+
+Illegal values fall back to defaults in `normalizeConfig`; unknown keys are kept and do not raise errors.
+
+**Runtime config layer.** `$DSH_HOME/dsh-leader/config.json` takes precedence over the cordis config, which takes precedence over the factory defaults. It is read hot by mtime+size and written atomically (tmp + rename). The settings page writes this layer; delete the file to fall back to the cordis config.
+
+Note on precedence: `/leader on|off` without a session id writes a **runtime global override**, which also outranks `config.json`. Changing `enabled` from the settings page afterwards clears that override and takes effect immediately (`globalOverride` in `GET /state` shows the diagnosis).
+
+## Commands
 
     /leader [status|show|on|off|close <agent>|reset]
 
-- <code>status</code>：人读摘要 + 末行机器可读 JSON：
+- `status`: a readable summary, then one machine-readable JSON line:
 
         {"enabled":true,"source":"default","lines":29,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
-  <code>source</code> 为 <code>override</code>（会话级覆盖或运行期全局覆盖）或 <code>default</code>（配置值）。
-- <code>show</code>：打印当前生效的合同文本。
-- <code>on</code> / <code>off</code>：会话级优先，退化时写运行期全局开关。
-- <code>close &lt;agent&gt;</code>：接受子代理 session id 或 <code>runId</code>，调 <code>workspaceRegistry.archiveSession</code>。归档是界面管理，不回收磁盘，可 <code>unarchive</code> 恢复。
-- <code>reset</code>：清本会话覆盖与切片登记；无 session id 时回到配置默认。
+  `source` is `override` (session override or runtime global override) or `default` (the configured value).
+- `show`: print the contract text currently in effect.
+- `on` / `off`: per-session first; falls back to the runtime global switch.
+- `close <agent>`: accepts a subagent session id or a `runId` and calls `workspaceRegistry.archiveSession`. Archiving is UI management; it frees no disk and can be undone with `unarchive`.
+- `reset`: clear this session's overrides and slice registry; with no session id, fall back to the configured defaults.
 
-命令通过 <code>ctx.inject(['commands'])</code> 可选注册；服务缺失时不注册、不报错。返回值遵循宿主 <code>CommandResult</code>（<code>{kind:'success'|'error', text}</code>）；任务书里的 <code>{kind:'text'}</code> 不是 dsh-commands 的契约，未知 kind 会在宿主边界抛 <code>TypeError</code>。
+The command registers optionally through `ctx.inject(['commands'])`; when the service is missing it is not registered and no error is raised. Return values follow the host `CommandResult` (`{kind:'success'|'error', text}`); `{kind:'text'}` is not the dsh-commands contract and raises `TypeError` at the host boundary.
 
-## 设置页与 HTTP API
+## Text sources
 
-设置页注册在宿主 <code>settings.section</code>（标题「Leader 合同」），包含：状态卡（enabled / source / lines / order / sessionScoped / activeCount / 容量 / 审计计数）、总开关、routeGate 下拉、并行优先开关（明示费 token）、复用窗口 / 组大小 / watchdog 阈值、合同文本预览与编辑、恢复出厂、子代理模型只读说明。
+1. `$DSH_HOME/dsh-leader/protocol.md` — user override, the file to edit
+2. packaged `protocol.default.md` — factory fallback
 
-宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）：
+Both are cached by mtime+size. Edits apply on the next turn; no restart.
 
-| 方法 | 路径 | 作用 |
-| --- | --- | --- |
-| GET | <code>/dsh-leader/api/state</code> | 当前生效状态与计数（含 <code>globalOverride</code>） |
-| PATCH | <code>/dsh-leader/api/config</code> | 部分配置写入；返回 <code>{ok, config, errors}</code>，允许部分生效 |
-| GET | <code>/dsh-leader/api/protocol</code> | 当前合同文本与来源（override/default） |
-| PUT | <code>/dsh-leader/api/protocol</code> | 写覆盖文件（写前 <code>.bak</code>） |
-| DELETE | <code>/dsh-leader/api/protocol</code> | 删覆盖文件，恢复出厂 |
-| GET | <code>/dsh-leader/api/session?sessionId=…</code> | 会话级开关状态 |
-| POST | <code>/dsh-leader/api/session</code> | 写会话级开关 |
+## Audit and state files
 
-## 文本来源
+- `$DSH_HOME/dsh-leader/audit.jsonl`: append-only JSONL, rotated by `auditLogMaxMB` (current plus two archives). Events: `dispatch`, `route-gate`, `slice-conflict`, `subagent-start`, `subagent-end`, `session-disposed`, `team-retire`, `archive`, `watchdog`, `degraded`, `self-execution`.
+- `$DSH_HOME/dsh-leader/session-state.json`: per-session switches (atomic writes).
 
-1. <code>$DSH_HOME/dsh-leader/protocol.md</code>（用户覆盖，推荐改这份）
-2. 包内 <code>protocol.default.md</code>（出厂兜底）
+## Boundaries
 
-两份都按 mtime+size 缓存，改完下一轮生效，不用重启。
+- It does not remove tools, rewrite arguments, or pretend to be a physical limit. `deny` is not a sandbox.
+- Conflicts are judged from declarations only: it does not read the disk and does not verify that a declaration is true.
+- Team-retire archiving is best effort: it archives only when a session id resolves from arguments, results, or the `team/member` map; otherwise it records `degraded` instead of guessing.
+- No model menu row (`conversation.input.model.options`): per-session switching is `/leader on|off` or the settings page; subagent models are shown read-only, with no second source of truth.
 
-## 审计与状态文件
+## What it does not do
 
-- <code>$DSH_HOME/dsh-leader/audit.jsonl</code>：append-only JSONL，按 <code>auditLogMaxMB</code> 轮转（当前 + 2 份归档）。事件：<code>dispatch</code>、<code>route-gate</code>、<code>slice-conflict</code>、<code>subagent-start</code>、<code>subagent-end</code>、<code>session-disposed</code>、<code>team-retire</code>、<code>archive</code>、<code>watchdog</code>、<code>degraded</code>。
-- <code>$DSH_HOME/dsh-leader/session-state.json</code>：会话级开关（原子写）。
+- **No worktree isolation.** It does not create branches or worktrees for subagents and does not review or merge their output; use the host or another plugin for isolation.
+- **No team runtime.** No roster, task DAG, mailboxes, or scheduler of its own; team structure belongs to the host's AgentTeams (or a dedicated team runtime plugin).
+- **No context compaction or disk cleanup.** Archiving affects the UI and wake-up gating only and frees no disk. Compaction belongs to the context plugin, and this plugin keeps no second copy.
 
-## 不做什么
-
-- **不做 worktree 隔离**：不替子代理建分支或工作树，也不做合并评审；要隔离请用宿主或其他插件。
-- **不做团队运行时**：不自建成员名册、任务 DAG、邮箱与调度器；团队编制交给宿主的 AgentTeams（或专门的团队运行时插件）。
-- **不做上下文压缩 / 磁盘清理**：归档只影响界面与唤醒门禁，不回收磁盘；压缩交给上下文插件，本插件不写第二套。
-
-## 边界
-
-- 不摘工具、不改参数、不冒充物理限制；<code>deny</code> 不是沙箱。
-- 只按声明判冲突，不读磁盘、不验声明属实。
-- 团队退役归档是尽力而为：参数 / 结果 / <code>team/member</code> 映射能解析出 session id 才归档，解析不到只记 <code>degraded</code>，不猜。
-- 模型菜单行（<code>conversation.input.model.options</code>）未做：会话级开关走 <code>/leader on|off</code> 或设置页；子代理模型只读展示，不建第二真源。
-
-## 开发
+## Development
 
     npm test
+
+The tests run on Node's built-in test runner (`node --test test/*.test.mjs`). There is nothing to build.
