@@ -2,6 +2,12 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.2.2 (2026-11-27)
+
+### Fixed
+
+- README（英文 / 中文）：自我执行检测的关闭方式改为「设置页下拉 + config.json」；`/leader status` 示例的 `lines` 由过期值 29 改为实际 73；设置页文案随宿主语言中英自适应一句补上。
+
 ## 0.2.1 (2026-11-27)
 
 ### Added

@@ -52,11 +52,11 @@ The same `pre-execute` hook watches for the main agent doing implementation work
 - **Sequence accounting.** Consecutive local read/run calls — reading files or running commands — form a streak; any other tool call resets it.
 - **Thresholds.** The second distinct path, or the third consecutive read/run call.
 - **Outcome.** `audit` writes a `self-execution` event to `audit.jsonl` and lets the call through. `enforce` denies that call: it is not counted as executed, the tool stays visible, and a retry is denied again. Dispatching a subagent is never blocked by this check, so it cannot deadlock the session.
-- **Switch.** The settings page does not expose a control for it. Turn it off with `$DSH_HOME/dsh-leader/config.json` containing `{"selfExecCheck":"off"}`, or remove the key to return to the default.
+- **Switch.** The settings page ("Leader Contract") exposes a `selfExecCheck` dropdown once the host has loaded this version. You can also write `$DSH_HOME/dsh-leader/config.json` with `{"selfExecCheck":"off"}`, or remove the key to return to the default.
 
 ## Settings page and HTTP API
 
-The settings page registers under the host's `settings.section`, titled "Leader 合同". It contains a status card (enabled, source, lines, order, sessionScoped, activeCount, capacity, audit counts), the global switch, the route gate, the model/effort check, a parallel-first switch labelled as costing more tokens, the reuse window / group size / watchdog threshold, a contract text preview with edit and restore-default, and a read-only note on subagent models. The page text is Chinese.
+The settings page registers under the host's `settings.section`, titled "Leader 合同". It contains a status card (enabled, source, lines, order, sessionScoped, activeCount, capacity, audit counts), the global switch, the route gate, the model/effort check, a parallel-first switch labelled as costing more tokens, the reuse window / group size / watchdog threshold, a contract text preview with edit and restore-default, and a read-only note on subagent models. The page text follows the DSH GUI locale: Chinese when the interface is Chinese, English otherwise.
 
 Host routes, loopback only, method allowlist, request body up to 64 KB, JSON errors throughout:
 
@@ -117,7 +117,7 @@ Note on precedence: `/leader on|off` without a session id writes a **runtime glo
 
 - `status`: a readable summary, then one machine-readable JSON line:
 
-        {"enabled":true,"source":"default","lines":29,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+        {"enabled":true,"source":"default","lines":73,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
   `source` is `override` (session override or runtime global override) or `default` (the configured value).
 - `show`: print the contract text currently in effect.

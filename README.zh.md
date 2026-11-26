@@ -52,11 +52,11 @@
 - **连续读跑记账**：连续的「读本地文件 / 跑命令」调用会累计成一条 streak，其他工具调用会把它清零。
 - **触线**：第 2 条不同路径，或连续第 3 次读 / 跑调用。
 - **结果**：`audit` 往 `audit.jsonl` 记一条 `self-execution` 事件后放行；`enforce` 拒绝这一次调用——被拒的调用不算已执行，工具仍可见、参数不改，重试仍会被拒。派活本身不受这条检测影响，不会把会话卡死。
-- **关闭方式**：设置页没有这个开关，直接写运行期配置层 `$DSH_HOME/dsh-leader/config.json` 的 `{"selfExecCheck":"off"}`；删掉该键回到默认档。
+- **关闭方式**：设置页（「Leader 合同」）有 `selfExecCheck` 下拉（宿主加载当前版本后可见）；也可以直接写运行期配置层 `$DSH_HOME/dsh-leader/config.json` 的 `{"selfExecCheck":"off"}`，删掉该键回到默认档。
 
 ## 设置页与 HTTP API
 
-设置页注册在宿主 `settings.section`，标题「Leader 合同」。包含：状态卡（enabled / source / lines / order / sessionScoped / activeCount / 容量 / 审计计数）、总开关、路由门禁、模型 / 推理等级核对、并行优先开关（明示费 token）、复用窗口 / 组大小 / watchdog 阈值、合同文本预览与编辑、恢复出厂、子代理模型只读说明。
+设置页注册在宿主 `settings.section`，标题「Leader 合同」，文案随 DSH 界面语言中英自适应。包含：状态卡（enabled / source / lines / order / sessionScoped / activeCount / 容量 / 审计计数）、总开关、路由门禁、模型 / 推理等级核对、并行优先开关（明示费 token）、复用窗口 / 组大小 / watchdog 阈值、合同文本预览与编辑、恢复出厂、子代理模型只读说明。
 
 宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）：
 
@@ -112,7 +112,7 @@
 
 - `status`：人读摘要 + 末行机器可读 JSON：
 
-        {"enabled":true,"source":"default","lines":29,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+        {"enabled":true,"source":"default","lines":73,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
   `source` 为 `override`（会话级覆盖或运行期全局覆盖）或 `default`（配置值）。
 - `show`：打印当前生效的合同文本。
