@@ -1,75 +1,77 @@
-# 更新日志
+# Changelog
 
-dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
+[English](CHANGELOG.md) | [中文](CHANGELOG.zh.md)
+
+Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
 ## 0.2.3 (2026-11-27)
 
 ### Added
 
-- **子代理默认模型 / 思考等级接管**：`dispatchModel` / `dispatchEffort` / `dispatchModelRequired`；接管开启后合同末尾追加一行要求每次 `[ROUTE]` 写 `model=` / `effort=`，缺失或写错在 audit 记账、enforce 软拒（独立于 `routeGate`）。新增 `GET /dsh-leader/api/models`（读不到时降级 `unavailable` 并只记一次 degraded）。
-- **`run_code` 写盘识别**：`run_code` / `code` / `python` 载荷里命中 fs 写 API 即计入变更类调用，堵住「代码里写文件」这条绕过路。
+- **Subagent default model / reasoning effort takeover**: <code>dispatchModel</code> / <code>dispatchEffort</code> / <code>dispatchModelRequired</code>; once takeover is on, one line is appended to the end of the contract requiring every <code>[ROUTE]</code> to declare <code>model=</code> / <code>effort=</code> — a missing or wrong value is recorded in audit, and soft-rejected under enforce (independently of <code>routeGate</code>). New <code>GET /dsh-leader/api/models</code> (when unreadable it degrades to <code>unavailable</code> and logs degraded only once).
+- **<code>run_code</code> write detection**: an fs write API hit inside a <code>run_code</code> / <code>code</code> / <code>python</code> payload now counts as a mutation-class call, closing the "write files from code" bypass.
 
 ### Changed
 
-- **默认档变更**：`selfExecCheck` 默认 `audit` → `enforce`（只统计变更类调用，第 2 个不同路径直接拒）；新增 `selfExecReadRun` 默认 `audit` 接管连续读/跑。
-- **设置页瘦身**：只保留状态摘要、总开关、子代理默认模型/思考等级、合同文本四块；路由门禁、模型核对、自执行档位、并行优先、复用窗口、切片组、watchdog、容量全部从界面撤掉，只留配置与 API。
-- **合同默认英文**：`protocol.default.md` 改英文（同义内容 token 更省），中文版另存 `protocol.zh.md`。
-- 空合同预览不再渲染 200px 空文本框：无数据 / 空文本 / 有文本三态分别处理。
+- **Default change**: <code>selfExecCheck</code> default goes from <code>audit</code> to <code>enforce</code> (counts mutation-class calls only; the 2nd distinct path is rejected outright); new <code>selfExecReadRun</code> defaults to <code>audit</code> and takes over consecutive read/run detection.
+- **Settings page slimmed down**: only four blocks remain — status summary, master switch, subagent default model / reasoning effort, and contract text; route gate, model check, self-execution level, parallel-first, reuse window, slice group, watchdog and capacity are all dropped from the UI and kept in config and the API only.
+- **Contract defaults to English**: <code>protocol.default.md</code> is now English (same meaning, fewer tokens); the Chinese version is kept separately as <code>protocol.zh.md</code>.
+- An empty contract preview no longer renders a 200px empty text box: no data / empty text / text present are now handled as three separate states.
 
 ## 0.2.2 (2026-11-27)
 
 ### Fixed
 
-- README（英文 / 中文）：自我执行检测的关闭方式改为「设置页下拉 + config.json」；`/leader status` 示例的 `lines` 由过期值 29 改为实际 73；设置页文案随宿主语言中英自适应一句补上。
+- README (English / Chinese): how to turn off self-execution detection now reads "settings page dropdown + config.json"; the <code>lines</code> in the <code>/leader status</code> example goes from the stale 29 to the actual 73; one sentence was added so the settings page copy adapts between Chinese and English with the host language.
 
 ## 0.2.1 (2026-11-27)
 
 ### Added
 
-- **主代理自我执行检测（<code>selfExecCheck</code>）**：同一 <code>tools/pre-execute</code> 钩子增加根会话自执行检测，<code>off</code> / <code>audit</code>（默认）/ <code>enforce</code>。只对根会话、合同开启且本会话尚未派过子代理时生效：变更类调用按不同路径累计到 2 条、连续「读本地文件 / 跑命令」到 3 次即触线；<code>audit</code> 只记 <code>self-execution</code> 事件（带 <code>session</code> 与工具序列），<code>enforce</code> 只拒绝触线的那一次调用（不改参数、不摘工具，派活永不被拦）。配置走 <code>DEFAULT_CONFIG</code> / <code>normalizeConfig</code> / 运行期配置白名单，<code>GET /dsh-leader/api/state</code> 暴露 <code>selfExecCheck</code>。
-- **审计事件从 10 类增至 11 类**：新增 <code>self-execution</code>（<code>kind</code> 为 <code>mutation</code> / <code>read-run</code>）；其余 10 类不变：<code>dispatch</code> / <code>route-gate</code> / <code>slice-conflict</code> / <code>subagent-start</code> / <code>subagent-end</code> / <code>session-disposed</code> / <code>team-retire</code> / <code>archive</code> / <code>watchdog</code> / <code>degraded</code>。
+- **Main-agent self-execution detection (<code>selfExecCheck</code>)**: the same <code>tools/pre-execute</code> hook now also detects root-session self-execution, <code>off</code> / <code>audit</code> (default) / <code>enforce</code>. It applies only to the root session, with the contract on, and before this session has dispatched any subagent: mutation-class calls accumulate distinct paths up to 2, and 3 consecutive "read a local file / run a command" calls trip the line; <code>audit</code> only records a <code>self-execution</code> event (with <code>session</code> and the tool sequence), while <code>enforce</code> only rejects the call that trips the line (never rewrites arguments, never removes tools, and dispatching work is never blocked). Config goes through <code>DEFAULT_CONFIG</code> / <code>normalizeConfig</code> / the runtime config allowlist, and <code>GET /dsh-leader/api/state</code> exposes <code>selfExecCheck</code>.
+- **Audit events grow from 10 to 11 kinds**: new <code>self-execution</code> (<code>kind</code> is <code>mutation</code> / <code>read-run</code>); the other 10 are unchanged: <code>dispatch</code> / <code>route-gate</code> / <code>slice-conflict</code> / <code>subagent-start</code> / <code>subagent-end</code> / <code>session-disposed</code> / <code>team-retire</code> / <code>archive</code> / <code>watchdog</code> / <code>degraded</code>.
 
-- **设置页改进**：<code>settings.section</code> 排序前移到第 2 位并加图标；同一张卡片同时注册到插件详情页（<code>plugins.detail.section</code>）；新增 <code>selfExecCheck</code> 下拉（宿主未加载该字段时置灰并提示重启后生效）；界面文案随 DSH 语言设置中英自适应（<code>ctx.locale</code>）。
-- **README 双语**：<code>README.md</code> 英文主版，<code>README.zh.md</code> 中文版，顶部互切；两者都不含版本号。
+- **Settings page improvements**: <code>settings.section</code> moves up to position 2 and gets an icon; the same card is also registered on the plugin detail page (<code>plugins.detail.section</code>); a new <code>selfExecCheck</code> dropdown (greyed out with a restart-to-take-effect hint when the host has not loaded the field); the UI copy adapts between Chinese and English with the DSH language setting (<code>ctx.locale</code>).
+- **Bilingual README**: <code>README.md</code> is the English main version, <code>README.zh.md</code> the Chinese one, with switch links at the top of both; neither carries a version number.
 
 ### Changed
 
-- <code>protocol.default.md</code> 增补「主代理自我执行检测」一节，原第十一节顺延为第十二节。
+- <code>protocol.default.md</code> gains a "main-agent self-execution detection" section; the former section 11 is renumbered to section 12.
 
 ## 0.2.0
 
 
-> 对外正式版，不挂 beta 标签，<code>package.json</code> 已置为 <code>0.2.0</code>。
-> Added 按发布时的能力面整理（含 0.1.0 起就有的根会话注入），beta 线内的问题修正归入 Fixed。
+> Public GA release, no beta label; <code>package.json</code> is already set to <code>0.2.0</code>.
+> Added is organized by the capability surface at release time (including the root-session injection that has existed since 0.1.0); fixes made inside the beta line are filed under Fixed.
 
 ### Added
 
-- **根会话合同注入**：根会话 system prompt 注入可编辑的 Leader 合同；<code>origin=subagent</code>、<code>delegationDepth&gt;0</code>、有 <code>parentSession(Id)</code> 的会话一律不注入。合同文本外置：<code>$DSH_HOME/dsh-leader/protocol.md</code> 优先，包内 <code>protocol.default.md</code> 兜底，按 mtime+size 热读。
-- **[ROUTE] / [SLICE-n] 派活头**：<code>tools/pre-execute</code> 解析 <code>subagent</code> / <code>subagent_fork</code> / <code>subagent_omp</code> 的 prompt；<code>routeGate</code> 支持 <code>off</code> / <code>audit</code> / <code>enforce</code>，<code>enforce</code> 对缺头或坏格式返回调用级 <code>deny</code>。
-- **模型 / 推理等级对账**：解析出 <code>[ROUTE]</code> 的 <code>model=</code> / <code>effort=</code> 后，与实际派发参数（<code>provider</code> / <code>model</code> / <code>reasoning_effort</code>）逐项比对；<code>routeModelCheck</code> 支持 <code>off</code> / <code>audit</code> / <code>enforce</code>，默认 <code>audit</code>。<code>off</code> 不核对；<code>audit</code> 只把 <code>declared</code> / <code>actual</code> / <code>mismatches</code> 记进 <code>dispatch</code> 事件；<code>enforce</code> 不一致时返回调用级 <code>deny</code>，只拒这一次调用，不改参数、不摘工具。未声明字段不算错；<code>model</code> 接受 <code>provider/model</code> 与纯 <code>model</code>，<code>effort</code> 比较忽略大小写与首尾空白。
-- **切片冲突检测**：会话级 scope 表，同一产物路径只允许一个 owner，公共文件（README / package.json / index.js / 锁文件）默认单 owner；<code>enforce</code> 下冲突整次拒绝，<code>audit</code> 下只记 <code>conflictCount</code>；容量按 <code>sliceGroupSize</code> / <code>maxActiveSubagents</code> 计算波次。
-- **生命周期与归档**：<code>subagent/start</code> / <code>subagent/end</code> 记账（runId、子会话 id、父会话 id、stopReason、耗时）；<code>/leader close &lt;agent&gt;</code> 调 <code>workspaceRegistry.archiveSession</code>；<code>archiveOnComplete=true</code> 时按 <code>reuseWindowMinutes</code> 计时归档；<code>session/disposed</code> 归档已跟踪的直接子代理；<code>teamArchiveOnRetire=true</code> 时在 <code>agent_teams_remove_member</code> 成功后归档，解析不到 session id 记 <code>degraded</code> 跳过。
-- **审计**：<code>$DSH_HOME/dsh-leader/audit.jsonl</code>，append-only JSONL，10 类事件（<code>dispatch</code> / <code>route-gate</code> / <code>slice-conflict</code> / <code>subagent-start</code> / <code>subagent-end</code> / <code>session-disposed</code> / <code>team-retire</code> / <code>archive</code> / <code>watchdog</code> / <code>degraded</code>），按 <code>auditLogMaxMB</code> 轮转（当前 + 2 份归档）；审计自身失败只计数，不抛。
-- **<code>/leader</code> 命令**：<code>status</code> / <code>show</code> / <code>on</code> / <code>off</code> / <code>close &lt;agent&gt;</code> / <code>reset</code>；<code>status</code> 末行输出固定 7 字段机器可读 JSON。
-- **设置页与 HTTP API**：宿主 <code>settings.section</code>（「Leader 合同」）提供状态卡、总开关、routeGate、并行优先、复用窗口 / 组大小 / watchdog 阈值、合同文本预览与编辑、恢复出厂、模型/推理等级核对下拉（<code>off</code> / <code>audit</code> / <code>enforce</code>）、子代理模型只读说明；loopback 路由 <code>GET /dsh-leader/api/state</code>、<code>PATCH /config</code>、<code>GET|PUT|DELETE /protocol</code>、<code>GET|POST /session</code>（方法白名单、请求体 ≤64KB、统一 JSON 错误）。
-- **运行期配置层**：<code>$DSH_HOME/dsh-leader/config.json</code> 优先于 cordis 配置、再优先于出厂默认；mtime+size 热读，tmp+rename 原子写；删掉该文件即回到 cordis 配置。
-- **图标**：新增 <code>assets/icon.svg</code> / <code>icon-mono.svg</code> / <code>icon-32.png</code> / <code>icon-64.png</code> / <code>icon-180.png</code>（180px 市场卡片图，由 <code>icon.svg</code> 矢量渲染），<code>package.json</code> 的 <code>icon</code> 指向 <code>assets/icon.svg</code>。
+- **Root-session contract injection**: an editable Leader contract is injected into the root session's system prompt; sessions with <code>origin=subagent</code>, <code>delegationDepth&gt;0</code>, or a <code>parentSession(Id)</code> are never injected. The contract text is externalized: <code>$DSH_HOME/dsh-leader/protocol.md</code> first, with the bundled <code>protocol.default.md</code> as fallback, hot-read by mtime+size.
+- **[ROUTE] / [SLICE-n] dispatch headers**: <code>tools/pre-execute</code> parses the prompt of <code>subagent</code> / <code>subagent_fork</code> / <code>subagent_omp</code>; <code>routeGate</code> supports <code>off</code> / <code>audit</code> / <code>enforce</code>, and <code>enforce</code> returns a call-level <code>deny</code> for a missing header or a malformed one.
+- **Model / reasoning effort reconciliation**: after <code>model=</code> / <code>effort=</code> are parsed out of <code>[ROUTE]</code>, they are compared item by item with the actual dispatch arguments (<code>provider</code> / <code>model</code> / <code>reasoning_effort</code>); <code>routeModelCheck</code> supports <code>off</code> / <code>audit</code> / <code>enforce</code>, default <code>audit</code>. <code>off</code> reconciles nothing; <code>audit</code> only records <code>declared</code> / <code>actual</code> / <code>mismatches</code> in the <code>dispatch</code> event; <code>enforce</code> returns a call-level <code>deny</code> on a mismatch, rejecting only that call, without rewriting arguments or removing tools. Undeclared fields are not counted as errors; <code>model</code> accepts <code>provider/model</code> and a bare <code>model</code>, and the <code>effort</code> comparison ignores case and leading/trailing whitespace.
+- **Slice conflict detection**: a session-level scope table where only one owner is allowed per artifact path, and shared files (README / package.json / index.js / lock files) default to a single owner; under <code>enforce</code> a conflict rejects the whole call, under <code>audit</code> only <code>conflictCount</code> is recorded; capacity is computed in waves from <code>sliceGroupSize</code> / <code>maxActiveSubagents</code>.
+- **Lifecycle and archiving**: <code>subagent/start</code> / <code>subagent/end</code> accounting (runId, subagent session id, parent session id, stopReason, duration); <code>/leader close &lt;agent&gt;</code> calls <code>workspaceRegistry.archiveSession</code>; with <code>archiveOnComplete=true</code> archiving is timed by <code>reuseWindowMinutes</code>; <code>session/disposed</code> archives tracked direct subagents; with <code>teamArchiveOnRetire=true</code> archiving happens after a successful <code>agent_teams_remove_member</code>, and an unresolvable session id is recorded as <code>degraded</code> and skipped.
+- **Audit**: <code>$DSH_HOME/dsh-leader/audit.jsonl</code>, append-only JSONL, 10 event kinds (<code>dispatch</code> / <code>route-gate</code> / <code>slice-conflict</code> / <code>subagent-start</code> / <code>subagent-end</code> / <code>session-disposed</code> / <code>team-retire</code> / <code>archive</code> / <code>watchdog</code> / <code>degraded</code>), rotated by <code>auditLogMaxMB</code> (current + 2 archives); audit failures themselves are only counted, never thrown.
+- **The <code>/leader</code> command**: <code>status</code> / <code>show</code> / <code>on</code> / <code>off</code> / <code>close &lt;agent&gt;</code> / <code>reset</code>; the last line of <code>status</code> prints a fixed 7-field machine-readable JSON.
+- **Settings page and HTTP API**: the host <code>settings.section</code> ("Leader contract") provides a status card, master switch, routeGate, parallel-first, reuse window / group size / watchdog thresholds, contract text preview and editing, factory reset, a model / reasoning effort check dropdown (<code>off</code> / <code>audit</code> / <code>enforce</code>), and a read-only note on the subagent model; loopback routes <code>GET /dsh-leader/api/state</code>, <code>PATCH /config</code>, <code>GET|PUT|DELETE /protocol</code>, <code>GET|POST /session</code> (method allowlist, request body ≤64KB, unified JSON errors).
+- **Runtime config layer**: <code>$DSH_HOME/dsh-leader/config.json</code> takes precedence over the cordis config, which in turn takes precedence over factory defaults; hot-read by mtime+size, atomic writes via tmp+rename; deleting the file falls back to the cordis config.
+- **Icons**: new <code>assets/icon.svg</code> / <code>icon-mono.svg</code> / <code>icon-32.png</code> / <code>icon-64.png</code> / <code>icon-180.png</code> (a 180px marketplace card image rendered from the <code>icon.svg</code> vector), and <code>package.json</code>'s <code>icon</code> points to <code>assets/icon.svg</code>.
 
 ### Changed
 
-- 派活头口径：<code>[ROUTE]</code> 新增可选字段 <code>model=</code> / <code>effort=</code>（合同第三节同步）；四项必填字段不变，不写这两个字段不影响原有解析。
-- 开关口径：默认跟随配置 <code>enabled</code>；<code>/leader on|off</code> 能取到 session id 且会话状态可写时只改本会话，否则写运行期全局覆盖并在状态里如实报 <code>sessionScoped:false</code>。
-- 门禁口径：只校验「声明存在且互不冲突」，不校验「声明属实」；<code>deny</code> 只拒绝本次调用，不摘工具、不改参数、不冒充沙箱。
-- 归档口径：默认不自动归档；<code>/leader close</code>、<code>archiveOnComplete</code> 计时、<code>session/disposed</code> 与团队退役归档都是尽力而为，<code>degraded</code> 可审计。
-- 版本口径：对外版本收敛到 <code>0.2.0</code> 正式版，README / SPEC 不再按 beta 分段描述；<code>package.json</code> 已置为 <code>0.2.0</code>。
+- Dispatch-header spec: <code>[ROUTE]</code> gains the optional fields <code>model=</code> / <code>effort=</code> (contract section 3 updated to match); the four required fields are unchanged, and omitting these two does not affect the existing parsing.
+- Switch spec: follows the config <code>enabled</code> by default; <code>/leader on|off</code> changes only the current session when a session id is available and the session state is writable, otherwise it writes a runtime global override and truthfully reports <code>sessionScoped:false</code> in the status.
+- Gate spec: only "the declarations exist and do not conflict with each other" is validated, never "the declaration is true"; <code>deny</code> rejects only the current call — it does not remove tools, rewrite arguments, or pretend to be a sandbox.
+- Archive spec: no automatic archiving by default; <code>/leader close</code>, <code>archiveOnComplete</code> timing, <code>session/disposed</code> and team-retire archiving are all best-effort, and <code>degraded</code> is auditable.
+- Version spec: the external version converges to the <code>0.2.0</code> GA release, README / SPEC no longer describe things in beta segments; <code>package.json</code> is set to <code>0.2.0</code>.
 
 ### Fixed
 
-- <code>/leader</code> 返回值改用宿主 <code>CommandResult</code>（<code>{kind:'success'|'error', text}</code>），修正按任务书写 <code>{kind:'text'}</code> 会在宿主注册边界抛 <code>TypeError</code> 的问题。
-- 团队退役归档的 <code>tools/post-execute</code> 监听只包旁路逻辑，<code>next()</code> 原样返回，下游监听器异常不再被吞成 accept；解析不到 session id 记 <code>degraded</code>，不猜。
-- <code>enforce</code> 切片登记改为先只读预检、全有或全无，冲突整次 <code>deny</code>，不再半登记。
-- 归档错误分开提示：活跃会话（<code>WorkspaceActiveSessionError</code>）、未知会话（<code>WorkspaceUnknownSessionError</code>）与其他失败各写文案，不再笼统报错。
+- The <code>/leader</code> return value now uses the host <code>CommandResult</code> (<code>{kind:'success'|'error', text}</code>), fixing the <code>TypeError</code> thrown at the host registration boundary when <code>{kind:'text'}</code> was written as the task document said.
+- The <code>tools/post-execute</code> listener for team-retire archiving now wraps only the bypass logic and returns <code>next()</code> as-is, so exceptions from downstream listeners are no longer swallowed into accept; an unresolvable session id is recorded as <code>degraded</code>, not guessed.
+- <code>enforce</code> slice registration is now a read-only pre-check first, all-or-nothing; a conflict returns a whole-call <code>deny</code> instead of half-registering.
+- Archive errors are reported separately now: active sessions (<code>WorkspaceActiveSessionError</code>), unknown sessions (<code>WorkspaceUnknownSessionError</code>) and other failures each get their own copy instead of one vague error.
 
 ## 0.1.0
 
-- 首个版本：根会话 <code>systemPrompt.section</code> 合同注入，子代理与嵌套会话跳过；合同文本外置、出厂兜底、<code>enabled</code> / <code>order</code> 可配、fail-open。
+- First release: root-session <code>systemPrompt.section</code> contract injection, skipped for subagents and nested sessions; the contract text is externalized with a factory fallback, <code>enabled</code> / <code>order</code> configurable, fail-open.

@@ -1,0 +1,77 @@
+# 更新日志
+
+[English](CHANGELOG.md) | [中文](CHANGELOG.zh.md)
+
+dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
+
+## 0.2.3 (2026-11-27)
+
+### Added
+
+- **子代理默认模型 / 思考等级接管**：<code>dispatchModel</code> / <code>dispatchEffort</code> / <code>dispatchModelRequired</code>；接管开启后合同末尾追加一行要求每次 <code>[ROUTE]</code> 写 <code>model=</code> / <code>effort=</code>，缺失或写错在 audit 记账、enforce 软拒（独立于 <code>routeGate</code>）。新增 <code>GET /dsh-leader/api/models</code>（读不到时降级 <code>unavailable</code> 并只记一次 degraded）。
+- **<code>run_code</code> 写盘识别**：<code>run_code</code> / <code>code</code> / <code>python</code> 载荷里命中 fs 写 API 即计入变更类调用，堵住「代码里写文件」这条绕过路。
+
+### Changed
+
+- **默认档变更**：<code>selfExecCheck</code> 默认 <code>audit</code> → <code>enforce</code>（只统计变更类调用，第 2 个不同路径直接拒）；新增 <code>selfExecReadRun</code> 默认 <code>audit</code> 接管连续读/跑。
+- **设置页瘦身**：只保留状态摘要、总开关、子代理默认模型/思考等级、合同文本四块；路由门禁、模型核对、自执行档位、并行优先、复用窗口、切片组、watchdog、容量全部从界面撤掉，只留配置与 API。
+- **合同默认英文**：<code>protocol.default.md</code> 改英文（同义内容 token 更省），中文版另存 <code>protocol.zh.md</code>。
+- 空合同预览不再渲染 200px 空文本框：无数据 / 空文本 / 有文本三态分别处理。
+
+## 0.2.2 (2026-11-27)
+
+### Fixed
+
+- README（英文 / 中文）：自我执行检测的关闭方式改为「设置页下拉 + config.json」；<code>/leader status</code> 示例的 <code>lines</code> 由过期值 29 改为实际 73；设置页文案随宿主语言中英自适应一句补上。
+
+## 0.2.1 (2026-11-27)
+
+### Added
+
+- **主代理自我执行检测（<code>selfExecCheck</code>）**：同一 <code>tools/pre-execute</code> 钩子增加根会话自执行检测，<code>off</code> / <code>audit</code>（默认）/ <code>enforce</code>。只对根会话、合同开启且本会话尚未派过子代理时生效：变更类调用按不同路径累计到 2 条、连续「读本地文件 / 跑命令」到 3 次即触线；<code>audit</code> 只记 <code>self-execution</code> 事件（带 <code>session</code> 与工具序列），<code>enforce</code> 只拒绝触线的那一次调用（不改参数、不摘工具，派活永不被拦）。配置走 <code>DEFAULT_CONFIG</code> / <code>normalizeConfig</code> / 运行期配置白名单，<code>GET /dsh-leader/api/state</code> 暴露 <code>selfExecCheck</code>。
+- **审计事件从 10 类增至 11 类**：新增 <code>self-execution</code>（<code>kind</code> 为 <code>mutation</code> / <code>read-run</code>）；其余 10 类不变：<code>dispatch</code> / <code>route-gate</code> / <code>slice-conflict</code> / <code>subagent-start</code> / <code>subagent-end</code> / <code>session-disposed</code> / <code>team-retire</code> / <code>archive</code> / <code>watchdog</code> / <code>degraded</code>。
+
+- **设置页改进**：<code>settings.section</code> 排序前移到第 2 位并加图标；同一张卡片同时注册到插件详情页（<code>plugins.detail.section</code>）；新增 <code>selfExecCheck</code> 下拉（宿主未加载该字段时置灰并提示重启后生效）；界面文案随 DSH 语言设置中英自适应（<code>ctx.locale</code>）。
+- **README 双语**：<code>README.md</code> 英文主版，<code>README.zh.md</code> 中文版，顶部互切；两者都不含版本号。
+
+### Changed
+
+- <code>protocol.default.md</code> 增补「主代理自我执行检测」一节，原第十一节顺延为第十二节。
+
+## 0.2.0
+
+
+> 对外正式版，不挂 beta 标签，<code>package.json</code> 已置为 <code>0.2.0</code>。
+> Added 按发布时的能力面整理（含 0.1.0 起就有的根会话注入），beta 线内的问题修正归入 Fixed。
+
+### Added
+
+- **根会话合同注入**：根会话 system prompt 注入可编辑的 Leader 合同；<code>origin=subagent</code>、<code>delegationDepth&gt;0</code>、有 <code>parentSession(Id)</code> 的会话一律不注入。合同文本外置：<code>$DSH_HOME/dsh-leader/protocol.md</code> 优先，包内 <code>protocol.default.md</code> 兜底，按 mtime+size 热读。
+- **[ROUTE] / [SLICE-n] 派活头**：<code>tools/pre-execute</code> 解析 <code>subagent</code> / <code>subagent_fork</code> / <code>subagent_omp</code> 的 prompt；<code>routeGate</code> 支持 <code>off</code> / <code>audit</code> / <code>enforce</code>，<code>enforce</code> 对缺头或坏格式返回调用级 <code>deny</code>。
+- **模型 / 推理等级对账**：解析出 <code>[ROUTE]</code> 的 <code>model=</code> / <code>effort=</code> 后，与实际派发参数（<code>provider</code> / <code>model</code> / <code>reasoning_effort</code>）逐项比对；<code>routeModelCheck</code> 支持 <code>off</code> / <code>audit</code> / <code>enforce</code>，默认 <code>audit</code>。<code>off</code> 不核对；<code>audit</code> 只把 <code>declared</code> / <code>actual</code> / <code>mismatches</code> 记进 <code>dispatch</code> 事件；<code>enforce</code> 不一致时返回调用级 <code>deny</code>，只拒这一次调用，不改参数、不摘工具。未声明字段不算错；<code>model</code> 接受 <code>provider/model</code> 与纯 <code>model</code>，<code>effort</code> 比较忽略大小写与首尾空白。
+- **切片冲突检测**：会话级 scope 表，同一产物路径只允许一个 owner，公共文件（README / package.json / index.js / 锁文件）默认单 owner；<code>enforce</code> 下冲突整次拒绝，<code>audit</code> 下只记 <code>conflictCount</code>；容量按 <code>sliceGroupSize</code> / <code>maxActiveSubagents</code> 计算波次。
+- **生命周期与归档**：<code>subagent/start</code> / <code>subagent/end</code> 记账（runId、子会话 id、父会话 id、stopReason、耗时）；<code>/leader close &lt;agent&gt;</code> 调 <code>workspaceRegistry.archiveSession</code>；<code>archiveOnComplete=true</code> 时按 <code>reuseWindowMinutes</code> 计时归档；<code>session/disposed</code> 归档已跟踪的直接子代理；<code>teamArchiveOnRetire=true</code> 时在 <code>agent_teams_remove_member</code> 成功后归档，解析不到 session id 记 <code>degraded</code> 跳过。
+- **审计**：<code>$DSH_HOME/dsh-leader/audit.jsonl</code>，append-only JSONL，10 类事件（<code>dispatch</code> / <code>route-gate</code> / <code>slice-conflict</code> / <code>subagent-start</code> / <code>subagent-end</code> / <code>session-disposed</code> / <code>team-retire</code> / <code>archive</code> / <code>watchdog</code> / <code>degraded</code>），按 <code>auditLogMaxMB</code> 轮转（当前 + 2 份归档）；审计自身失败只计数，不抛。
+- **<code>/leader</code> 命令**：<code>status</code> / <code>show</code> / <code>on</code> / <code>off</code> / <code>close &lt;agent&gt;</code> / <code>reset</code>；<code>status</code> 末行输出固定 7 字段机器可读 JSON。
+- **设置页与 HTTP API**：宿主 <code>settings.section</code>（「Leader 合同」）提供状态卡、总开关、routeGate、并行优先、复用窗口 / 组大小 / watchdog 阈值、合同文本预览与编辑、恢复出厂、模型/推理等级核对下拉（<code>off</code> / <code>audit</code> / <code>enforce</code>）、子代理模型只读说明；loopback 路由 <code>GET /dsh-leader/api/state</code>、<code>PATCH /config</code>、<code>GET|PUT|DELETE /protocol</code>、<code>GET|POST /session</code>（方法白名单、请求体 ≤64KB、统一 JSON 错误）。
+- **运行期配置层**：<code>$DSH_HOME/dsh-leader/config.json</code> 优先于 cordis 配置、再优先于出厂默认；mtime+size 热读，tmp+rename 原子写；删掉该文件即回到 cordis 配置。
+- **图标**：新增 <code>assets/icon.svg</code> / <code>icon-mono.svg</code> / <code>icon-32.png</code> / <code>icon-64.png</code> / <code>icon-180.png</code>（180px 市场卡片图，由 <code>icon.svg</code> 矢量渲染），<code>package.json</code> 的 <code>icon</code> 指向 <code>assets/icon.svg</code>。
+
+### Changed
+
+- 派活头口径：<code>[ROUTE]</code> 新增可选字段 <code>model=</code> / <code>effort=</code>（合同第三节同步）；四项必填字段不变，不写这两个字段不影响原有解析。
+- 开关口径：默认跟随配置 <code>enabled</code>；<code>/leader on|off</code> 能取到 session id 且会话状态可写时只改本会话，否则写运行期全局覆盖并在状态里如实报 <code>sessionScoped:false</code>。
+- 门禁口径：只校验「声明存在且互不冲突」，不校验「声明属实」；<code>deny</code> 只拒绝本次调用，不摘工具、不改参数、不冒充沙箱。
+- 归档口径：默认不自动归档；<code>/leader close</code>、<code>archiveOnComplete</code> 计时、<code>session/disposed</code> 与团队退役归档都是尽力而为，<code>degraded</code> 可审计。
+- 版本口径：对外版本收敛到 <code>0.2.0</code> 正式版，README / SPEC 不再按 beta 分段描述；<code>package.json</code> 已置为 <code>0.2.0</code>。
+
+### Fixed
+
+- <code>/leader</code> 返回值改用宿主 <code>CommandResult</code>（<code>{kind:'success'|'error', text}</code>），修正按任务书写 <code>{kind:'text'}</code> 会在宿主注册边界抛 <code>TypeError</code> 的问题。
+- 团队退役归档的 <code>tools/post-execute</code> 监听只包旁路逻辑，<code>next()</code> 原样返回，下游监听器异常不再被吞成 accept；解析不到 session id 记 <code>degraded</code>，不猜。
+- <code>enforce</code> 切片登记改为先只读预检、全有或全无，冲突整次 <code>deny</code>，不再半登记。
+- 归档错误分开提示：活跃会话（<code>WorkspaceActiveSessionError</code>）、未知会话（<code>WorkspaceUnknownSessionError</code>）与其他失败各写文案，不再笼统报错。
+
+## 0.1.0
+
+- 首个版本：根会话 <code>systemPrompt.section</code> 合同注入，子代理与嵌套会话跳过；合同文本外置、出厂兜底、<code>enabled</code> / <code>order</code> 可配、fail-open。
