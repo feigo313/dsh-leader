@@ -22,6 +22,8 @@ window.__ModuleLoader__.load({
     const API_BASE = "/dsh-leader/api"
     const GATES = ["off", "audit", "enforce"]
     const CHECKS = ["off", "audit", "enforce"]
+    /* dispatchEffort ids; names match the host reasoning_effort values. */
+    const EFFORTS = ["low", "medium", "high", "xhigh", "none"]
     const NUMBER_FIELDS = {
       reuseWindowMinutes: { labelKey: "field.reuse", unitKey: "unit.minutes", integer: false, min: 0, hintKey: "hint.reuse" },
       sliceGroupSize: { labelKey: "field.slice", unitKey: "unit.slices", integer: true, min: 1, hintKey: "hint.slice" },
@@ -34,8 +36,8 @@ window.__ModuleLoader__.load({
     const MESSAGES = {
       "nav.label": m("Leader 合同", "Leader Contract"),
       "page.desc": m(
-        "只对根会话注入系统提示；不摘工具、不改参数、不冒充物理限制。子代理与嵌套会话不注入。",
-        "Injects a system prompt into root sessions only. It does not remove tools, rewrite arguments, or pretend to be a hard limit. Subagents and nested sessions are never injected."),
+        "常用项如下；其余旋钮走配置文件与 HTTP API。",
+        "Only the essentials are here; every other knob lives in config and the HTTP API."),
       "page.openPlugin": m("插件详情", "Plugin page"),
       "section.current": m("当前状态", "Current status"),
       "section.currentDesc": m("这一轮注入了什么、读的是哪份文本（GET /dsh-leader/api/state）。", "What this session receives and which text is read (GET /dsh-leader/api/state)."),
@@ -49,13 +51,30 @@ window.__ModuleLoader__.load({
         "PATCH /dsh-leader/api/config writes $DSH_HOME/dsh-leader/config.json (UI patch layer); it takes effect on the next turn."),
       "section.protocol": m("合同文本", "Contract text"),
       "section.protocolDesc": m(
-        "优先读用户覆盖；没有就用出厂文本。改完下一轮生效，宿主保存前自动写 .bak 备份。",
-        "The user override wins; without one the bundled text is used. Edits apply on the next turn and the host writes a .bak copy before saving."),
+        "改完下一轮生效；保存前自动写 .bak 备份。",
+        "Applies next turn; a .bak copy is written before saving."),
       "section.models": m("子代理模型", "Subagent models"),
       "section.modelsDesc": m(
         "跟随官方设置：关闭 allowlist＝继承父 Agent；开启＝从已定义模型列表投影。",
         "Follows the official setting: allowlist off inherits the parent agent; on projects the defined model list."),
       "section.modelsNote": m("本插件不另存配置，也不提供写入入口。", "This plugin stores no model configuration and offers no write path."),
+      "section.dispatch": m("子代理默认模型", "Subagent defaults"),
+      "section.dispatchDesc": m("接管子代理的模型与思考等级；默认不接管。", "Overrides the model and reasoning effort for subagents; off by default."),
+      "dispatch.model": m("默认模型", "Default model"),
+      "dispatch.modelSub": m("留空＝不接管；沿用派活时声明的模型。", "Empty means no override; the model declared when dispatching wins."),
+      "dispatch.effort": m("思考等级", "Reasoning effort"),
+      "dispatch.effortSub": m("留空＝不接管；取值与宿主 reasoning_effort 同名。", "Empty means no override; values match the host reasoning_effort ids."),
+      "dispatch.off": m("不接管", "No override"),
+      "dispatch.unavailable": m("重启后可用：当前宿主还没加载这个字段。", "Available after restart: the running host has not loaded this field yet."),
+      "dispatch.modelsUnavailable": m("模型列表暂不可用；可保留当前值或清空。", "Model list unavailable; keep the current value or clear it."),
+      "effort.low": m("low · 低", "low"),
+      "effort.medium": m("medium · 中", "medium"),
+      "effort.high": m("high · 高", "high"),
+      "effort.xhigh": m("xhigh · 极高", "xhigh"),
+      "effort.none": m("none · 关闭", "none"),
+      "summary.on": m("生效中", "Active"),
+      "summary.off": m("已关闭", "Off"),
+      "summary.globalOff": m("全局关闭", "Globally off"),
       "status.enabled": m("总开关", "Master switch"),
       "status.enabledOn": m("开 · 根会话注入", "On · injected into root sessions"),
       "status.enabledOff": m("关 · 根会话不注入", "Off · root sessions not injected"),
@@ -128,6 +147,7 @@ window.__ModuleLoader__.load({
       "editor.confirmAction": m("确认恢复", "Restore"),
       "editor.working": m("处理中…", "Working…"),
       "editor.empty": m("协议文本不能为空", "The contract text cannot be empty"),
+      "editor.blank": m("合同文本为空", "The contract text is empty"),
       "gate.off": m("off · 不介入", "off · no intervention"),
       "gate.audit": m("audit · 只审计", "audit · record only"),
       "gate.enforce": m("enforce · 软拒（只拒这一次调用）", "enforce · soft-reject this call"),
@@ -193,6 +213,10 @@ window.__ModuleLoader__.load({
       error: { margin: 0, padding: "8px 10px", border: "1px solid " + C.danger, borderRadius: 6, color: C.danger, background: "rgba(192,57,43,0.08)", fontSize: 12, lineHeight: 1.55, whiteSpace: "pre-wrap" },
       notice: { margin: 0, fontSize: 12, color: C.success },
       muted: { margin: 0, fontSize: 12, color: C.faint },
+      summary: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13, lineHeight: 1.5 },
+      summarySep: { color: C.faint },
+      dotOn: { width: 8, height: 8, borderRadius: 999, background: C.success, flex: "0 0 auto" },
+      dotOff: { width: 8, height: 8, borderRadius: 999, background: C.faint, flex: "0 0 auto" },
       editor: { boxSizing: "border-box", width: "100%", height: 200, padding: 10, border: "1px solid " + C.border, borderRadius: 8, background: "transparent", color: C.text, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", fontSize: 12, lineHeight: 1.55, resize: "vertical" },
       meta: { margin: 0, fontSize: 12, color: C.sub, display: "flex", flexWrap: "wrap", gap: 10 },
       buttonRow: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" },
@@ -237,6 +261,8 @@ window.__ModuleLoader__.load({
         routeGate: data && GATES.includes(data.routeGate) ? data.routeGate : "audit",
         routeModelCheck: data && CHECKS.includes(data.routeModelCheck) ? data.routeModelCheck : "audit",
         selfExecCheck: data && CHECKS.includes(data.selfExecCheck) ? data.selfExecCheck : "audit",
+        dispatchModel: data && typeof data.dispatchModel === "string" ? data.dispatchModel : "",
+        dispatchEffort: data && typeof data.dispatchEffort === "string" ? data.dispatchEffort : "",
         parallelFirst: Boolean(data && data.parallelFirst === true),
         reuseWindowMinutes: data && typeof data.reuseWindowMinutes === "number" ? String(data.reuseWindowMinutes) : "15",
         sliceGroupSize: data && typeof data.sliceGroupSize === "number" ? String(data.sliceGroupSize) : "5",
@@ -351,6 +377,7 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = useState("")
       const [protocolBusy, setProtocolBusy] = useState(false)
       const [resetArmed, setResetArmed] = useState(false)
+      const [modelCatalog, setModelCatalog] = useState(null)
       const stateSeq = useRef(0)
       const protocolSeq = useRef(0)
       const busyRef = useRef(false)
@@ -389,7 +416,16 @@ window.__ModuleLoader__.load({
         }
       }, [t])
 
-      useEffect(() => { loadState(); loadProtocol() }, [loadState, loadProtocol])
+      const loadModels = useCallback(async () => {
+        try {
+          const data = await requestJson("/models", undefined, t)
+          setModelCatalog({ models: Array.isArray(data.models) ? data.models : [], source: typeof data.source === "string" ? data.source : "unavailable" })
+        } catch (error) {
+          setModelCatalog({ models: [], source: "unavailable" })
+        }
+      }, [t])
+
+      useEffect(() => { loadState(); loadProtocol(); loadModels() }, [loadState, loadProtocol, loadModels])
 
       function applyConfig(config, keys) {
         if (!config || typeof config !== "object" || !Array.isArray(keys)) return
@@ -400,6 +436,8 @@ window.__ModuleLoader__.load({
             else if (key === "routeGate") next.routeGate = GATES.includes(config.routeGate) ? config.routeGate : "audit"
             else if (key === "routeModelCheck") next.routeModelCheck = CHECKS.includes(config.routeModelCheck) ? config.routeModelCheck : "audit"
             else if (key === "selfExecCheck") next.selfExecCheck = CHECKS.includes(config.selfExecCheck) ? config.selfExecCheck : "audit"
+            else if (key === "dispatchModel") next.dispatchModel = typeof config.dispatchModel === "string" ? config.dispatchModel : ""
+            else if (key === "dispatchEffort") next.dispatchEffort = typeof config.dispatchEffort === "string" ? config.dispatchEffort : ""
             else if (key === "silentMinutes") {
               if (config.watchdog && typeof config.watchdog.silentMinutes === "number") next.silentMinutes = String(config.watchdog.silentMinutes)
             } else if (typeof config[key] === "number") next[key] = String(config[key])
@@ -501,40 +539,72 @@ window.__ModuleLoader__.load({
       }
 
       const data = stateData
-      const selfExecSupported = data ? typeof data.selfExecCheck === "string" : false
-      const statusRows = data ? [
-        [t("status.enabled"), data.enabled === true ? t("status.enabledOn") : t("status.enabledOff")],
-        [t("status.source"), data.source === "override" ? t("status.sourceOverride") : t("status.sourceDefault")],
-        [t("status.lines"), (typeof data.lines === "number" ? data.lines : 0) + pick(lang, " 行", " lines")],
-        [t("status.order"), String(data.order == null ? "—" : data.order)],
-        [t("status.sessionScoped"), data.sessionScoped === true ? t("status.sessionScopedYes") : t("status.sessionScopedNo")],
-        [t("status.active"), String(data.activeCount == null ? 0 : data.activeCount)],
-        [t("status.gate"), formatGate(data.routeGate, t)],
-        [t("status.modelCheck"), formatCheck(data.routeModelCheck, t)],
-        [t("status.selfExec"), selfExecSupported ? formatCheck(data.selfExecCheck, t) : t("status.selfExecUnavailable")],
-        [t("status.parallel"), data.parallelFirst === true ? t("status.parallelOn") : t("status.parallelOff")],
-        [t("status.reuse"), (typeof data.reuseWindowMinutes === "number" ? data.reuseWindowMinutes : "—") + " " + t("unit.minutes")],
-        [t("status.slice"), String(data.sliceGroupSize == null ? "—" : data.sliceGroupSize)],
-        [t("status.maxActive"), String(data.maxActiveSubagents == null ? "—" : data.maxActiveSubagents)],
-        [t("status.audit"), auditText(data.auditCounts, t, lang)],
-      ] : []
+      const dispatchSupported = data
+        ? (Object.prototype.hasOwnProperty.call(data, "dispatchModel") || Object.prototype.hasOwnProperty.call(data, "dispatchEffort"))
+        : false
+      const catalog = modelCatalog && Array.isArray(modelCatalog.models) ? modelCatalog.models : []
+      const modelOptions = catalog.map((item) => {
+        if (typeof item === "string") return item
+        if (!item || typeof item !== "object") return ""
+        if (typeof item.id === "string") return item.id
+        if (typeof item.model === "string") return item.model
+        if (typeof item.name === "string") return item.name
+        return ""
+      }).filter((id) => typeof id === "string" && id.length > 0)
+      const modelMissing = form.dispatchModel && modelOptions.indexOf(form.dispatchModel) < 0
+      const catalogUnavailable = !modelCatalog || modelCatalog.source === "unavailable"
 
-      const statusSection = h("div", { style: S.section },
-        h("div", { style: S.head },
-          h("div", { style: S.rowText }, h("h3", { style: S.heading }, t("section.current")), h("p", { style: S.desc }, t("section.currentDesc"))),
-          h(Button, { onClick: () => loadState(), disabled: stateLoading }, stateLoading ? t("section.refreshing") : t("section.refresh"))),
-        stateError ? h("div", { role: "alert", style: S.error }, stateError, h("div", { style: { marginTop: 6 } }, h(Button, { danger: true, onClick: () => loadState() }, t("section.retry")))) : null,
-        data ? h("div", { style: S.panel }, h("div", { style: S.grid }, statusRows.map((row) => h(React.Fragment, { key: row[0] }, h("div", { style: S.key }, row[0]), h("div", { style: S.value }, row[1]))))) : stateLoading ? h("p", { style: S.muted }, t("section.loading")) : null)
+      const summary = data
+        ? h("div", { style: S.summary },
+          h("span", { style: data.enabled === true && data.globalOverride !== true ? S.dotOn : S.dotOff, "aria-hidden": true }),
+          h("span", null, data.globalOverride === true ? t("summary.globalOff") : (data.enabled === true ? t("summary.on") : t("summary.off"))),
+          h("span", { style: S.summarySep, "aria-hidden": true }, "·"),
+          h("span", null, data.source === "override" ? t("status.sourceOverride") : t("status.sourceDefault")),
+          h("span", { style: S.summarySep, "aria-hidden": true }, "·"),
+          h("span", null, (typeof data.lines === "number" ? data.lines : 0) + pick(lang, " 行", " lines")),
+          h(Button, { onClick: () => loadState(), disabled: stateLoading }, stateLoading ? t("section.refreshing") : t("section.refresh")))
+        : h("p", { style: S.muted }, stateLoading ? t("section.loading") : "")
 
-      const controlsSection = h("div", { style: S.section },
-        h("div", { style: S.rowText }, h("h3", { style: S.heading }, t("section.runtime")), h("p", { style: S.desc }, t("section.runtimeDesc"))),
-        h(Row, { title: t("row.enabledTitle"), sub: t("row.enabledSub"), control: h(Switch, { checked: form.enabled, disabled: busy, label: t("row.enabledTitle"), onChange: (next) => patchConfig({ enabled: next }, ["enabled"]) }) }),
-        h(Row, { title: t("row.gateTitle"), sub: t("row.gateSub"), control: h("select", { value: form.routeGate, disabled: busy, "aria-label": t("row.gateTitle"), style: S.select, onChange: (event) => patchConfig({ routeGate: event.target.value }, ["routeGate"]) }, GATES.map((gate) => h("option", { key: gate, value: gate }, t("gate." + gate)))) }),
-        h(Row, { title: t("row.modelTitle"), sub: t("row.modelSub"), control: h("select", { value: form.routeModelCheck, disabled: busy, "aria-label": t("row.modelTitle"), style: S.select, onChange: (event) => patchConfig({ routeModelCheck: event.target.value }, ["routeModelCheck"]) }, CHECKS.map((mode) => h("option", { key: mode, value: mode }, t("check." + mode)))) }),
-        h(Row, { title: t("row.selfExecTitle"), sub: selfExecSupported ? t("row.selfExecSub") : t("row.selfExecUnsupported"), control: h("select", { value: form.selfExecCheck, disabled: busy || !selfExecSupported, "aria-label": t("row.selfExecTitle"), style: S.select, onChange: (event) => patchConfig({ selfExecCheck: event.target.value }, ["selfExecCheck"]) }, CHECKS.map((mode) => h("option", { key: mode, value: mode }, t("check." + mode)))) }),
-        h(Row, { title: t("row.parallelTitle"), sub: t("row.parallelSub"), control: h(Switch, { checked: form.parallelFirst, disabled: busy, label: t("row.parallelTitle"), onChange: (next) => patchConfig({ parallelFirst: next }, ["parallelFirst"]) }) }),
-        ["reuseWindowMinutes", "sliceGroupSize", "silentMinutes"].map((field) => h(NumberRow, { key: field, field: field, form: form, setForm: setForm, onCommit: commitNumber, busy: busy, t: t })),
-        h("div", { style: S.buttonRow }, h(Button, { primary: true, onClick: saveNumbers, disabled: busy }, busy ? t("actions.saving") : t("actions.save")), h("span", { style: S.muted }, t("actions.saveHint"))),
+      const stateAlert = stateError
+        ? h("div", { role: "alert", style: S.error }, stateError,
+          h("div", { style: { marginTop: 6 } }, h(Button, { danger: true, onClick: () => loadState() }, t("section.retry"))))
+        : null
+
+      const enabledSection = h("div", { style: S.section },
+        h(Row, { title: t("row.enabledTitle"), sub: t("row.enabledSub"), control: h(Switch, { checked: form.enabled, disabled: busy, label: t("row.enabledTitle"), onChange: (next) => patchConfig({ enabled: next }, ["enabled"]) }) }))
+
+      const dispatchSection = h("div", { style: S.section },
+        h("div", { style: S.rowText },
+          h("h3", { style: S.heading }, t("section.dispatch")),
+          h("p", { style: S.desc }, t("section.dispatchDesc"))),
+        h(Row, {
+          title: t("dispatch.model"),
+          sub: dispatchSupported ? t("dispatch.modelSub") : t("dispatch.unavailable"),
+          control: h("select", {
+            value: form.dispatchModel,
+            disabled: busy || !dispatchSupported,
+            "aria-label": t("dispatch.model"),
+            style: S.select,
+            onChange: (event) => patchConfig({ dispatchModel: event.target.value || null }, ["dispatchModel"]),
+          },
+            h("option", { value: "" }, t("dispatch.off")),
+            modelOptions.map((id) => h("option", { key: id, value: id }, id)),
+            modelMissing ? h("option", { key: form.dispatchModel, value: form.dispatchModel }, form.dispatchModel) : null),
+        }),
+        h(Row, {
+          title: t("dispatch.effort"),
+          sub: dispatchSupported ? t("dispatch.effortSub") : t("dispatch.unavailable"),
+          control: h("select", {
+            value: form.dispatchEffort,
+            disabled: busy || !dispatchSupported,
+            "aria-label": t("dispatch.effort"),
+            style: S.select,
+            onChange: (event) => patchConfig({ dispatchEffort: event.target.value || null }, ["dispatchEffort"]),
+          },
+            h("option", { value: "" }, t("dispatch.off")),
+            EFFORTS.map((mode) => h("option", { key: mode, value: mode }, t("effort." + mode)))),
+        }),
+        dispatchSupported && catalogUnavailable ? h("p", { style: S.muted }, t("dispatch.modelsUnavailable")) : null,
         configError ? h("div", { role: "alert", style: S.error }, configError) : null,
         configNotice ? h("p", { role: "status", style: S.notice }, configNotice) : null)
 
@@ -548,17 +618,19 @@ window.__ModuleLoader__.load({
         h(Button, { key: "edit", onClick: beginEdit, disabled: protocolBusy || protocolLoading || !protocolData }, t("editor.edit")),
         h(Button, { key: "reset", danger: true, onClick: () => setResetArmed(true), disabled: protocolBusy || protocolLoading || !protocolData || protocolData.source !== "override", title: protocolData && protocolData.source === "override" ? t("editor.restoreTitle") : t("editor.alreadyDefault") }, t("editor.restore")),
       ]
+      const protocolBody = !protocolData
+        ? (protocolLoading ? h("p", { style: S.muted }, t("section.loading")) : null)
+        : (!protocolText && !editing
+          ? h("p", { style: S.muted }, t("editor.blank"))
+          : h("textarea", { value: editing ? draft : protocolText, readOnly: !editing, spellCheck: false, "aria-label": editing ? t("editor.ariaEdit") : t("editor.ariaPreview"), style: S.editor, onChange: editing ? (event) => setDraft(event.target.value) : undefined }))
       const protocolSection = h("div", { style: S.section },
-        h("div", { style: S.head }, h("div", { style: S.rowText }, h("h3", { style: S.heading }, t("section.protocol")), h("p", { style: S.desc }, t("section.protocolDesc"))), h("div", { style: S.buttonRow }, protocolButtons)),
+        h("div", { style: S.head },
+          h("div", { style: S.rowText }, h("h3", { style: S.heading }, t("section.protocol")), h("p", { style: S.desc }, t("section.protocolDesc"))),
+          h("div", { style: S.buttonRow }, protocolButtons)),
         protocolData ? h("p", { style: S.meta }, h("span", null, t("editor.source") + protocolSource), h("span", null, t("editor.lines") + protocolLines + pick(lang, " 行", " lines"))) : null,
         protocolError ? h("div", { role: "alert", style: S.error }, protocolError, protocolData ? null : h("div", { style: { marginTop: 6 } }, h(Button, { danger: true, onClick: () => loadProtocol() }, t("section.retry")))) : null,
-        protocolLoading && !protocolData ? h("p", { style: S.muted }, t("section.loading")) : h("textarea", { value: editing ? draft : protocolText, readOnly: !editing, spellCheck: false, "aria-label": editing ? t("editor.ariaEdit") : t("editor.ariaPreview"), style: S.editor, onChange: editing ? (event) => setDraft(event.target.value) : undefined }),
+        protocolBody,
         resetArmed ? h("div", { style: S.panel }, h("p", { style: S.desc }, t("editor.confirm")), h("div", { style: Object.assign({}, S.buttonRow, { marginTop: 8 }) }, h(Button, { danger: true, onClick: resetProtocol, disabled: protocolBusy }, protocolBusy ? t("editor.working") : t("editor.confirmAction")), h(Button, { onClick: () => setResetArmed(false), disabled: protocolBusy }, t("editor.cancel")))) : null)
-
-      const modelSection = h("div", { style: S.section },
-        h("h3", { style: S.heading }, t("section.models")),
-        h("p", { style: S.desc }, t("section.modelsDesc")),
-        h("p", { style: S.muted }, t("section.modelsNote")))
 
       const header = embedded ? null : h("div", { style: S.section },
         h("div", { style: S.head },
@@ -568,7 +640,13 @@ window.__ModuleLoader__.load({
       return h("section", { style: S.page },
         header,
         header ? h(Divider) : null,
-        statusSection, h(Divider), controlsSection, h(Divider), protocolSection, h(Divider), modelSection)
+        h("div", { style: S.section }, summary, stateAlert),
+        h(Divider),
+        enabledSection,
+        h(Divider),
+        dispatchSection,
+        h(Divider),
+        protocolSection)
     }
 
     function isLeaderSubject(subject) {

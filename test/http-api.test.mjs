@@ -157,6 +157,11 @@ test('GET /state：默认状态是完整可断言对象', async (t) => {
   assert.equal(json.maxActiveSubagents, 8)
   assert.deepEqual(json.watchdog, { enabled: true, silentMinutes: 10 })
   assert.equal(json.auditLogMaxMB, 5)
+  assert.equal(json.selfExecCheck, 'enforce')
+  assert.equal(json.selfExecReadRun, 'audit')
+  assert.equal(json.dispatchModel, null)
+  assert.equal(json.dispatchEffort, null)
+  assert.equal(json.dispatchModelRequired, 'off')
   assert.equal(json.auditCounts.entries, h.runtime.readAudit().length)
   assert.equal(typeof json.auditCounts.byEvent, 'object')
 })
@@ -266,7 +271,7 @@ test('PATCH /config：合法补丁 200，且 /state、section 实时生效', asy
 test('PATCH /config：enabled=false 实时改变注入（section 文本走实时值）', async (t) => {
   const h = harness(t)
   const route = prefixRoute(h.routes)
-  assert.ok(h.runtime.text({}).includes('Leader 合同'))
+  assert.match(h.runtime.text({}), /Leader (?:合同|Contract)/)
 
   const off = await call(route, { method: 'PATCH', url: api('/config'), body: { enabled: false } })
   assert.equal(off.status, 200)
@@ -275,7 +280,7 @@ test('PATCH /config：enabled=false 实时改变注入（section 文本走实时
   assert.equal(state.json.enabled, false)
 
   await call(route, { method: 'PATCH', url: api('/config'), body: { enabled: true } })
-  assert.ok(h.runtime.text({}).includes('Leader 合同'))
+  assert.match(h.runtime.text({}), /Leader (?:合同|Contract)/)
 })
 
 test('优先级修复：/leader off 后 PATCH enabled 立刻生效并清掉运行期覆盖', async (t) => {
@@ -303,7 +308,7 @@ test('优先级修复：/leader off 后 PATCH enabled 立刻生效并清掉运�
   assert.equal(after.json.enabled, true) // 用户点了开关必须立刻有反应
   assert.equal(after.json.globalOverride, false)
   assert.equal(h.runtime.stats().globalTouched, false)
-  assert.ok(h.runtime.text({}).includes('Leader 合同'))
+  assert.match(h.runtime.text({}), /Leader (?:合同|Contract)/)
 })
 
 test('优先级修复：PATCH enabled 非法时不动运行期覆盖', async (t) => {
@@ -389,7 +394,7 @@ test('GET /protocol：默认源与文本', async (t) => {
   const { status, json } = await call(route, { url: api('/protocol') })
   assert.equal(status, 200)
   assert.equal(json.source, 'default')
-  assert.ok(json.text.includes('Leader 合同'))
+  assert.match(json.text, /Leader (?:合同|Contract)/)
 })
 
 test('PUT /protocol：写覆盖文件（写前备份）+ GET 返回 override；DELETE 恢复出厂', async (t) => {
@@ -475,7 +480,7 @@ test('GET/POST /session：会话级读写与状态文件', async (t) => {
 
   // 注入侧同样实时生效
   assert.equal(h.runtime.text({ agent: { id: 's-a' } }), '')
-  assert.ok(h.runtime.text({ agent: { id: 's-b' } }).includes('Leader 合同'))
+  assert.match(h.runtime.text({ agent: { id: 's-b' } }), /Leader (?:合同|Contract)/)
 
   const stateFile = JSON.parse(readFileSync(join(h.home, 'dsh-leader', 'session-state.json'), 'utf8'))
   assert.equal(stateFile.sessions['s-a'].enabled, false)

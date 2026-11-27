@@ -6,8 +6,11 @@
  * 2. 事件观测：subagent/start|end 记账（0 token）；watchdog 自维护 unref 计时器。
  * 3. tools/pre-execute 调用级审计/软拒：读 exec.arguments.prompt 并解析 [ROUTE] 头；
  *    不改写参数、不摘工具、不冒充物理限制（PLAN §4.3 / §7）。
- *    同一 hook 内还有「主代理自我执行检测」（selfExecCheck，docs/SELF-EXEC-DESIGN.md）：
- *    根会话未派活时累计「变更路径」与「连续读/跑」两条线，audit 记账 / enforce 触线即拒。
+ *    同一 hook 内还有「主代理自我执行检测」（docs/SELF-EXEC-DESIGN.md）：根会话未派活时
+ *    累计两条线——变更路径（selfExecCheck，默认 enforce）与连续读/跑（selfExecReadRun，默认 audit）；
+ *    两条线各有独立配置，audit 记账 / enforce 触线即拒。
+ *    另有「派活默认模型接管」（0.3，docs/DISPATCH-MODEL.md）：dispatchModel / dispatchEffort 非空时
+ *    在合同末尾追加接管段，dispatchModelRequired 决定 [ROUTE] 缺声明/写错时记账还是拒。
  * 4. 宿主 HTTP API（beta2）：/dsh-leader/api/* 提供状态、运行期配置、协议文本、会话开关；
  *    webServer 缺失时只跳过并记 degraded，不影响其余通道。
  *
@@ -27,6 +30,12 @@ import { createRuntimeConfig } from './lib/runtime-config.js'
 import { createHttpApi } from './lib/http-api.js'
 import { createSessionStore, dshHome } from './lib/session-state.js'
 import { parseDispatchHeader } from './lib/route.js'
+import {
+  appendDispatchDefaults,
+  dispatchDeclarationIssues,
+  dispatchDefaultsDenyReason,
+  resolveDispatchDefaults,
+} from './lib/dispatch-defaults.js'
 import { SELF_EXEC_EVENT, createSelfExecTracker } from './lib/self-exec.js'
 import { createScopeRegistry, normalizeScope, overlaps, PUBLIC_FILES } from './lib/slices.js'
 import { planWaves } from './lib/capacity.js'
@@ -44,9 +53,13 @@ export const DISPATCH_TOOLS = Object.freeze(['subagent', 'subagent_fork', 'subag
 /** 派活合同引用（deny reason 里指回合同）。 */
 export const ROUTE_CONTRACT_REF = 'docs/PLAN-v0.2.md §4.3'
 
-/** selfExecCheck 关闭方式提示（两条 deny reason 共用；设置页控件随下个版本提供）。 */
+/** 变更路径线（selfExecCheck）关闭方式提示；设置页控件随下个版本提供。 */
 export const SELF_EXEC_SWITCH_HINT = '可运行 /leader off，或改 $DSH_HOME/dsh-leader/config.json / '
   + 'PATCH /dsh-leader/api/config（body {"selfExecCheck":"off"}）关闭拦截；设置页控件随下个版本提供。'
+
+/** 连续读/跑线（selfExecReadRun）关闭方式提示——两键分开，别让用户改错。 */
+export const SELF_EXEC_READ_RUN_SWITCH_HINT = '可运行 /leader off，或改 $DSH_HOME/dsh-leader/config.json / '
+  + 'PATCH /dsh-leader/api/config（body {"selfExecReadRun":"off"}）关闭拦截；设置页控件随下个版本提供。'
 
 /** 团队退役可观测点：AgentTeams 的移除成员工具（MCP 工具名，按包含匹配）。 */
 export const TEAM_RETIRE_TOOL = 'agent_teams_remove_member'
@@ -254,8 +267,8 @@ function selfExecSequenceDenyReason(info) {
     : (info?.tool ?? '工具')
   return 'leader 驳回：主代理不得连续自己读+跑命令 ≥3 次（本次第 ' + (info?.streakAfter ?? 3)
     + ' 次：' + tools + '）。请先派子代理（[ROUTE] 头）再接活'
-    + '（selfExecCheck=enforce，合同 protocol.default.md 十一 / ' + ROUTE_CONTRACT_REF + '）；'
-    + SELF_EXEC_SWITCH_HINT
+    + '（selfExecReadRun=enforce，合同 protocol.default.md 十一 / ' + ROUTE_CONTRACT_REF + '）；'
+    + SELF_EXEC_READ_RUN_SWITCH_HINT
     + '本插件只做调用级软拒：不改写参数、不摘工具，也不冒充物理限制。'
 }
 
@@ -498,7 +511,7 @@ export function createLeaderRuntime(options = {}) {
     const source = hasSessionOverride(sessionId) || state.globalTouched || configOverridden()
       ? 'override'
       : 'default'
-    const text = enabled && isRoot === true ? protocolText() : ''
+    const text = enabled && isRoot === true ? appendDispatchDefaults(protocolText(), config) : ''
     return {
       enabled,
       source,
@@ -517,7 +530,8 @@ export function createLeaderRuntime(options = {}) {
       if (!isRootSessionContext(context)) return ''
       const sessionId = getSessionId(context)
       if (!effectiveEnabled(sessionId)) return ''
-      return protocolText()
+      // 0.3：未接管默认模型时原样返回合同（逐字不变）；接管后才在末尾追加接管段。
+      return appendDispatchDefaults(protocolText(), cfg())
     } catch {
       return ''
     }
@@ -998,8 +1012,9 @@ export function createLeaderRuntime(options = {}) {
    */
   function selfExecGate(exec, tool, sessionId) {
     try {
-      const mode = cfg().selfExecCheck
-      if (mode === 'off') return null
+      const mutationMode = cfg().selfExecCheck
+      const readRunMode = cfg().selfExecReadRun
+      if (mutationMode === 'off' && readRunMode === 'off') return null
       if (!sessionId) return null
       if (!isRootSessionContext(exec)) return null
       if (selfExec.dispatchedCount(sessionId) > 0) return null
@@ -1010,9 +1025,10 @@ export function createLeaderRuntime(options = {}) {
 
       const mutationCrossed = Boolean(info.mutation)
         && info.mutation.distinctPathsAfter >= selfExec.threshold
+      const sequenceCrossed = info.readRun === true && info.sequenceCrossed === true
 
       // ① 变更类路径触线优先拒绝（理由最具体，也是 Boss 要求的口径）。
-      if (mode === 'enforce' && mutationCrossed) {
+      if (mutationMode === 'enforce' && mutationCrossed) {
         state.deniedCount += 1
         record({
           event: SELF_EXEC_EVENT,
@@ -1032,8 +1048,8 @@ export function createLeaderRuntime(options = {}) {
         return { kind: 'deny', reason: selfExecMutationDenyReason(info.mutation) }
       }
 
-      // ② 连续读/跑命令触线：enforce 拒绝本次；读/跑不落地，重试仍会拒，但派活不受影响。
-      if (mode === 'enforce' && info.readRun && info.sequenceCrossed) {
+      // ② 连续读/跑命令触线：只有 selfExecReadRun=enforce 才拒；selfExecCheck 不再管这条。
+      if (readRunMode === 'enforce' && sequenceCrossed) {
         state.deniedCount += 1
         record({
           event: SELF_EXEC_EVENT,
@@ -1053,7 +1069,7 @@ export function createLeaderRuntime(options = {}) {
 
       // ③ 放行并落账；audit 在触线时每条判定线各记一次（同一次调用同时触线时只记 mutation）。
       selfExec.commit(sessionId, info)
-      if (mode === 'audit' && mutationCrossed
+      if (mutationMode === 'audit' && mutationCrossed
         && info.mutation.distinctPathsAfter > selfExec.recordedPaths(sessionId)) {
         selfExec.markRecorded(sessionId, info.mutation.distinctPathsAfter)
         record({
@@ -1071,7 +1087,7 @@ export function createLeaderRuntime(options = {}) {
           recentTools: info.toolsAfter,
           dispatched: 0,
         })
-      } else if (mode === 'audit' && info.readRun && info.sequenceCrossed) {
+      } else if (readRunMode === 'audit' && sequenceCrossed) {
         record({
           event: SELF_EXEC_EVENT,
           kind: 'read-run',
@@ -1119,8 +1135,13 @@ export function createLeaderRuntime(options = {}) {
 
       // F1：合同关闭后彻底不管（连 audit 都不记）。
       if (!effectiveEnabled(sessionId)) return await passThrough()
-      const gate = cfg().routeGate
-      if (gate === 'off') {
+      const liveCfg = cfg()
+      const gate = liveCfg.routeGate
+      const defaultsMode = typeof liveCfg.dispatchModelRequired === 'string'
+        ? liveCfg.dispatchModelRequired
+        : 'off'
+      // routeGate 与默认模型接管都关：零解析、零记账（与原版行为逐字一致）。
+      if (gate === 'off' && defaultsMode === 'off') {
         markDispatched(sessionId)
         return await passThrough()
       }
@@ -1132,18 +1153,37 @@ export function createLeaderRuntime(options = {}) {
       const parsed = parseDispatchHeader(args.prompt)
 
       if (!parsed.ok) {
-        record({
-          event: 'route-gate',
-          gate,
-          tool,
-          session: sessionId,
-          turn,
-          ok: false,
-          errors: parsed.errors.slice(0, 8),
-        })
-        if (gate === 'enforce') {
-          state.deniedCount += 1
-          return { kind: 'deny', reason: denyReason(parsed.errors) }
+        if (gate !== 'off') {
+          record({
+            event: 'route-gate',
+            gate,
+            tool,
+            session: sessionId,
+            turn,
+            ok: false,
+            errors: parsed.errors.slice(0, 8),
+          })
+          if (gate === 'enforce') {
+            state.deniedCount += 1
+            return { kind: 'deny', reason: denyReason(parsed.errors) }
+          }
+        }
+        // [ROUTE] 整个缺失时，默认模型接管仍按「声明全缺」处理。
+        const missing = defaultsMode === 'off' ? [] : dispatchDeclarationIssues(null, liveCfg)
+        if (missing.length > 0) {
+          const denied = defaultsMode === 'enforce'
+          if (denied) state.deniedCount += 1
+          record({
+            event: 'dispatch',
+            gate,
+            tool,
+            session: sessionId,
+            turn,
+            ok: !denied,
+            denied,
+            dispatchDefaults: dispatchDefaultsPayload(liveCfg, missing),
+          })
+          if (denied) return { kind: 'deny', reason: dispatchDefaultsDenyReason(missing, liveCfg) }
         }
         return await passThrough()
       }
@@ -1172,6 +1212,47 @@ export function createLeaderRuntime(options = {}) {
         return { kind: 'deny', reason: routeModelDenyReason(reconciliation) }
       }
 
+      // 0.3：默认模型接管对账——[ROUTE] 必须按 dispatchModel / dispatchEffort 写。
+      const defaultsIssues = defaultsMode === 'off'
+        ? []
+        : dispatchDeclarationIssues(parsed.route, liveCfg)
+      if (defaultsMode === 'enforce' && defaultsIssues.length > 0) {
+        state.deniedCount += 1
+        record({
+          event: 'dispatch',
+          gate,
+          tool,
+          session: sessionId,
+          turn,
+          ok: false,
+          denied: true,
+          form: parsed.route?.form ?? null,
+          sliceCount: parsed.slices.length,
+          dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues),
+        })
+        return { kind: 'deny', reason: dispatchDefaultsDenyReason(defaultsIssues, liveCfg) }
+      }
+
+      // routeGate=off 但接管仍在查（audit）：只记账，不参与切片登记/冲突判定。
+      if (gate === 'off') {
+        if (defaultsIssues.length > 0) {
+          record({
+            event: 'dispatch',
+            gate: 'off',
+            tool,
+            session: sessionId,
+            turn,
+            ok: true,
+            denied: false,
+            form: parsed.route?.form ?? null,
+            sliceCount: parsed.slices.length,
+            dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues),
+          })
+        }
+        markDispatched(sessionId)
+        return await passThrough()
+      }
+
       const form = parsed.route?.form ?? null
       const declarations = collectDeclarations(parsed, turn)
       state.lastSliceCount.set(sessionKeyOf(sessionId), parsed.slices.length || declarations.length)
@@ -1193,6 +1274,9 @@ export function createLeaderRuntime(options = {}) {
           conflictCount: conflicts.length,
           conflicts: conflicts.length > 0 ? conflicts.map(compactConflict) : undefined,
           ...(reconciliation ?? {}),
+          ...(defaultsIssues.length > 0
+            ? { dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues) }
+            : {}),
         })
         markDispatched(sessionId)
         return await passThrough()
@@ -1237,6 +1321,9 @@ export function createLeaderRuntime(options = {}) {
         sliceCount: parsed.slices.length,
         scopes: declarationScopes(declarations),
         ...(reconciliation ?? {}),
+        ...(defaultsIssues.length > 0
+          ? { dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues) }
+          : {}),
       })
       markDispatched(sessionId)
       return await passThrough()
@@ -1348,6 +1435,121 @@ export function createLeaderRuntime(options = {}) {
     state.timers.clear()
   }
 
+  /** 审计里的接管快照：只放稳定字段，别把整份配置抄进 audit.jsonl。 */
+  function dispatchDefaultsPayload(config, issues) {
+    const resolved = resolveDispatchDefaults(config)
+    return {
+      model: resolved.model,
+      effort: resolved.effort,
+      required: typeof config?.dispatchModelRequired === 'string' ? config.dispatchModelRequired : 'off',
+      active: resolved.active,
+      mismatches: Array.isArray(issues) ? issues : [],
+    }
+  }
+
+  /**
+   * 宿主模型列表（GET /dsh-leader/api/models）。来源按优先级：
+   *   1. 宿主/测试注入的 options.modelCatalog()（数组或 { models, source }）；
+   *   2. 环境变量 DSH_LEADER_MODELS（逗号分隔或 JSON 数组）；
+   *   3. $DSH_HOME/settings.json 或 $DSH_HOME/dsh-settings.json 的
+   *      models / modelList / modelAllowlist（含 agent.* 子对象）。
+   * 全部读不到时返回 { models: [], source: 'unavailable' } 并记一次 degraded，绝不抛。
+   */
+  const MODEL_SETTINGS_FILES = Object.freeze(['settings.json', 'dsh-settings.json'])
+  const MODEL_LIST_KEYS = Object.freeze(['models', 'modelList', 'modelAllowlist'])
+  let modelsDegraded = false
+
+  function normalizeModelCatalog(value, source, defaultModel) {
+    let list = null
+    if (Array.isArray(value)) list = value
+    else if (isPlainObject(value) && Array.isArray(value.models)) list = value.models
+    if (!list) return null
+    const models = []
+    for (const item of list.slice(0, 200)) {
+      if (typeof item !== 'string') continue
+      const model = item.trim()
+      if (model.length > 0 && !models.includes(model)) models.push(model)
+    }
+    return { models, source, defaultModel: textOrNull(defaultModel), degraded: false }
+  }
+
+  function modelsFromEnv() {
+    let raw = ''
+    try {
+      raw = typeof process.env.DSH_LEADER_MODELS === 'string' ? process.env.DSH_LEADER_MODELS.trim() : ''
+    } catch {
+      raw = ''
+    }
+    if (raw.length === 0) return null
+    let list = null
+    if (raw.startsWith('[')) {
+      try {
+        list = JSON.parse(raw)
+      } catch {
+        list = raw.split(',')
+      }
+    } else {
+      list = raw.split(',')
+    }
+    return normalizeModelCatalog(list, 'env', null)
+  }
+
+  function modelsFromSettings() {
+    for (const name of MODEL_SETTINGS_FILES) {
+      const file = join(dshHome(), name)
+      let text
+      try {
+        text = readFileSync(file, 'utf8')
+      } catch {
+        continue
+      }
+      let parsed
+      try {
+        parsed = JSON.parse(text)
+      } catch {
+        continue
+      }
+      if (!isPlainObject(parsed)) continue
+      const agent = isPlainObject(parsed.agent) ? parsed.agent : {}
+      const defaultModel = textOrNull(agent.model) ?? textOrNull(parsed.defaultModel)
+      for (const key of MODEL_LIST_KEYS) {
+        const found = normalizeModelCatalog(parsed[key], 'host-settings', defaultModel)
+        if (found) return found
+      }
+      for (const key of MODEL_LIST_KEYS) {
+        const found = normalizeModelCatalog(agent[key], 'host-settings', defaultModel)
+        if (found) return found
+      }
+    }
+    return null
+  }
+
+  function modelCatalog() {
+    try {
+      if (typeof options.modelCatalog === 'function') {
+        const injected = normalizeModelCatalog(options.modelCatalog(), 'host-service', null)
+        if (injected) return injected
+      }
+    } catch (error) {
+      degrade('models-source', error)
+    }
+    const fromEnv = modelsFromEnv()
+    if (fromEnv) return fromEnv
+    try {
+      const fromSettings = modelsFromSettings()
+      if (fromSettings) return fromSettings
+    } catch (error) {
+      degrade('models-source', error)
+    }
+    if (!modelsDegraded) {
+      modelsDegraded = true
+      degrade('models-source', new Error(
+        '宿主模型列表不可用：settings.json 无 models / DSH_LEADER_MODELS 未设置',
+      ))
+    }
+    return { models: [], source: 'unavailable', defaultModel: null, degraded: true }
+  }
+
   function patchConfig(partial) {
     let result
     try {
@@ -1439,6 +1641,7 @@ export function createLeaderRuntime(options = {}) {
     setSessionState,
     globalOverridden,
     text,
+    modelCatalog,
     status: statusOf,
     runCommand,
     preExecute,
@@ -1476,6 +1679,7 @@ function createFallbackRuntime(config) {
   return {
     config: cfg,
     text: () => '',
+    modelCatalog: () => ({ models: [], source: 'unavailable', defaultModel: null, degraded: true }),
     status: () => ({
       enabled: false,
       source: 'default',

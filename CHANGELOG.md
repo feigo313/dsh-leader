@@ -2,6 +2,20 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.2.3 (2026-11-27)
+
+### Added
+
+- **子代理默认模型 / 思考等级接管**：`dispatchModel` / `dispatchEffort` / `dispatchModelRequired`；接管开启后合同末尾追加一行要求每次 `[ROUTE]` 写 `model=` / `effort=`，缺失或写错在 audit 记账、enforce 软拒（独立于 `routeGate`）。新增 `GET /dsh-leader/api/models`（读不到时降级 `unavailable` 并只记一次 degraded）。
+- **`run_code` 写盘识别**：`run_code` / `code` / `python` 载荷里命中 fs 写 API 即计入变更类调用，堵住「代码里写文件」这条绕过路。
+
+### Changed
+
+- **默认档变更**：`selfExecCheck` 默认 `audit` → `enforce`（只统计变更类调用，第 2 个不同路径直接拒）；新增 `selfExecReadRun` 默认 `audit` 接管连续读/跑。
+- **设置页瘦身**：只保留状态摘要、总开关、子代理默认模型/思考等级、合同文本四块；路由门禁、模型核对、自执行档位、并行优先、复用窗口、切片组、watchdog、容量全部从界面撤掉，只留配置与 API。
+- **合同默认英文**：`protocol.default.md` 改英文（同义内容 token 更省），中文版另存 `protocol.zh.md`。
+- 空合同预览不再渲染 200px 空文本框：无数据 / 空文本 / 有文本三态分别处理。
+
 ## 0.2.2 (2026-11-27)
 
 ### Fixed

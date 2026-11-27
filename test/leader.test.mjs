@@ -19,7 +19,7 @@ const child = { agent: { session: { header: { parentSessionId: 's1' } } } }
 test('根会话注入出厂协议', () => {
   const s = mount()
   const text = s.text({})
-  assert.ok(text.includes('Leader 合同'))
+  assert.match(text, /Leader (?:合同|Contract)/)
   assert.equal(s.order, 8000)
   assert.equal(s.interpolate, false)
 })

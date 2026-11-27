@@ -19,7 +19,7 @@
 - **验收分离**：写代码的不给自己签字，由 verifier 或 leader 核对 diff、数字与回滚路径。
 - **反绕过**：明确不许「先直接做完再总结」。
 
-合同文本是外置的：`$DSH_HOME/dsh-leader/protocol.md`（用户覆盖）优先于包内 `protocol.default.md`（出厂兜底）。两份都按 mtime+size 热读，改完下一轮生效，不用重启。出厂文本是中文，且可整份替换——想换成英文合同，覆盖这个文件即可。
+合同文本是外置的：`$DSH_HOME/dsh-leader/protocol.md`（用户覆盖）优先于包内 `protocol.default.md`（出厂兜底）。两份都按 mtime+size 热读，改完下一轮生效，不用重启。出厂文本默认英文（同义内容下英文 token 比中文约省 24%），中文版另存 `protocol.zh.md`；两份都可整份替换到覆盖路径。
 
 ## 通道（三条）
 
@@ -47,16 +47,16 @@
 同一个 `pre-execute` hook 还负责发现「主代理没派活、自己把实现做了」。判断口径是「本会话有没有派出过子代理」，不看正文怎么写。
 
 - **作用范围**：只对根会话、合同已开启、且本会话尚未派出过子代理时生效；派出第一个子代理后，本会话不再干预。
-- **档位**：`selfExecCheck` 为 `off` / `audit`（默认）/ `enforce`。
-- **变更类记账**：写工具、带 `file_path` / `path` 或 `write` 参数的调用，以及 shell 里的明显写盘命令（重定向、`tee`、`sed -i`、`dd of=`、git 写子命令、PowerShell 写 cmdlet）。按「不同路径」在会话内累计，同一文件反复改只算 1 条；解析不出路径的变更类调用按「一次调用 = 一条未知路径」折算。
+- **档位**：两条独立线——`selfExecCheck`（`off` / `audit` / `enforce`，默认 `enforce`）只管变更类调用；`selfExecReadRun`（`off` / `audit` / `enforce`，默认 `audit`）只管连续读/跑。
+- **变更类记账**：写工具、带 `file_path` / `path` 或 `write` 参数的调用、shell 里的明显写盘命令（重定向、`tee`、`sed -i`、`dd of=`、git 写子命令、PowerShell 写 cmdlet），以及 `run_code` / `code` / `python` 里调用 fs 写盘 API 的代码（`fs.writeFile`、`writeFileSync`、`appendFile`、`rename`、`copyFile`、`unlink`、`mkdir`、`createWriteStream`、Python `open(..., 'w')`、`write_text`、`shutil.copy`、`os.remove`）。按「不同路径」在会话内累计，同一文件反复改只算 1 条；解析不出路径的变更类调用按「一次调用 = 一条未知路径」折算。
 - **连续读跑记账**：连续的「读本地文件 / 跑命令」调用会累计成一条 streak，其他工具调用会把它清零。
 - **触线**：第 2 条不同路径，或连续第 3 次读 / 跑调用。
 - **结果**：`audit` 往 `audit.jsonl` 记一条 `self-execution` 事件后放行；`enforce` 拒绝这一次调用——被拒的调用不算已执行，工具仍可见、参数不改，重试仍会被拒。派活本身不受这条检测影响，不会把会话卡死。
-- **关闭方式**：设置页（「Leader 合同」）有 `selfExecCheck` 下拉（宿主加载当前版本后可见）；也可以直接写运行期配置层 `$DSH_HOME/dsh-leader/config.json` 的 `{"selfExecCheck":"off"}`，删掉该键回到默认档。
+- **关闭方式**：设置页不渲染这个开关（它不是日常选项）；直接写运行期配置层 `$DSH_HOME/dsh-leader/config.json` 的 `{"selfExecCheck":"off"}` 或 `{"selfExecReadRun":"enforce"}`，删掉该键回到默认档。
 
 ## 设置页与 HTTP API
 
-设置页注册在宿主 `settings.section`，标题「Leader 合同」，文案随 DSH 界面语言中英自适应。包含：状态卡（enabled / source / lines / order / sessionScoped / activeCount / 容量 / 审计计数）、总开关、路由门禁、模型 / 推理等级核对、并行优先开关（明示费 token）、复用窗口 / 组大小 / watchdog 阈值、合同文本预览与编辑、恢复出厂、子代理模型只读说明。
+设置页注册在宿主 `settings.section`，标题「Leader 合同」，文案随 DSH 界面语言中英自适应。刻意做短，只有四块：一行状态摘要、总开关、子代理默认模型与思考等级（接管；默认「不接管」）、合同文本预览 / 编辑 / 恢复出厂。其余旋钮（路由门禁、模型核对、自我执行档位、并行优先、复用窗口、切片组、watchdog、容量）不渲染——它们不是日常选项，只走 `$DSH_HOME/dsh-leader/config.json` 与 HTTP API。
 
 宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）：
 
@@ -64,6 +64,7 @@
 | --- | --- | --- |
 | GET | `/dsh-leader/api/state` | 当前生效状态与计数（含 `globalOverride`） |
 | PATCH | `/dsh-leader/api/config` | 部分配置写入；返回 `{ok, config, errors}`，允许部分生效 |
+| GET | `/dsh-leader/api/models` | 接管控件用的模型列表（`{models, source, defaultModel, degraded}`，读不到时降级 unavailable） |
 | GET | `/dsh-leader/api/protocol` | 当前合同文本与来源（override / default） |
 | PUT | `/dsh-leader/api/protocol` | 写覆盖文件（写前 `.bak`） |
 | DELETE | `/dsh-leader/api/protocol` | 删覆盖文件，恢复出厂 |
@@ -88,7 +89,11 @@
 | `order` | `8000` | section 顺序 |
 | `routeGate` | `audit` | `off` / `audit` / `enforce`：只校验 prompt 头存在与切片冲突 |
 | `routeModelCheck` | `audit` | `off` / `audit` / `enforce`：核对 `[ROUTE]` 的 `model=` / `effort=` 声明与实际派发参数 |
-| `selfExecCheck` | `audit` | `off` / `audit` / `enforce`：统计主代理在派活前自己动手的变更类调用与连续读跑调用 |
+| `selfExecCheck` | `enforce` | `off` / `audit` / `enforce`：主代理派活前自己的变更类调用（第 2 个不同路径在 enforce 下直接拒） |
+| `selfExecReadRun` | `audit` | `off` / `audit` / `enforce`：连续读/跑调用（阈值 3）；默认 audit，因为 leader 验收必须能读 |
+| `dispatchModel` | `null` | 子代理默认模型；设置后合同要求每次 `[ROUTE]` 声明它 |
+| `dispatchEffort` | `null` | 子代理默认思考等级（`low`/`medium`/`high`/`xhigh`/`none`） |
+| `dispatchModelRequired` | `off` | `off` / `audit` / `enforce`：派活未按默认模型/等级声明时的处理 |
 | `parallelFirst` | `false` | 已归一与暴露；合同文本未按此插值，当前实现无行为接线 |
 | `sliceGroupSize` | `5` | 每组切片数（容量计算） |
 | `maxActiveSubagents` | `8` | 宿主硬上限镜像，用于容量展示 |

@@ -96,17 +96,83 @@ test('classifyMutation：写工具 / file_path / shell 写盘 / 只读豁免', (
   assert.deepEqual(dotDot.paths, ['src/a.js'])
 })
 
-test('selfExecCheck 配置：默认 audit、非法回落、运行期可改', async (t) => {
-  assert.equal(DEFAULT_CONFIG.selfExecCheck, 'audit')
-  assert.equal(normalizeConfig({}).selfExecCheck, 'audit')
+test('classifyMutation：run_code / python 代码串里的写盘 API 命中即算变更类', () => {
+  const js = classifyMutation('run_code', { code: "await fs.writeFile('notes/a.txt', 'x')" })
+  assert.equal(js.mutating, true)
+  assert.equal(js.reason, 'code-write')
+  assert.deepEqual(js.paths, ['notes/a.txt'])
+
+  assert.equal(classifyMutation('run_code', { code: 'console.log(1)' }), null)
+  assert.equal(classifyMutation('run_code', { code: "const fs = await import('node:fs')" }), null)
+  assert.equal(classifyMutation('run_code', { code: 'const data = fs.readFileSync("a.txt")' }), null)
+
+  // 字段名 code / script / source 都会探
+  assert.equal(classifyMutation('run_code', { script: 'fs.appendFileSync("logs/x.log", "y")' }).mutating, true)
+  const py = classifyMutation('python', { source: 'Path("out/x.txt").write_text("y")' })
+  assert.equal(py.mutating, true)
+  assert.deepEqual(py.paths, ['out/x.txt'])
+  assert.equal(classifyMutation('python', { code: "open('tmp/x.json', 'w').write('1')" }).mutating, true)
+
+  // 路径解析不出 → 空路径，由 tracker 按一次调用折算 1 条未知路径
+  const unknown = classifyMutation('run_code', { code: 'fs.writeFileSync(process.env.OUT, data)' })
+  assert.equal(unknown.mutating, true)
+  assert.deepEqual(unknown.paths, [])
+})
+
+test('run_code 写盘：审计线按变更路径计 1 条，纯读代码不计', async (t) => {
+  const h = harness(t, { selfExecCheck: 'audit' })
+  const g = gate(h)
+  const codeExec = (code) => rootExec('run_code', { code })
+
+  assert.deepEqual(
+    await g(codeExec("const fs = await import('node:fs'); fs.readFileSync('a.txt')"), allowNext),
+    { kind: 'allow' },
+  )
+  assert.equal(selfEvents(h).length, 0)
+
+  assert.deepEqual(await g(codeExec("fs.writeFileSync('notes/a.txt', 'x')"), allowNext), { kind: 'allow' })
+  assert.equal(selfEvents(h).length, 0)
+
+  await g(codeExec("fs.writeFileSync('notes/b.txt', 'y')"), allowNext)
+  const rows = selfEvents(h)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].kind, 'mutation')
+  assert.equal(rows[0].distinctPaths, 2)
+  assert.deepEqual(rows[0].paths, ['notes/a.txt', 'notes/b.txt'])
+})
+
+test('run_code 写盘：enforce 下第二次拒，纯读代码不拒', async (t) => {
+  const h = harness(t, { selfExecCheck: 'enforce' })
+  const g = gate(h)
+  const codeExec = (code) => rootExec('run_code', { code })
+
+  assert.deepEqual(await g(codeExec("fs.writeFileSync('a.txt', 'x')"), allowNext), { kind: 'allow' })
+  let nextCalls = 0
+  const denied = await g(codeExec("fs.writeFileSync('b.txt', 'y')"), async () => {
+    nextCalls += 1
+    return { kind: 'allow' }
+  })
+  assert.equal(denied.kind, 'deny')
+  assert.equal(nextCalls, 0)
+  assert.match(denied.reason, /主代理不得自己改 ≥2 个文件/)
+})
+
+test('selfExecCheck / selfExecReadRun 配置：默认 enforce + audit、非法回落、运行期可改', async (t) => {
+  assert.equal(DEFAULT_CONFIG.selfExecCheck, 'enforce')
+  assert.equal(DEFAULT_CONFIG.selfExecReadRun, 'audit')
+  assert.equal(normalizeConfig({}).selfExecCheck, 'enforce')
+  assert.equal(normalizeConfig({}).selfExecReadRun, 'audit')
   for (const bad of ['bogus', '', 1, null, true, ['off'], { mode: 'off' }]) {
-    assert.equal(normalizeConfig({ selfExecCheck: bad }).selfExecCheck, 'audit', String(bad))
+    assert.equal(normalizeConfig({ selfExecCheck: bad }).selfExecCheck, 'enforce', String(bad))
+    assert.equal(normalizeConfig({ selfExecReadRun: bad }).selfExecReadRun, 'audit', String(bad))
   }
   assert.equal(normalizeConfig({ selfExecCheck: ' ENFORCE ' }).selfExecCheck, 'enforce')
   assert.equal(normalizeConfig({ selfExecCheck: 'Off' }).selfExecCheck, 'off')
+  assert.equal(normalizeConfig({ selfExecReadRun: 'OFF' }).selfExecReadRun, 'off')
 
   const h = harness(t)
-  assert.equal(h.runtime.config.selfExecCheck, 'audit')
+  assert.equal(h.runtime.config.selfExecCheck, 'enforce')
+  assert.equal(h.runtime.config.selfExecReadRun, 'audit')
   const patched = h.runtime.patchConfig({ selfExecCheck: 'enforce' })
   assert.equal(patched.ok, true)
   assert.equal(h.runtime.config.selfExecCheck, 'enforce')
@@ -206,8 +272,22 @@ test('enforce：第 2 个不同路径的变更被拒，同路径重写仍放行'
   assert.equal(selfEvents(h).length, 2)
 })
 
-test('enforce：连续第 3 次读/跑命令被拒', async (t) => {
+test('selfExecCheck=enforce 不再管连续读/跑；默认 selfExecReadRun=audit 只记账', async (t) => {
   const h = harness(t, { selfExecCheck: 'enforce' })
+  const g = gate(h)
+
+  for (const name of ['a.js', 'b.js', 'c.js']) {
+    assert.deepEqual(await g(readExec(name), allowNext), { kind: 'allow' })
+  }
+  assert.equal(h.runtime.stats().deniedCount, 0)
+  const audited = selfEvents(h)
+  assert.equal(audited.length, 1)
+  assert.equal(audited[0].kind, 'read-run')
+  assert.equal(audited[0].denied, false)
+})
+
+test('selfExecReadRun=enforce：连续第 3 次读/跑命令被拒', async (t) => {
+  const h = harness(t, { selfExecCheck: 'off', selfExecReadRun: 'enforce' })
   const g = gate(h)
 
   assert.deepEqual(await g(readExec('a.js'), allowNext), { kind: 'allow' })
@@ -221,6 +301,7 @@ test('enforce：连续第 3 次读/跑命令被拒', async (t) => {
   assert.equal(denied.kind, 'deny')
   assert.equal(nextCalls, 0)
   assert.match(denied.reason, /连续自己读\+跑命令 ≥3 次/)
+  assert.match(denied.reason, /selfExecReadRun=enforce/)
   assert.match(denied.reason, /\[ROUTE\]/)
   assert.match(denied.reason, /read → read → read/)
 
@@ -238,7 +319,7 @@ test('enforce：连续第 3 次读/跑命令被拒', async (t) => {
 })
 
 test('audit：连续 3 次读/跑命令记 read-run 事件，连击只记首条', async (t) => {
-  const h = harness(t, { selfExecCheck: 'audit' })
+  const h = harness(t, { selfExecReadRun: 'audit' })
   const g = gate(h)
 
   await g(readExec('a.js'), allowNext)
@@ -260,7 +341,7 @@ test('audit：连续 3 次读/跑命令记 read-run 事件，连击只记首条'
 })
 
 test('连续计数被其它工具打断后重新累计', async (t) => {
-  const h = harness(t, { selfExecCheck: 'audit' })
+  const h = harness(t, { selfExecReadRun: 'audit' })
   const g = gate(h)
 
   await g(readExec('a.js'), allowNext)
@@ -305,7 +386,7 @@ test('已派活也可由 subagent/start 的 parentSessionId 标记', async (t) =
 })
 
 test('off：不拦截也不记账', async (t) => {
-  const h = harness(t, { selfExecCheck: 'off' })
+  const h = harness(t, { selfExecCheck: 'off', selfExecReadRun: 'off' })
   const g = gate(h)
   for (const exec of [writeExec('src/a.js'), writeExec('src/b.js'), readExec('c.js'), readExec('d.js'), readExec('e.js')]) {
     assert.deepEqual(await g(exec, allowNext), { kind: 'allow' })
@@ -386,7 +467,7 @@ test('无法静态解析路径的变更调用按次数折算（git checkout）',
   assert.ok(rows[0].paths.every((path) => path === '(未识别路径)'))
 })
 
-test('GET /dsh-leader/api/state 暴露 selfExecCheck', async (t) => {
+test('GET /dsh-leader/api/state 暴露 selfExecCheck / selfExecReadRun', async (t) => {
   const h = harness(t)
   assert.equal(h.routes.length, 1)
   const route = h.routes[0]
@@ -394,10 +475,12 @@ test('GET /dsh-leader/api/state 暴露 selfExecCheck', async (t) => {
   const first = makeResponse()
   await route.handler(makeRequest({ url: '/dsh-leader/api/state' }), first)
   assert.equal(first.statusCode, 200)
-  assert.equal(JSON.parse(first.body).selfExecCheck, 'audit')
+  assert.equal(JSON.parse(first.body).selfExecCheck, 'enforce')
+  assert.equal(JSON.parse(first.body).selfExecReadRun, 'audit')
 
-  h.runtime.patchConfig({ selfExecCheck: 'enforce' })
+  h.runtime.patchConfig({ selfExecCheck: 'off', selfExecReadRun: 'enforce' })
   const second = makeResponse()
   await route.handler(makeRequest({ url: '/dsh-leader/api/state' }), second)
-  assert.equal(JSON.parse(second.body).selfExecCheck, 'enforce')
+  assert.equal(JSON.parse(second.body).selfExecCheck, 'off')
+  assert.equal(JSON.parse(second.body).selfExecReadRun, 'enforce')
 })

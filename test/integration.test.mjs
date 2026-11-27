@@ -133,7 +133,7 @@ test('order 可配置', (t) => {
 
 test('sessionScoped=false 时 /leader off 写全局运行期开关', async (t) => {
   const h = mount(t)
-  assert.ok(h.ctx.section.text({}).includes('Leader 合同'))
+  assert.match(h.ctx.section.text({}), /Leader (?:合同|Contract)/)
 
   const off = await run(h, 'off', {})
   assert.equal(off.kind, 'success')
@@ -146,7 +146,7 @@ test('sessionScoped=false 时 /leader off 写全局运行期开关', async (t) =
 
   const on = await run(h, 'on', {})
   assert.equal(on.kind, 'success')
-  assert.ok(h.ctx.section.text({}).includes('Leader 合同'))
+  assert.match(h.ctx.section.text({}), /Leader (?:合同|Contract)/)
 })
 
 test('/leader status 的 JSON 可断言', async (t) => {
@@ -176,14 +176,14 @@ test('会话级 on/off 只影响本会话；reset 恢复默认', async (t) => {
   const h = mount(t)
   await run(h, 'off', { id: 's1' })
   assert.equal(h.ctx.section.text({ agent: { id: 's1' } }), '')
-  assert.ok(h.ctx.section.text({ agent: { id: 's2' } }).includes('Leader 合同'))
+  assert.match(h.ctx.section.text({ agent: { id: 's2' } }), /Leader (?:合同|Contract)/)
 
   const status = statusOf((await run(h, 'status', { id: 's1' })).text)
   assert.equal(status.enabled, false)
   assert.equal(status.source, 'override')
 
   await run(h, 'reset', { id: 's1' })
-  assert.ok(h.ctx.section.text({ agent: { id: 's1' } }).includes('Leader 合同'))
+  assert.match(h.ctx.section.text({ agent: { id: 's1' } }), /Leader (?:合同|Contract)/)
 })
 
 test('getSessionId 探针：多路径与抛错 getter', () => {

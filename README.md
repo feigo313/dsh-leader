@@ -19,7 +19,7 @@ The injected text is a contract for how the main agent divides work. Its main po
 - **Verification separation.** Whoever wrote the code does not sign it off; a verifier or the leader checks the diff, the numbers, and the rollback path.
 - **Anti-bypass.** "Finish the work first, summarize afterwards" is explicitly not allowed.
 
-The contract text is external. `$DSH_HOME/dsh-leader/protocol.md` (user override) wins over the packaged `protocol.default.md`. Both are read hot by mtime+size, so an edit applies on the next turn without a restart. The text ships in Chinese and can be replaced as a whole, so an English contract can be dropped in at the same path.
+The contract text is external. `$DSH_HOME/dsh-leader/protocol.md` (user override) wins over the packaged `protocol.default.md`. Both are read hot by mtime+size, so an edit applies on the next turn without a restart. The text ships in English (the default), because an English contract measures about 24% fewer tokens than the Chinese one under a modern tokenizer; `protocol.zh.md` ships alongside for reference, and either file can be dropped in at the override path as a whole.
 
 ## Channels (three)
 
@@ -47,16 +47,16 @@ Channel 3 is a call-level soft deny. The tool stays visible and the arguments pa
 The same `pre-execute` hook watches for the main agent doing implementation work itself instead of dispatching.
 
 - **Scope.** Root session only, contract enabled, and only until that session dispatches its first subagent. After a dispatch, the check stands down for that session.
-- **Modes.** `selfExecCheck`: `off`, `audit` (default), `enforce`.
-- **Mutation accounting.** Write tools, arguments that carry `file_path` / `path` or `write`, and shell commands that write (redirection, `tee`, `sed -i`, `dd of=`, git write subcommands, PowerShell write cmdlets). Distinct paths accumulate per session, so editing the same file again counts once. A mutating call whose path cannot be resolved counts as one unknown path.
+- **Modes.** Two independent keys: `selfExecCheck` (`off` / `audit` / `enforce`, default `enforce`) covers mutating calls; `selfExecReadRun` (`off` / `audit` / `enforce`, default `audit`) covers the consecutive read/run streak.
+- **Mutation accounting.** Write tools, arguments that carry `file_path` / `path` or `write`, shell commands that write (redirection, `tee`, `sed -i`, `dd of=`, git write subcommands, PowerShell write cmdlets), and `run_code` / `code` / `python` payloads that call fs write APIs (`fs.writeFile`, `writeFileSync`, `appendFile`, `rename`, `copyFile`, `unlink`, `mkdir`, `createWriteStream`, Python `open(..., 'w')`, `write_text`, `shutil.copy`, `os.remove`). Distinct paths accumulate per session, so editing the same file again counts once. A mutating call whose path cannot be resolved counts as one unknown path.
 - **Sequence accounting.** Consecutive local read/run calls — reading files or running commands — form a streak; any other tool call resets it.
 - **Thresholds.** The second distinct path, or the third consecutive read/run call.
 - **Outcome.** `audit` writes a `self-execution` event to `audit.jsonl` and lets the call through. `enforce` denies that call: it is not counted as executed, the tool stays visible, and a retry is denied again. Dispatching a subagent is never blocked by this check, so it cannot deadlock the session.
-- **Switch.** The settings page ("Leader Contract") exposes a `selfExecCheck` dropdown once the host has loaded this version. You can also write `$DSH_HOME/dsh-leader/config.json` with `{"selfExecCheck":"off"}`, or remove the key to return to the default.
+- **Switch.** Not rendered on the settings page (it is not a per-use choice). Write `$DSH_HOME/dsh-leader/config.json` with `{"selfExecCheck":"off"}` or `{"selfExecReadRun":"enforce"}`, or remove the key to return to the default.
 
 ## Settings page and HTTP API
 
-The settings page registers under the host's `settings.section`, titled "Leader 合同". It contains a status card (enabled, source, lines, order, sessionScoped, activeCount, capacity, audit counts), the global switch, the route gate, the model/effort check, a parallel-first switch labelled as costing more tokens, the reuse window / group size / watchdog threshold, a contract text preview with edit and restore-default, and a read-only note on subagent models. The page text follows the DSH GUI locale: Chinese when the interface is Chinese, English otherwise.
+The settings page registers under the host's `settings.section`, titled "Leader Contract / Leader 合同". It is deliberately short — four blocks: a one-line status summary, the master switch, the subagent default model and reasoning level (takeover; default is "not taken over"), and the contract text with edit and restore-default. Everything else (route gate, model check, self-execution modes, parallel-first, reuse window, slice group, watchdog, capacity) is not rendered: those are not per-use choices, so they live only in `$DSH_HOME/dsh-leader/config.json` and the HTTP API. The page text follows the DSH GUI locale: Chinese when the interface is Chinese, English otherwise.
 
 Host routes, loopback only, method allowlist, request body up to 64 KB, JSON errors throughout:
 
@@ -64,6 +64,7 @@ Host routes, loopback only, method allowlist, request body up to 64 KB, JSON err
 | --- | --- | --- |
 | GET | `/dsh-leader/api/state` | Effective state and counters, including `globalOverride` |
 | PATCH | `/dsh-leader/api/config` | Partial config write; returns `{ok, config, errors}` and allows partial success |
+| GET | `/dsh-leader/api/models` | Model list for the takeover dropdown (`{models, source, defaultModel, degraded}`; graceful `unavailable`) |
 | GET | `/dsh-leader/api/protocol` | Contract text in effect and its source (`override` or `default`) |
 | PUT | `/dsh-leader/api/protocol` | Write the override file (a `.bak` is written first) |
 | DELETE | `/dsh-leader/api/protocol` | Delete the override file, back to the packaged text |
@@ -93,7 +94,11 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 | `order` | `8000` | Section order |
 | `routeGate` | `audit` | `off` / `audit` / `enforce`: checks that the prompt header exists and that slices do not conflict |
 | `routeModelCheck` | `audit` | `off` / `audit` / `enforce`: compares the `model=` / `effort=` declared in `[ROUTE]` with the actual dispatch arguments |
-| `selfExecCheck` | `audit` | `off` / `audit` / `enforce`: counts the main agent's own mutating and read/run calls before it dispatches |
+| `selfExecCheck` | `enforce` | `off` / `audit` / `enforce`: the main agent's own mutating calls before it dispatches (second distinct path is denied under enforce) |
+| `selfExecReadRun` | `audit` | `off` / `audit` / `enforce`: the main agent's consecutive local read/run calls (threshold 3); audit by default because the leader must be able to verify |
+| `dispatchModel` | `null` | Subagent default model; when set, the contract requires every `[ROUTE]` to declare it |
+| `dispatchEffort` | `null` | Subagent default reasoning level (`low`/`medium`/`high`/`xhigh`/`none`) |
+| `dispatchModelRequired` | `off` | `off` / `audit` / `enforce`: what happens when a dispatch omits the declared default model/effort |
 | `parallelFirst` | `false` | Normalized and exposed; the contract text is not interpolated from it, so nothing is wired to it yet |
 | `sliceGroupSize` | `5` | Slices per group (capacity math) |
 | `maxActiveSubagents` | `8` | Mirror of the host's hard limit, used for capacity display |

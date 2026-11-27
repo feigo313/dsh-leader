@@ -1,6 +1,6 @@
 {
   "name": "dsh-leader",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Root-session leader contract for DeepSeek Harness: orchestrate, delegate to subagents, audit.",
   "type": "module",
   "main": "index.js",
@@ -21,6 +21,7 @@
     "client.js",
     "lib/",
     "protocol.default.md",
+    "protocol.zh.md",
     "README.zh.md",
     "cordis.patch.yml",
     "assets/"
