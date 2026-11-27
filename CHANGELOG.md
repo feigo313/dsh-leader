@@ -8,7 +8,9 @@ Public change log for dsh-leader. Version numbers follow <code>package.json</cod
 
 ### Changed
 
-- Status groups form a four-column grid (four equal tracks, 16px gaps) that narrows to two columns below 760px and one below 420px. The version number folds into the Runtime group, so exactly four groups line up instead of five leaving one alone on a second row.
+- The whole status area now sits in one card: a 1px theme border, 10px radius, 16px padding and the theme card background hold the heading, the description and the summary badge at the top, with 16px left between the card and the surrounding page blocks.
+- A 1px hairline (12px above and below) separates the heading block from the four status groups, and each group separates its rows with a 1px hairline — the last row never draws one, and rows stay 28-30px tall.
+- Status groups form a four-column grid (four equal tracks, 16px gaps) that narrows to two columns below 760px and one below 420px. The version number folds into the Runtime group, so exactly four groups line up instead of five leaving one alone on a second row. Group columns have no vertical rules.
 - Every stat row keeps its label and value on one line: label on the left, value right-aligned, long values ellipsized instead of wrapping to a second line, with the full text kept in the `title` attribute.
 
 ## 0.2.10 (2026-11-27)

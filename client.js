@@ -89,16 +89,23 @@ window.__ModuleLoader__.load({
       success: "var(--dsw-alias-state-success-primary, #2EA043)",
     }
 
+    /* One stat row is the same box either way; the divider variant only adds
+       its hairline, so rows stay 28-30px tall and never shift between groups. */
+    const STAT_ROW = { display: "flex", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 28, padding: "4px 0", boxSizing: "border-box", fontSize: 12.5, lineHeight: 1.5, minWidth: 0 }
+
     const S = {
-      /* Full-bleed card: the same root mounts on the Settings page and inside
-         the Plugins detail section, so it owns its width instead of trusting
-         the host axis. width:100% + minWidth:0 fills either slot and there is
-         no max-width or align-self to shrink it into a narrow strip on a wide
-         page. Natural height only: an 8px gap separates blocks, with no
-         height:100% and no flex-grow, so the card never stretches vertically. */
-      page: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 8, width: "100%", minWidth: 0, padding: "0 0 8px", color: C.text, fontSize: 13, lineHeight: 1.55 },
+      /* The page keeps only the card; 16px separates it from the blocks the
+         host renders around this section, and no divider of ours sits outside
+         the card. The card owns its width instead of trusting the host axis:
+         width:100% + minWidth:0 fills either slot, and there is no max-width,
+         align-self, height:100% or flex-grow to shrink or stretch it. */
+      page: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 16, width: "100%", minWidth: 0, padding: "0 0 16px", color: C.text, fontSize: 13, lineHeight: 1.55 },
+      /* One bordered card holds the heading, the summary badge, the rule and
+         the four groups; the header rule and the row rules are the only
+         hairlines on the page. */
+      card: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 0, width: "100%", minWidth: 0, padding: 16, border: "1px solid " + C.border, borderRadius: 10, background: C.panel },
+      headerRule: { height: 1, background: C.border, margin: "12px 0", flex: "0 0 auto" },
       section: { display: "flex", flexDirection: "column", gap: 10, width: "100%", minWidth: 0 },
-      head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minWidth: 0 },
       title: { margin: 0, fontSize: 16, fontWeight: 600, lineHeight: 1.4 },
       heading: { margin: 0, fontSize: 13, fontWeight: 600, lineHeight: 1.5 },
       /* Running copy (not the card) keeps a readable measure on wide pages. */
@@ -117,11 +124,12 @@ window.__ModuleLoader__.load({
       tagInfo: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.accent, background: "rgba(47,98,240,0.08)", color: C.accent, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       groupList: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 16, width: "100%", minWidth: 0, alignItems: "start" },
       statGroup: { display: "flex", flexDirection: "column", gap: 4, width: "100%", minWidth: 0 },
-      statList: { display: "flex", flexDirection: "column", gap: 2, width: "100%", minWidth: 0 },
-      statRow: { display: "flex", flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8, fontSize: 12.5, lineHeight: 1.6, minWidth: 0 },
+      statList: { display: "flex", flexDirection: "column", width: "100%", minWidth: 0 },
+      statRow: STAT_ROW,
+      statRowDivider: Object.assign({}, STAT_ROW, { borderTop: "1px solid " + C.border }),
       statLabel: { flex: "0 0 auto", color: C.sub, whiteSpace: "nowrap" },
       statValue: { flex: "1 1 auto", minWidth: 0, color: C.text, fontVariantNumeric: "tabular-nums", textAlign: "right", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
-      pluginSection: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 10, width: "100%", minWidth: 0 },
+      pluginSection: { boxSizing: "border-box", display: "flex", flexDirection: "column", width: "100%", minWidth: 0 },
     }
 
     const messageOf = (error, t) => (error instanceof Error && error.message ? error.message : t("err.unknown"))
@@ -168,19 +176,24 @@ window.__ModuleLoader__.load({
       return h(Tag, { tone: mode === "enforce" ? "warn" : mode === "audit" ? "info" : "off" }, t("mode." + mode))
     }
 
-    function Stat({ label, children }) {
+    function Stat({ label, children, divider }) {
       /* Values stay on the label line; anything too long is ellipsized, and the
          spans carry the full text in title so the cut copy stays reachable. */
       const full = typeof children === "string" || typeof children === "number" ? String(children) : undefined
-      return h("div", { style: S.statRow },
+      return h("div", { style: divider ? S.statRowDivider : S.statRow },
         h("span", { style: S.statLabel, title: typeof label === "string" ? label : undefined }, label),
         h("span", { style: S.statValue, title: full }, children))
     }
 
     function StatGroup({ title, children }) {
+      /* Every row but the first carries a hairline; the last row never does. */
+      const rows = (Array.isArray(children) ? children : [children])
+        .filter((row) => row !== null && row !== undefined && row !== false)
       return h("div", { style: S.statGroup },
         h("h3", { style: S.heading }, title),
-        h("div", { style: S.statList }, children))
+        h("div", { style: S.statList }, rows.map((row, index) => (
+          index === 0 ? row : h(Stat, { label: row.props.label, divider: true }, row.props.children)
+        ))))
     }
 
     function LeaderSettingsPage(props) {
@@ -252,13 +265,21 @@ window.__ModuleLoader__.load({
 
       const stateAlert = stateError ? h("div", { role: "alert", style: S.error }, stateError) : null
 
-      const header = embedded ? null : h("div", { style: S.section },
-        h("div", { style: S.rowText }, h("h2", { style: S.title }, t("nav.label")), h("p", { style: S.desc }, t("page.desc"))))
+      /* The whole status area lives in one card: heading, copy and badge on
+         top, then the rule, then the four groups. */
+      const heading = embedded
+        ? h("div", { style: S.section },
+          h("div", { style: S.rowText }, h("h3", { style: S.heading }, t("plugin.title")), h("p", { style: S.desc }, t("plugin.note"))),
+          status, stateAlert)
+        : h("div", { style: S.section },
+          h("div", { style: S.rowText }, h("h2", { style: S.title }, t("nav.label")), h("p", { style: S.desc }, t("page.desc"))),
+          status, stateAlert)
 
       return h("section", { style: S.page, "data-dsh-leader-status": "readonly" },
-        header,
-        h("div", { style: S.section }, status, stateAlert),
-        statusList)
+        h("div", { style: S.card, "data-dsh-leader-card": "card" },
+          heading,
+          h("div", { style: S.headerRule, role: "separator", "data-dsh-leader-rule": "header" }),
+          statusList))
     }
 
     function isLeaderSubject(subject) {
@@ -273,8 +294,6 @@ window.__ModuleLoader__.load({
     function LeaderPluginSection(props) {
       if (!isLeaderSubject(props.subject)) return null
       return h("section", { style: S.pluginSection, "data-dsh-leader-section": "plugin" },
-        h("div", { style: S.head },
-          h("div", { style: S.rowText }, h("h3", { style: S.heading }, props.t("plugin.title")), h("p", { style: S.desc }, props.t("plugin.note")))),
         h(LeaderSettingsPage, Object.assign({}, props, { embedded: true })))
     }
 
