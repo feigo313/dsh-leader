@@ -4,6 +4,12 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.2.7 (2026-11-27)
+
+### Fixed
+
+- Subagent default controls are usable: the reasoning-level select always offers `low` / `medium` / `high` / `xhigh` / `none` plus the empty "no override" option, and the model control falls back to a text input (`provider/model`, empty = no override) whenever `GET /models` is unavailable, instead of rendering a dropdown with a single option.
+
 ## 0.2.6 (2026-11-27)
 
 ### Added

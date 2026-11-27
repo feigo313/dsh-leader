@@ -59,12 +59,13 @@ window.__ModuleLoader__.load({
       "section.dispatch": m("子代理默认模型", "Subagent defaults"),
       "section.dispatchDesc": m("接管子代理的模型与思考等级；默认不接管。", "Overrides the model and reasoning effort for subagents; off by default."),
       "dispatch.model": m("默认模型", "Default model"),
-      "dispatch.modelSub": m("留空＝不接管；沿用派活时声明的模型。", "Empty means no override; the model declared when dispatching wins."),
+      "dispatch.modelSub": m("留空＝不接管，派活时沿用 [ROUTE] 声明的模型。", "Empty means no override; dispatching uses the model declared in [ROUTE]."),
       "dispatch.effort": m("思考等级", "Reasoning effort"),
-      "dispatch.effortSub": m("留空＝不接管；取值与宿主 reasoning_effort 同名。", "Empty means no override; values match the host reasoning_effort ids."),
+      "dispatch.effortSub": m("留空＝不接管；固定 6 项：不接管＋low / medium / high / xhigh / none。", "Empty means no override; always six options: no override + low / medium / high / xhigh / none."),
       "dispatch.off": m("不接管", "No override"),
       "dispatch.unavailable": m("重启后可用：当前宿主还没加载这个字段。", "Available after restart: the running host has not loaded this field yet."),
-      "dispatch.modelsUnavailable": m("模型列表暂不可用；可保留当前值或清空。", "Model list unavailable; keep the current value or clear it."),
+      "dispatch.modelPlaceholder": m("provider/model（留空＝不接管）", "provider/model (empty = no override)"),
+      "dispatch.modelsUnavailable": m("模型列表不可用，已改为手动填写；留空＝不接管，派活时沿用 [ROUTE] 声明的模型。", "The model list is unavailable, so the model is typed by hand; empty means no override and dispatching uses the model declared in [ROUTE]."),
       "effort.low": m("low · 低", "low"),
       "effort.medium": m("medium · 中", "medium"),
       "effort.high": m("high · 高", "high"),
@@ -207,6 +208,10 @@ window.__ModuleLoader__.load({
       value: { color: C.text, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" },
       input: { boxSizing: "border-box", width: 96, height: 30, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, font: "inherit", fontSize: 13, fontVariantNumeric: "tabular-nums" },
       select: { boxSizing: "border-box", width: 240, maxWidth: "100%", height: 30, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, font: "inherit", fontSize: 13 },
+      /* Same box as S.select so the two branches (catalog select / typed input)
+         line up in the control column and do not shift when the host catalog
+         flips between available and unavailable. */
+      textInput: { boxSizing: "border-box", width: 240, maxWidth: "100%", height: 30, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, font: "inherit", fontSize: 13 },
       error: { margin: 0, padding: "8px 10px", border: "1px solid " + C.danger, borderRadius: 6, color: C.danger, background: "rgba(192,57,43,0.08)", fontSize: 12, lineHeight: 1.55, whiteSpace: "pre-wrap" },
       notice: { margin: 0, fontSize: 12, color: C.success },
       muted: { margin: 0, fontSize: 12, color: C.faint },
@@ -468,6 +473,17 @@ window.__ModuleLoader__.load({
         patchConfig(partial, Object.keys(NUMBER_FIELDS))
       }
 
+      /* Typed-model branch: GET /models returned no catalog, so the value is
+         typed by hand and committed once on blur/Enter. Empty stays off (the
+         same null PATCH as the select's no-override option). */
+      function commitDispatchModel(raw) {
+        if (busyRef.current) return
+        const value = typeof raw === "string" ? raw.trim() : ""
+        const current = stateData && typeof stateData.dispatchModel === "string" ? stateData.dispatchModel : ""
+        if (value === current) { setConfigError(""); return }
+        patchConfig({ dispatchModel: value || null }, ["dispatchModel"])
+      }
+
       const data = stateData
       const dispatchSupported = data
         ? (Object.prototype.hasOwnProperty.call(data, "dispatchModel") || Object.prototype.hasOwnProperty.call(data, "dispatchEffort"))
@@ -482,7 +498,10 @@ window.__ModuleLoader__.load({
         return ""
       }).filter((id) => typeof id === "string" && id.length > 0)
       const modelMissing = form.dispatchModel && modelOptions.indexOf(form.dispatchModel) < 0
-      const catalogUnavailable = !modelCatalog || modelCatalog.source === "unavailable"
+      /* Two legal shapes: a select when the host projected a catalog, a typed
+         input otherwise (GET /models answers source=unavailable when the host
+         cannot read its model list). Empty still means no override. */
+      const modelSelectable = modelOptions.length > 0
 
       /* /state.enabled is the effective global switch; globalOverride only says
          that value came from a runtime /leader on|off override, so it must never
@@ -515,16 +534,31 @@ window.__ModuleLoader__.load({
         h(Row, {
           title: t("dispatch.model"),
           sub: dispatchSupported ? t("dispatch.modelSub") : t("dispatch.unavailable"),
-          control: h("select", {
-            value: form.dispatchModel,
-            disabled: busy || !dispatchSupported,
-            "aria-label": t("dispatch.model"),
-            style: S.select,
-            onChange: (event) => patchConfig({ dispatchModel: event.target.value || null }, ["dispatchModel"]),
-          },
-            h("option", { value: "" }, t("dispatch.off")),
-            modelOptions.map((id) => h("option", { key: id, value: id }, id)),
-            modelMissing ? h("option", { key: form.dispatchModel, value: form.dispatchModel }, form.dispatchModel) : null),
+          control: modelSelectable
+            ? h("select", {
+              value: form.dispatchModel,
+              disabled: busy || !dispatchSupported,
+              "aria-label": t("dispatch.model"),
+              style: S.select,
+              onChange: (event) => patchConfig({ dispatchModel: event.target.value || null }, ["dispatchModel"]),
+            },
+              h("option", { key: "__off", value: "" }, t("dispatch.off")),
+              modelOptions.map((id) => h("option", { key: id, value: id }, id)),
+              modelMissing ? h("option", { key: "__current", value: form.dispatchModel }, form.dispatchModel) : null)
+            : h("input", {
+              type: "text",
+              value: form.dispatchModel,
+              disabled: busy || !dispatchSupported,
+              placeholder: t("dispatch.modelPlaceholder"),
+              maxLength: 120,
+              spellCheck: false,
+              autoComplete: "off",
+              "aria-label": t("dispatch.model"),
+              style: S.textInput,
+              onChange: (event) => setForm((prev) => Object.assign({}, prev, { dispatchModel: event.target.value })),
+              onBlur: (event) => commitDispatchModel(event.target.value),
+              onKeyDown: (event) => { if (event.key === "Enter") event.currentTarget.blur() },
+            }),
         }),
         h(Row, {
           title: t("dispatch.effort"),
@@ -536,10 +570,10 @@ window.__ModuleLoader__.load({
             style: S.select,
             onChange: (event) => patchConfig({ dispatchEffort: event.target.value || null }, ["dispatchEffort"]),
           },
-            h("option", { value: "" }, t("dispatch.off")),
+            h("option", { key: "__off", value: "" }, t("dispatch.off")),
             EFFORTS.map((mode) => h("option", { key: mode, value: mode }, t("effort." + mode)))),
         }),
-        dispatchSupported && catalogUnavailable ? h("p", { style: S.muted }, t("dispatch.modelsUnavailable")) : null,
+        dispatchSupported && !modelSelectable ? h("p", { style: S.muted }, t("dispatch.modelsUnavailable")) : null,
         configError ? h("div", { role: "alert", style: S.error }, configError) : null,
         configNotice ? h("p", { role: "status", style: S.notice }, configNotice) : null)
 

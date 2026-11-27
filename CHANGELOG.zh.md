@@ -4,6 +4,12 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.2.7 (2026-11-27)
+
+### Fixed
+
+- 子代理默认值控件可用：思考等级固定提供 `low` / `medium` / `high` / `xhigh` / `none` 与「不接管」空项；模型控件在 `GET /models` 不可用时退化为文本输入（`provider/model`，留空＝不接管），不再渲染只有一项的下拉。
+
 ## 0.2.6 (2026-11-27)
 
 ### Added
