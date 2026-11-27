@@ -17,6 +17,7 @@
 - **`[ROUTE]` 头**：每次派活的 prompt 第一行是 `[ROUTE] 形态=…｜理由=…｜写入范围=…｜验收=…`。四个字段名是固定的中文词（门禁按字面解析），值可自由书写；`model=` 与 `effort=` 可选。
 - **切片**：并行只切互不相交的片。同一产物路径只允许一个 owner；公共文件（README、package.json、入口文件、锁文件）单点处理；每片自带验收。
 - **验收分离**：写代码的不给自己签字，由 verifier 或 leader 核对 diff、数字与回滚路径。
+- **不许干等**：子代理回报后立刻整合，并重新看剩余工作还有没有能并行切的片；有容量还空转算违约。
 - **反绕过**：明确不许「先直接做完再总结」。
 
 合同文本是外置的：`$DSH_HOME/dsh-leader/protocol.md`（用户覆盖）优先于包内 `protocol.default.md`（出厂兜底）。两份都按 mtime+size 热读，改完下一轮生效，不用重启。出厂文本默认英文（同义内容下英文 token 比中文约省 24%），中文版另存 `protocol.zh.md`；两份都可整份替换到覆盖路径。
@@ -117,7 +118,7 @@
 
 - `status`：人读摘要 + 末行机器可读 JSON：
 
-        {"enabled":true,"source":"default","lines":75,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+        {"enabled":true,"source":"default","lines":78,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
   `source` 为 `override`（会话级覆盖或运行期全局覆盖）或 `default`（配置值）。
 - `show`：打印当前生效的合同文本。

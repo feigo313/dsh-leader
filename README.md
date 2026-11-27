@@ -17,6 +17,7 @@ The injected text is a contract for how the main agent divides work. Its main po
 - **The `[ROUTE]` header.** Every dispatch prompt opens with `[ROUTE] 形态=…｜理由=…｜写入范围=…｜验收=…`. The four field names are fixed Chinese words, because the gate parses them literally; the values are free text. `model=` and `effort=` are optional.
 - **Slicing.** Parallel work is split into non-overlapping slices. One owner per output path; public files (README, package.json, entry files, lock files) are handled once; every slice carries its own acceptance criteria.
 - **Verification separation.** Whoever wrote the code does not sign it off; a verifier or the leader checks the diff, the numbers, and the rollback path.
+- **Never idle.** A returned subagent is integrated and the remaining work is re-examined for further parallel slices; waiting with free capacity is a contract violation, not patience.
 - **Anti-bypass.** "Finish the work first, summarize afterwards" is explicitly not allowed.
 
 The contract text is external. `$DSH_HOME/dsh-leader/protocol.md` (user override) wins over the packaged `protocol.default.md`. Both are read hot by mtime+size, so an edit applies on the next turn without a restart. The text ships in English (the default), because an English contract measures about 24% fewer tokens than the Chinese one under a modern tokenizer; `protocol.zh.md` ships alongside for reference, and either file can be dropped in at the override path as a whole.
@@ -122,7 +123,7 @@ Note on precedence: `/leader on|off` without a session id writes a **runtime glo
 
 - `status`: a readable summary, then one machine-readable JSON line:
 
-        {"enabled":true,"source":"default","lines":75,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+        {"enabled":true,"source":"default","lines":78,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
   `source` is `override` (session override or runtime global override) or `default` (the configured value).
 - `show`: print the contract text currently in effect.

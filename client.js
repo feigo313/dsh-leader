@@ -173,17 +173,22 @@ window.__ModuleLoader__.load({
     }
 
     const S = {
-      /* Natural-height card: column stack, 8px gap + hairline divider = 17px
-         between blocks. alignSelf keeps a row-flex host from stretching us; no
-         flex-grow anywhere, so the card never fills spare height. */
-      page: { boxSizing: "border-box", display: "flex", flexDirection: "column", alignSelf: "flex-start", gap: 8, width: "100%", maxWidth: 760, padding: "0 0 12px", color: C.text, fontSize: 13, lineHeight: 1.55 },
-      section: { display: "flex", flexDirection: "column", gap: 10 },
-      head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 },
+      /* Full-bleed card: the same root mounts on the Settings page and inside
+         the Plugins detail section, so it owns its width instead of trusting
+         the host axis. width:100% + minWidth:0 fills either slot and there is
+         no max-width or align-self to shrink it into a narrow strip on a wide
+         page. Natural height only: 8px gap + 1px hairline divider = 17px
+         between blocks (16-18px band), no height:100% and no flex-grow, so the
+         card never stretches vertically. */
+      page: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 8, width: "100%", minWidth: 0, padding: "0 0 8px", color: C.text, fontSize: 13, lineHeight: 1.55 },
+      section: { display: "flex", flexDirection: "column", gap: 10, width: "100%", minWidth: 0 },
+      head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minWidth: 0 },
       title: { margin: 0, fontSize: 16, fontWeight: 600, lineHeight: 1.4 },
       heading: { margin: 0, fontSize: 13, fontWeight: 600, lineHeight: 1.5 },
-      desc: { margin: 0, fontSize: 12, lineHeight: 1.55, color: C.sub },
+      /* Running copy (not the card) keeps a readable measure on wide pages. */
+      desc: { margin: 0, fontSize: 12, lineHeight: 1.55, color: C.sub, maxWidth: 760 },
       divider: { height: 1, background: C.border, margin: 0 },
-      row: { display: "flex", alignItems: "center", gap: 12, justifyContent: "space-between", flexWrap: "wrap" },
+      row: { boxSizing: "border-box", display: "flex", alignItems: "center", gap: "6px 16px", justifyContent: "space-between", flexWrap: "wrap", width: "100%", minWidth: 0 },
       /* Row label block: flex shorthand is safe here because S.row is a ROW flex.
          Never use this style as a direct child of a column container. */
       rowText: { display: "flex", flexDirection: "column", gap: 2, flex: "1 1 260px", minWidth: 0 },
@@ -193,12 +198,15 @@ window.__ModuleLoader__.load({
       sectionText: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 },
       rowTitle: { fontSize: 13, color: C.text },
       rowSub: { fontSize: 12, lineHeight: 1.5, color: C.faint },
-      control: { display: "flex", alignItems: "center", gap: 6, flex: "0 0 auto" },
+      /* Control column: right-aligned on the row, never narrower than 240px,
+         so switches and selects line up in one column instead of being pushed
+         around by the label text. */
+      control: { display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6, flex: "0 0 auto", minWidth: 240 },
       grid: { display: "grid", gridTemplateColumns: "minmax(120px, 190px) minmax(0, 1fr)", gap: "6px 12px", fontSize: 12 },
       key: { color: C.sub },
       value: { color: C.text, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" },
       input: { boxSizing: "border-box", width: 96, height: 30, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, font: "inherit", fontSize: 13, fontVariantNumeric: "tabular-nums" },
-      select: { boxSizing: "border-box", height: 30, maxWidth: 260, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, font: "inherit", fontSize: 13 },
+      select: { boxSizing: "border-box", width: 240, maxWidth: "100%", height: 30, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, font: "inherit", fontSize: 13 },
       error: { margin: 0, padding: "8px 10px", border: "1px solid " + C.danger, borderRadius: 6, color: C.danger, background: "rgba(192,57,43,0.08)", fontSize: 12, lineHeight: 1.55, whiteSpace: "pre-wrap" },
       notice: { margin: 0, fontSize: 12, color: C.success },
       muted: { margin: 0, fontSize: 12, color: C.faint },
@@ -206,7 +214,7 @@ window.__ModuleLoader__.load({
       summarySep: { color: C.faint },
       dotOn: { width: 8, height: 8, borderRadius: 999, background: C.success, flex: "0 0 auto" },
       dotOff: { width: 8, height: 8, borderRadius: 999, background: C.faint, flex: "0 0 auto" },
-      pluginSection: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 10, marginTop: 8, paddingTop: 12, borderTop: "1px solid " + C.border },
+      pluginSection: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 10, width: "100%", minWidth: 0, marginTop: 8, paddingTop: 12, borderTop: "1px solid " + C.border },
     }
 
     const messageOf = (error, t) => (error instanceof Error && error.message ? error.message : t("err.unknown"))

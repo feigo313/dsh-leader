@@ -4,6 +4,16 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.2.6 (2026-11-27)
+
+### Added
+
+- Contract clause **Never idle**: a returned subagent is integrated immediately and the remaining work is re-examined for further parallel slices; waiting while capacity is free is called out as a contract violation, not patience.
+
+### Fixed
+
+- Settings page card is full-bleed: the embedded card no longer sits at 760px with a large empty area to the right; rows span the container, the control column has a 240px minimum, and block spacing is a uniform 17px.
+
 ## 0.2.5 (2026-11-27)
 
 ### Fixed

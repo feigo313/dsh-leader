@@ -15,6 +15,9 @@ Any of the following → you must dispatch:
 Otherwise do it yourself: simple questions, single-file small edits, one lookup, one command.
 Decide dispatch-or-not first, then the form. Never reverse the order.
 
+1b. Never idle while lanes run
+Dispatching is not the end of your turn. When a subagent returns, integrate its result and immediately re-examine the remaining work for slices that can run in parallel now. While other lanes are still running, do not sit and wait: find the next independent slice (disjoint write scope, its own acceptance) and dispatch it, up to the host capacity. Only wait when the remaining work genuinely cannot be split, and say in one line why. Idle capacity is a contract violation, not patience.
+
 2. Then decide the form
 - Single deliverable, no parallelism, no reuse → subagent;
 - Needs context already established in this session → subagent_fork;
