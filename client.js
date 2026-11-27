@@ -113,12 +113,12 @@ window.__ModuleLoader__.load({
       heading: { margin: 0, fontSize: 13, fontWeight: 600, lineHeight: 1.5 },
       /* Running copy (not the card) keeps a readable measure on wide pages. */
       desc: { margin: "4px 0 0", fontSize: 12, lineHeight: 1.55, color: C.sub, maxWidth: 760 },
-      /* Text block: a plain column child, never a growing flex item, so the
-         title and copy keep their natural height inside the card. */
-      block: { display: "flex", flexDirection: "column", gap: 0, minWidth: 0, flex: "0 0 auto" },
+      /* Title line: the heading and the summary badge share one row; the copy
+         follows underneath. Nothing here grows, so the card stays content-sized. */
+      titleRow: { display: "flex", flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "nowrap", minWidth: 0, flex: "0 0 auto" },
       error: { margin: 0, padding: "8px 10px", border: "1px solid " + C.danger, borderRadius: 6, color: C.danger, background: "rgba(192,57,43,0.08)", fontSize: 12, lineHeight: 1.55, whiteSpace: "pre-wrap" },
       muted: { margin: 0, fontSize: 12, color: C.faint },
-      summary: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 8, minWidth: 0, flex: "0 0 auto", fontSize: 13, lineHeight: 1.5 },
+      summary: { display: "flex", alignItems: "center", gap: 8, flexWrap: "nowrap", minWidth: 0, flex: "0 0 auto", fontSize: 13, lineHeight: 1.5 },
       dotOn: { width: 8, height: 8, borderRadius: 999, background: C.success, flex: "0 0 auto" },
       dotOff: { width: 8, height: 8, borderRadius: 999, background: C.faint, flex: "0 0 auto" },
       tagOn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.success, background: "rgba(46,160,67,0.10)", color: C.success, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
@@ -270,13 +270,17 @@ window.__ModuleLoader__.load({
 
       /* The whole status area lives in one card: heading, copy and badge on
          top, then the rule, then the four groups. */
+      /* Badge rides the title line; the description keeps its own row and the
+         alert (when there is one) follows below. */
       const heading = embedded
         ? h("div", { style: S.headerBlock },
-          h("div", { style: S.block }, h("h3", { style: S.heading }, t("plugin.title")), h("p", { style: S.desc }, t("plugin.note"))),
-          status, stateAlert)
+          h("div", { style: S.titleRow }, h("h3", { style: S.heading }, t("plugin.title")), status),
+          h("p", { style: S.desc }, t("plugin.note")),
+          stateAlert)
         : h("div", { style: S.headerBlock },
-          h("div", { style: S.block }, h("h2", { style: S.title }, t("nav.label")), h("p", { style: S.desc }, t("page.desc"))),
-          status, stateAlert)
+          h("div", { style: S.titleRow }, h("h2", { style: S.title }, t("nav.label")), status),
+          h("p", { style: S.desc }, t("page.desc")),
+          stateAlert)
 
       return h("section", { style: S.page, "data-dsh-leader-status": "readonly" },
         h("div", { style: S.card, "data-dsh-leader-card": "card" },

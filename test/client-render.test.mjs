@@ -225,14 +225,12 @@ const px = (value) => (typeof value === "number" ? value : Number.parseFloat(Str
 const marginTopOf = (style) => (typeof style.marginTop === "number" ? style.marginTop : px(String(style.margin || "0").split(" ")[0]))
 const lineHeightOf = (style) => px(style.fontSize) * (typeof style.lineHeight === "number" ? style.lineHeight : 1.5)
 const estimateHeader = (heading) => {
-  const block = heading.children[0]
-  const title = findAll(block, (node) => node.type === "h2" || node.type === "h3")[0]
-  const desc = findAll(block, (node) => node.type === "p")[0]
-  const summary = heading.children[1]
-  const badge = Math.max(...findAll(summary, (node) => node.type === "span" && node.props.style && typeof node.props.style.height === "number")
-    .map((node) => node.props.style.height))
-  return lineHeightOf(title.props.style) + marginTopOf(desc.props.style) + lineHeightOf(desc.props.style)
-    + px(summary.props.style.marginTop) + badge
+  const titleRow = heading.children[0]
+  const title = findAll(titleRow, (node) => node.type === "h2" || node.type === "h3")[0]
+  const badges = findAll(titleRow, (node) => node.type === "span" && node.props.style && typeof node.props.style.height === "number")
+  const badge = badges.length > 0 ? Math.max(...badges.map((node) => node.props.style.height)) : 0
+  const desc = heading.children[1]
+  return Math.max(lineHeightOf(title.props.style), badge) + marginTopOf(desc.props.style) + lineHeightOf(desc.props.style)
 }
 const estimateGrid = (grid) => {
   const groupHeight = (group) => {
@@ -278,13 +276,21 @@ test("设置页：单卡片包裹标题/说明/徽标/四组，卡内分隔线�
   assert.match(textOf(heading), /Read-only status/, "description lives inside the card")
   assert.match(textOf(heading), /Active/, "summary badge lives inside the card")
 
-  const titleBlock = heading.children[0]
-  assert.equal(titleBlock.props.style.flex, "0 0 auto", "title block is not a growing flex item")
-  assert.equal(findAll(titleBlock, (node) => node.type === "h2")[0].props.style.margin, 0, "title carries no margin")
-  assert.equal(marginTopOf(findAll(titleBlock, (node) => node.type === "p")[0].props.style), 4, "4px below the title")
-  assert.equal(heading.children[1].props.style.marginTop, 8, "8px above the badge")
-  const headerEstimate = estimateHeader(heading)
-  assert.ok(headerEstimate < 80, "header block stays under 80px")
+  const titleRow = heading.children[0]
+  assert.equal(titleRow.props.style.flex, "0 0 auto", "title row is not a growing flex item")
+  assert.equal(titleRow.props.style.display, "flex")
+  assert.equal(titleRow.props.style.flexDirection, "row", "badge shares the title line")
+  assert.equal(titleRow.props.style.alignItems, "center", "title and badge are vertically centred")
+  assert.equal(titleRow.props.style.gap, 8, "8px between title and badge")
+  assert.equal(titleRow.children.length, 2, "title line holds only the heading and the badge")
+  assert.equal(titleRow.children[0].type, "h2")
+  assert.equal(findAll(titleRow, (node) => node.type === "h2")[0].props.style.margin, 0, "title carries no margin")
+  assert.equal(textOf(titleRow.children[1]), "Active", "badge follows the title")
+  const titleLine = lineHeightOf(titleRow.children[0].props.style)
+  assert.ok(titleLine >= 22 && titleLine <= 24, "title line height stays 22-24px")
+  const desc = heading.children[1]
+  assert.equal(desc.type, "p", "description keeps its own row")
+  assert.equal(marginTopOf(desc.props.style), 4, "4px below the title row")
 
   const rule = card.children[1]
   assert.equal(rule.props["data-dsh-leader-rule"], "header")
