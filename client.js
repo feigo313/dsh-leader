@@ -99,30 +99,33 @@ window.__ModuleLoader__.load({
          the card. The card owns its width instead of trusting the host axis:
          width:100% + minWidth:0 fills either slot, and there is no max-width,
          align-self, height:100% or flex-grow to shrink or stretch it. */
-      page: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 16, width: "100%", minWidth: 0, padding: "0 0 16px", color: C.text, fontSize: 13, lineHeight: 1.55 },
+      page: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 16, width: "100%", minWidth: 0, flex: "0 0 auto", padding: "0 0 16px", color: C.text, fontSize: 13, lineHeight: 1.55 },
       /* One bordered card holds the heading, the summary badge, the rule and
          the four groups; the header rule and the row rules are the only
          hairlines on the page. */
-      card: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 0, width: "100%", minWidth: 0, padding: 16, border: "1px solid " + C.border, borderRadius: 10, background: C.panel },
+      card: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 0, width: "100%", minWidth: 0, flex: "0 0 auto", padding: 16, border: "1px solid " + C.border, borderRadius: 10, background: C.panel },
       headerRule: { height: 1, background: C.border, margin: "12px 0", flex: "0 0 auto" },
-      section: { display: "flex", flexDirection: "column", gap: 10, width: "100%", minWidth: 0 },
+      /* Fixed rhythm inside the card: title 0, description 4px below the title,
+         badge 8px below the description, then the rule and the grid. Every
+         block is flex:0 0 auto so a stretching host cannot pull them apart. */
+      headerBlock: { display: "flex", flexDirection: "column", gap: 0, width: "100%", minWidth: 0, flex: "0 0 auto" },
       title: { margin: 0, fontSize: 16, fontWeight: 600, lineHeight: 1.4 },
       heading: { margin: 0, fontSize: 13, fontWeight: 600, lineHeight: 1.5 },
       /* Running copy (not the card) keeps a readable measure on wide pages. */
-      desc: { margin: 0, fontSize: 12, lineHeight: 1.55, color: C.sub, maxWidth: 760 },
-      /* Header label block: flex shorthand is safe because the parent is a ROW
-         flex; never use this style as a direct child of a column container. */
-      rowText: { display: "flex", flexDirection: "column", gap: 2, flex: "1 1 260px", minWidth: 0 },
+      desc: { margin: "4px 0 0", fontSize: 12, lineHeight: 1.55, color: C.sub, maxWidth: 760 },
+      /* Text block: a plain column child, never a growing flex item, so the
+         title and copy keep their natural height inside the card. */
+      block: { display: "flex", flexDirection: "column", gap: 0, minWidth: 0, flex: "0 0 auto" },
       error: { margin: 0, padding: "8px 10px", border: "1px solid " + C.danger, borderRadius: 6, color: C.danger, background: "rgba(192,57,43,0.08)", fontSize: 12, lineHeight: 1.55, whiteSpace: "pre-wrap" },
       muted: { margin: 0, fontSize: 12, color: C.faint },
-      summary: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13, lineHeight: 1.5 },
+      summary: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 8, minWidth: 0, flex: "0 0 auto", fontSize: 13, lineHeight: 1.5 },
       dotOn: { width: 8, height: 8, borderRadius: 999, background: C.success, flex: "0 0 auto" },
       dotOff: { width: 8, height: 8, borderRadius: 999, background: C.faint, flex: "0 0 auto" },
       tagOn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.success, background: "rgba(46,160,67,0.10)", color: C.success, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagOff: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.border, background: "transparent", color: C.faint, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagWarn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.danger, background: "rgba(192,57,43,0.08)", color: C.danger, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagInfo: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.accent, background: "rgba(47,98,240,0.08)", color: C.accent, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
-      groupList: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 16, width: "100%", minWidth: 0, alignItems: "start" },
+      groupList: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 16, width: "100%", minWidth: 0, flex: "0 0 auto", alignItems: "start" },
       statGroup: { display: "flex", flexDirection: "column", gap: 4, width: "100%", minWidth: 0 },
       statList: { display: "flex", flexDirection: "column", width: "100%", minWidth: 0 },
       statRow: STAT_ROW,
@@ -268,11 +271,11 @@ window.__ModuleLoader__.load({
       /* The whole status area lives in one card: heading, copy and badge on
          top, then the rule, then the four groups. */
       const heading = embedded
-        ? h("div", { style: S.section },
-          h("div", { style: S.rowText }, h("h3", { style: S.heading }, t("plugin.title")), h("p", { style: S.desc }, t("plugin.note"))),
+        ? h("div", { style: S.headerBlock },
+          h("div", { style: S.block }, h("h3", { style: S.heading }, t("plugin.title")), h("p", { style: S.desc }, t("plugin.note"))),
           status, stateAlert)
-        : h("div", { style: S.section },
-          h("div", { style: S.rowText }, h("h2", { style: S.title }, t("nav.label")), h("p", { style: S.desc }, t("page.desc"))),
+        : h("div", { style: S.headerBlock },
+          h("div", { style: S.block }, h("h2", { style: S.title }, t("nav.label")), h("p", { style: S.desc }, t("page.desc"))),
           status, stateAlert)
 
       return h("section", { style: S.page, "data-dsh-leader-status": "readonly" },

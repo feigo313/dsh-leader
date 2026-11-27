@@ -221,6 +221,35 @@ const statRowsOf = (group) => findAll(group, (node) => {
   return Boolean(style && style.display === "flex" && style.flexDirection === "row")
 })
 
+const px = (value) => (typeof value === "number" ? value : Number.parseFloat(String(value)) || 0)
+const marginTopOf = (style) => (typeof style.marginTop === "number" ? style.marginTop : px(String(style.margin || "0").split(" ")[0]))
+const lineHeightOf = (style) => px(style.fontSize) * (typeof style.lineHeight === "number" ? style.lineHeight : 1.5)
+const estimateHeader = (heading) => {
+  const block = heading.children[0]
+  const title = findAll(block, (node) => node.type === "h2" || node.type === "h3")[0]
+  const desc = findAll(block, (node) => node.type === "p")[0]
+  const summary = heading.children[1]
+  const badge = Math.max(...findAll(summary, (node) => node.type === "span" && node.props.style && typeof node.props.style.height === "number")
+    .map((node) => node.props.style.height))
+  return lineHeightOf(title.props.style) + marginTopOf(desc.props.style) + lineHeightOf(desc.props.style)
+    + px(summary.props.style.marginTop) + badge
+}
+const estimateGrid = (grid) => {
+  const groupHeight = (group) => {
+    const heading = findAll(group, (node) => node.type === "h3")[0]
+    const rows = statRowsOf(group)
+    return lineHeightOf(heading.props.style) + px(group.props.style.gap) + rows.reduce((sum, row) => sum + px(row.props.style.minHeight), 0)
+  }
+  return Math.max(...grid.children.filter((node) => node.type === "div").map(groupHeight))
+}
+const estimateCard = (card) => {
+  const style = card.props.style
+  const [heading, rule, grid] = card.children
+  const ruleSpan = px(rule.props.style.height) + 12 + 12
+  return px(style.padding) * 2 + 2 + estimateHeader(heading) + ruleSpan + estimateGrid(grid)
+}
+
+
 test("设置页：单卡片包裹标题/说明/徽标/四组，卡内分隔线正确", async (t) => {
   serveState(t)
   const { runtime, slots, injected } = loadClient()
@@ -236,11 +265,26 @@ test("设置页：单卡片包裹标题/说明/徽标/四组，卡内分隔线�
   assert.equal(cardStyle.padding, 16, "card padding is 16")
   assert.equal(typeof cardStyle.background, "string", "card uses the theme card background")
   assert.equal(card.children.length, 3, "card holds heading, rule, grid")
+  for (const child of card.children) {
+    const style = child.props.style || {}
+    assert.equal(style.flex, "0 0 auto", "card children never grow")
+    assert.equal(style.flexGrow, undefined, "no flexGrow on a card child")
+    assert.notEqual(style.height, "100%", "no full-height card child")
+    assert.ok(!(typeof style.minHeight === "number" && style.minHeight > 40), "no tall fixed minHeight on a card child")
+  }
 
   const heading = card.children[0]
   assert.deepEqual(headingTexts(heading), ["Leader Contract"], "title lives inside the card")
   assert.match(textOf(heading), /Read-only status/, "description lives inside the card")
   assert.match(textOf(heading), /Active/, "summary badge lives inside the card")
+
+  const titleBlock = heading.children[0]
+  assert.equal(titleBlock.props.style.flex, "0 0 auto", "title block is not a growing flex item")
+  assert.equal(findAll(titleBlock, (node) => node.type === "h2")[0].props.style.margin, 0, "title carries no margin")
+  assert.equal(marginTopOf(findAll(titleBlock, (node) => node.type === "p")[0].props.style), 4, "4px below the title")
+  assert.equal(heading.children[1].props.style.marginTop, 8, "8px above the badge")
+  const headerEstimate = estimateHeader(heading)
+  assert.ok(headerEstimate < 80, "header block stays under 80px")
 
   const rule = card.children[1]
   assert.equal(rule.props["data-dsh-leader-rule"], "header")
@@ -333,8 +377,19 @@ test("stub 几何：每组行数、行分隔线数量与两栏结构", async (t)
       })),
     }
   })
+  const cardEstimate = estimateCard(card)
+  const headerOnly = estimateHeader(card.children[0])
+  const dividerSpan = px(card.children[1].props.style.height) + 24
+  const gridOnly = estimateGrid(card.children[2])
+  assert.equal(cardEstimate, 16 * 2 + 2 + headerOnly + dividerSpan + gridOnly, "card height = padding + header + rule + grid")
+  assert.ok(cardEstimate > 180 && cardEstimate < 300, "card keeps a content-sized height")
   if (process.env.DSH_LAYOUT_REPORT === "1") {
-    console.log(JSON.stringify({ columns: 4, gap: 16, groups: geometry }, null, 2))
+    console.log(JSON.stringify({
+      columns: 4,
+      gap: 16,
+      card: { padding: 16, border: 2, header: headerOnly, divider: dividerSpan, grid: gridOnly, total: cardEstimate },
+      groups: geometry,
+    }, null, 2))
   }
   assert.deepEqual(geometry.map((entry) => entry.rowCount), [2, 2, 2, 3])
   assert.deepEqual(geometry.map((entry) => entry.dividerCount), [1, 1, 1, 2])
