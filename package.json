@@ -1,6 +1,6 @@
 {
   "name": "dsh-leader",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Root-session leader contract for DeepSeek Harness: orchestrate, delegate to subagents, audit.",
   "type": "module",
   "main": "index.js",

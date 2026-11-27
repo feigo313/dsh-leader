@@ -34,7 +34,6 @@ Boss 的指令随时可能进来。任何时刻你都要能立刻回话；不许
 - model 写 provider/model 或纯 model；effort 写 low|medium|high|xhigh|none。
 - 声明了 model/effort 就必须与实际派发参数一致，插件会对账；不一致会被记账，enforce 下会被拒。
 - 插件只验证「声明存在且互不冲突」，不验证声明是否属实——所以别写场面话。
-- 默认模型接管开启时（dispatchModel / dispatchEffort 非空），每次 [ROUTE] 必须原样写这两个值；缺声明或写错会被记账（audit）或拒（enforce），详见 docs/DISPATCH-MODEL.md。
 
 四、切片与并行
 并行不是同题多写，是把活切成互不相交的片，各写各的。

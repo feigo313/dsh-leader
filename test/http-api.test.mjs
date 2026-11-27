@@ -152,6 +152,7 @@ test('GET /state：默认状态是完整可断言对象', async (t) => {
   assert.equal(json.routeGate, 'audit')
   assert.equal(json.routeModelCheck, 'audit')
   assert.equal(json.parallelFirst, false)
+  assert.equal(json.archiveOnComplete, true)
   assert.equal(json.reuseWindowMinutes, 15)
   assert.equal(json.sliceGroupSize, 5)
   assert.equal(json.maxActiveSubagents, 8)

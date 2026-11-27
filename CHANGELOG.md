@@ -4,6 +4,16 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.2.8 (2026-11-27)
+
+### Changed
+
+- The settings page is now a **read-only status card**: it reports contract injection, self-execution gates, dispatch gates, archiving and runtime counters, with no buttons, selects or inputs. The master switch, the subagent default model/effort controls and the contract preview were removed — subagent model choice belongs to the official "allow agents to pick a subagent model" setting, and the plugin no longer duplicates that entry point.
+
+### Fixed
+
+- `GET /dsh-leader/api/state` now exposes `archiveOnComplete`.
+
 ## 0.2.7 (2026-11-27)
 
 ### Fixed

@@ -57,7 +57,7 @@
 
 ## 设置页与 HTTP API
 
-设置页注册在宿主 `settings.section`，标题「Leader 合同」，文案随 DSH 界面语言中英自适应。刻意做短，只有三块：一行状态摘要、总开关、子代理默认模型与思考等级。合同文本不在界面展示，只走文件层。其余旋钮（路由门禁、模型核对、自我执行档位、并行优先、复用窗口、切片组、watchdog、容量）不渲染——它们不是日常选项，只走 `$DSH_HOME/dsh-leader/config.json` 与 HTTP API。
+设置页注册在宿主 `settings.section`，标题「Leader 合同」，文案随 DSH 界面语言中英自适应。页面是**只读状态卡**，只报告插件接管了什么：合同注入（开关 / 文本来源 / 行数）、自我执行门禁（变更调用、连读调用）、派活门禁（路由门禁、模型/等级核对）、归档（自动、复用窗口）、运行计数（活跃子代理、审计事件），宿主提供版本号时显示版本。刻意不放任何可操作控件：需要人选的项不下放，合同文本只在文件层，配置走 `$DSH_HOME/dsh-leader/config.json` 与 HTTP API。
 
 宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）：
 
@@ -65,7 +65,6 @@
 | --- | --- | --- |
 | GET | `/dsh-leader/api/state` | 当前生效状态与计数（含 `globalOverride`） |
 | PATCH | `/dsh-leader/api/config` | 部分配置写入；返回 `{ok, config, errors}`，允许部分生效 |
-| GET | `/dsh-leader/api/models` | 接管控件用的模型列表（`{models, source, defaultModel, degraded}`，读不到时降级 unavailable） |
 | GET | `/dsh-leader/api/protocol` | 当前合同文本与来源（override / default） |
 | PUT | `/dsh-leader/api/protocol` | 写覆盖文件（写前 `.bak`） |
 | DELETE | `/dsh-leader/api/protocol` | 删覆盖文件，恢复出厂 |
@@ -92,9 +91,6 @@
 | `routeModelCheck` | `audit` | `off` / `audit` / `enforce`：核对 `[ROUTE]` 的 `model=` / `effort=` 声明与实际派发参数 |
 | `selfExecCheck` | `enforce` | `off` / `audit` / `enforce`：主代理派活前自己的变更类调用（第 2 个不同路径在 enforce 下直接拒） |
 | `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`：连续读/跑调用（阈值 3）；默认 audit，因为 leader 验收必须能读 |
-| `dispatchModel` | `null` | 子代理默认模型；设置后合同要求每次 `[ROUTE]` 声明它 |
-| `dispatchEffort` | `null` | 子代理默认思考等级（`low`/`medium`/`high`/`xhigh`/`none`） |
-| `dispatchModelRequired` | `off` | `off` / `audit` / `enforce`：派活未按默认模型/等级声明时的处理 |
 | `parallelFirst` | `false` | 已归一与暴露；合同文本未按此插值，当前实现无行为接线 |
 | `sliceGroupSize` | `5` | 每组切片数（容量计算） |
 | `maxActiveSubagents` | `8` | 宿主硬上限镜像，用于容量展示 |

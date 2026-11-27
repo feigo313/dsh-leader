@@ -22,124 +22,47 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useRef, useState } = React
 
     const API_BASE = "/dsh-leader/api"
-    const GATES = ["off", "audit", "enforce"]
-    const CHECKS = ["off", "audit", "enforce"]
-    /* dispatchEffort ids; names match the host reasoning_effort values. */
-    const EFFORTS = ["low", "medium", "high", "xhigh", "none"]
-    const NUMBER_FIELDS = {
-      reuseWindowMinutes: { labelKey: "field.reuse", unitKey: "unit.minutes", integer: false, min: 0, hintKey: "hint.reuse" },
-      sliceGroupSize: { labelKey: "field.slice", unitKey: "unit.slices", integer: true, min: 1, hintKey: "hint.slice" },
-      silentMinutes: { labelKey: "field.silent", unitKey: "unit.minutes", integer: false, min: 0, hintKey: "hint.silent" },
-    }
 
     /* All user-visible copy. zh follows the DSH locale when it starts with "zh";
        every other active locale uses en. */
     const m = (zh, en) => ({ zh: zh, en: en })
+    const MODES = ["off", "audit", "enforce"]
     const MESSAGES = {
       "nav.label": m("Leader 合同", "Leader Contract"),
       "page.desc": m(
-        "常用项如下；合同文本只走文件（$DSH_HOME/dsh-leader/protocol.md），其余旋钮走配置文件与 HTTP API。",
-        "Only the essentials are here; the contract text is file-only ($DSH_HOME/dsh-leader/protocol.md), and every other knob lives in config and the HTTP API."),
-      "page.openPlugin": m("插件详情", "Plugin page"),
-      "section.current": m("当前状态", "Current status"),
-      "section.currentDesc": m("这一轮注入了什么、读的是哪份文本（GET /dsh-leader/api/state）。", "What this session receives and which text is read (GET /dsh-leader/api/state)."),
-      "section.refresh": m("刷新", "Refresh"),
-      "section.refreshing": m("刷新中…", "Refreshing…"),
-      "section.retry": m("重试", "Retry"),
+        "只读状态：本插件这一轮接管了什么、各道门禁在哪一档。数据来自 GET /dsh-leader/api/state，本页没有任何可写控件。",
+        "Read-only status: what this plugin takes over this turn and where each gate sits. Data comes from GET /dsh-leader/api/state; this page has no writable control."),
       "section.loading": m("读取中…", "Loading…"),
-      "section.runtime": m("运行期配置", "Runtime configuration"),
-      "section.runtimeDesc": m(
-        "PATCH /dsh-leader/api/config：写入 $DSH_HOME/dsh-leader/config.json（UI 补丁层），下一轮热生效。",
-        "PATCH /dsh-leader/api/config writes $DSH_HOME/dsh-leader/config.json (UI patch layer); it takes effect on the next turn."),
-      "section.models": m("子代理模型", "Subagent models"),
-      "section.modelsDesc": m(
-        "跟随官方设置：关闭 allowlist＝继承父 Agent；开启＝从已定义模型列表投影。",
-        "Follows the official setting: allowlist off inherits the parent agent; on projects the defined model list."),
-      "section.modelsNote": m("本插件不另存配置，也不提供写入入口。", "This plugin stores no model configuration and offers no write path."),
-      "section.dispatch": m("子代理默认模型", "Subagent defaults"),
-      "section.dispatchDesc": m("接管子代理的模型与思考等级；默认不接管。", "Overrides the model and reasoning effort for subagents; off by default."),
-      "dispatch.model": m("默认模型", "Default model"),
-      "dispatch.modelSub": m("留空＝不接管，派活时沿用 [ROUTE] 声明的模型。", "Empty means no override; dispatching uses the model declared in [ROUTE]."),
-      "dispatch.effort": m("思考等级", "Reasoning effort"),
-      "dispatch.effortSub": m("留空＝不接管；固定 6 项：不接管＋low / medium / high / xhigh / none。", "Empty means no override; always six options: no override + low / medium / high / xhigh / none."),
-      "dispatch.off": m("不接管", "No override"),
-      "dispatch.unavailable": m("重启后可用：当前宿主还没加载这个字段。", "Available after restart: the running host has not loaded this field yet."),
-      "dispatch.modelPlaceholder": m("provider/model（留空＝不接管）", "provider/model (empty = no override)"),
-      "dispatch.modelsUnavailable": m("模型列表不可用，已改为手动填写；留空＝不接管，派活时沿用 [ROUTE] 声明的模型。", "The model list is unavailable, so the model is typed by hand; empty means no override and dispatching uses the model declared in [ROUTE]."),
-      "effort.low": m("low · 低", "low"),
-      "effort.medium": m("medium · 中", "medium"),
-      "effort.high": m("high · 高", "high"),
-      "effort.xhigh": m("xhigh · 极高", "xhigh"),
-      "effort.none": m("none · 关闭", "none"),
       "summary.on": m("生效中", "Active"),
       "summary.off": m("已关闭", "Off"),
       "summary.runtimeOverride": m("运行期覆盖", "runtime override"),
-      "status.enabled": m("总开关", "Master switch"),
-      "status.enabledOn": m("开 · 根会话注入", "On · injected into root sessions"),
-      "status.enabledOff": m("关 · 根会话不注入", "Off · root sessions not injected"),
-      "status.source": m("协议来源", "Protocol source"),
+      "group.contract": m("合同注入", "Contract injection"),
+      "group.selfExec": m("自我执行门禁", "Self-execution gate"),
+      "group.dispatch": m("派活门禁", "Dispatch gate"),
+      "group.archive": m("归档", "Archiving"),
+      "group.runtime": m("运行", "Runtime"),
+      "group.version": m("版本", "Version"),
+      "stat.source": m("文本来源", "Text source"),
+      "stat.lines": m("协议行数", "Protocol lines"),
+      "stat.selfExecWrite": m("变更调用", "Mutating calls"),
+      "stat.selfExecRead": m("连读调用", "Read & run calls"),
+      "stat.routeGate": m("路由门禁", "Route gate"),
+      "stat.modelCheck": m("模型/等级核对", "Model & effort check"),
+      "stat.archiveAuto": m("自动归档", "Archive on completion"),
+      "stat.reuseWindow": m("复用窗口", "Reuse window"),
+      "stat.active": m("活跃子代理", "Active subagents"),
+      "stat.audit": m("审计事件", "Audit events"),
+      "stat.version": m("版本号", "Version"),
+      "value.on": m("开", "On"),
+      "value.off": m("关", "Off"),
+      "mode.off": m("off · 不介入", "off · no gate"),
+      "mode.audit": m("audit · 只记录", "audit · record"),
+      "mode.enforce": m("enforce · 拦截", "enforce · block"),
       "status.sourceOverride": m("用户覆盖 protocol.md", "User override protocol.md"),
       "status.sourceDefault": m("出厂默认 protocol.default.md", "Bundled protocol.default.md"),
-      "status.lines": m("协议行数", "Protocol lines"),
-      "status.order": m("注入顺序 order", "Injection order"),
-      "status.sessionScoped": m("会话级开关", "Session switch"),
-      "status.sessionScopedYes": m("可用（session-state.json）", "Available (session-state.json)"),
-      "status.sessionScopedNo": m("不可用（写入会如实报错）", "Unavailable (writes report an error)"),
-      "status.active": m("活动子代理", "Active subagents"),
-      "status.gate": m("路由门禁", "Route gate"),
-      "status.modelCheck": m("模型/推理等级核对", "Model / effort check"),
-      "status.selfExec": m("自身执行核对", "Self-execution check"),
-      "status.selfExecUnavailable": m("— · 宿主未加载", "— · not loaded by this host"),
-      "status.parallel": m("并行优先", "Parallel first"),
-      "status.parallelOn": m("开 · 更快，更费 token", "On · faster, more tokens"),
-      "status.parallelOff": m("关", "Off"),
-      "status.reuse": m("复用窗口", "Reuse window"),
-      "status.slice": m("切片组大小", "Slice group size"),
-      "status.maxActive": m("最大活动子代理", "Max active subagents"),
-      "status.audit": m("审计计数", "Audit counts"),
-      "status.auditEntries": m(" 条", " entries"),
+      "unit.lines": m("行", "lines"),
       "unit.minutes": m("分钟", "min"),
-      "unit.slices": m("片", "slices"),
-      "row.enabledTitle": m("总开关", "Master switch"),
-      "row.enabledSub": m(
-        "关掉后根会话不再注入 Leader 合同；子代理与嵌套会话本来就不注入。",
-        "When off, root sessions stop receiving the Leader contract; subagents and nested sessions never receive it."),
-      "row.gateTitle": m("路由门禁", "Route gate"),
-      "row.gateSub": m(
-        "off 不介入；audit 只把缺 [ROUTE] 的派活记进审计；enforce 另外软拒这一次调用——工具仍可见，参数也改不了。",
-        "off does nothing; audit records dispatches without a [ROUTE] header; enforce additionally soft-rejects that one call. The tool stays visible and its arguments are not rewritten."),
-      "row.modelTitle": m("模型/推理等级核对", "Model / effort check"),
-      "row.modelSub": m(
-        "核对 [ROUTE] 里的 model/effort 与实际派发参数是否一致；off 不核对，audit 只记录，enforce 不一致就软拒这一次调用。",
-        "Compares the [ROUTE] model/effort with the actual dispatch arguments; off skips, audit records, enforce soft-rejects this call on a mismatch."),
-      "row.selfExecTitle": m("自身执行核对", "Self-execution check"),
-      "row.selfExecSub": m(
-        "核对主代理有没有亲自执行本该派给子代理的派活工具；off 不核对，audit 只记录，enforce 软拒这一次调用。",
-        "Checks whether the root agent ran a dispatch tool itself instead of delegating; off skips, audit records, enforce soft-rejects this call."),
-      "row.selfExecUnsupported": m("当前运行的宿主还没加载这个字段；宿主重启后生效。", "The running host has not loaded this field yet; restart the host to enable it."),
-      "row.parallelTitle": m("并行优先", "Parallel first"),
-      "row.parallelSub": m("更快，但 token 消耗上升；默认关。", "Faster, at a higher token cost; off by default."),
-      "field.reuse": m("复用窗口", "Reuse window"),
-      "field.slice": m("切片组大小", "Slice group size"),
-      "field.silent": m("Watchdog 静默阈值", "Watchdog silence threshold"),
-      "hint.reuse": m("同一路由在窗口内复用；0 表示不按时间复用。", "Reuses the same route inside the window; 0 disables time-based reuse."),
-      "hint.slice": m("每波最多切几片（正整数），受宿主并发上限约束。", "Maximum slices per wave (positive integer), bounded by the host concurrency limit."),
-      "hint.silent": m("活动子代理超过该时长无事件时提醒；0 表示不提醒。", "Warns when an active subagent has no event for this long; 0 disables the warning."),
-      "actions.save": m("保存数值", "Save values"),
-      "actions.saving": m("保存中…", "Saving…"),
-      "actions.saveHint": m("失焦会提交单项；「保存数值」一次提交所有改动。", "Blur submits one field; Save values submits every change at once."),
-      "actions.saved": m("已保存，并已刷新状态", "Saved and status refreshed"),
-      "actions.noChange": m("数值没有变化", "No numeric changes"),
-      "gate.off": m("off · 不介入", "off · no intervention"),
-      "gate.audit": m("audit · 只审计", "audit · record only"),
-      "gate.enforce": m("enforce · 软拒（只拒这一次调用）", "enforce · soft-reject this call"),
-      "check.off": m("off · 不核对", "off · no check"),
-      "check.audit": m("audit · 只记录", "audit · record only"),
-      "check.enforce": m("enforce · 不一致就拒", "enforce · reject on mismatch"),
-      "validate.required": m("不能为空", "Required"),
-      "validate.number": m("必须是数字", "Must be a number"),
-      "validate.integer": m("必须是整数", "Must be an integer"),
-      "validate.min": m("不能小于 ", "Must be at least "),
+      "unit.entries": m("条", "entries"),
       "err.connect": m("无法连接 Leader 接口 ", "Cannot reach the Leader API "),
       "err.read": m("读取接口响应失败：", "Failed to read the API response: "),
       "err.http": m("HTTP ", "HTTP "),
@@ -147,7 +70,7 @@ window.__ModuleLoader__.load({
       "err.json": m("接口返回不是合法 JSON（HTTP ", "The API did not return valid JSON (HTTP "),
       "err.unknown": m("未知错误", "Unknown error"),
       "plugin.title": m("Leader 合同", "Leader Contract"),
-      "plugin.note": m("完整页面在「设置 → Leader 合同」；下面可直接改常用项。", "The full page lives in Settings → Leader Contract; the common controls are available below."),
+      "plugin.note": m("完整页面在「设置 → Leader 合同」；只读状态，改配置走配置文件与 HTTP API。", "The full page lives in Settings → Leader Contract; it shows read-only status, and configuration changes go through the config file and HTTP API."),
     }
 
     const isZh = (snapshot) => {
@@ -159,7 +82,6 @@ window.__ModuleLoader__.load({
       if (!entry) return key
       return lang === "zh" ? entry.zh : entry.en
     }
-    const pick = (lang, zh, en) => (lang === "zh" ? zh : en)
 
     /* Host theme tokens with neutral fallbacks; every style stays inline. */
     const C = {
@@ -189,36 +111,24 @@ window.__ModuleLoader__.load({
       /* Running copy (not the card) keeps a readable measure on wide pages. */
       desc: { margin: 0, fontSize: 12, lineHeight: 1.55, color: C.sub, maxWidth: 760 },
       divider: { height: 1, background: C.border, margin: 0 },
-      row: { boxSizing: "border-box", display: "flex", alignItems: "center", gap: "6px 16px", justifyContent: "space-between", flexWrap: "wrap", width: "100%", minWidth: 0 },
-      /* Row label block: flex shorthand is safe here because S.row is a ROW flex.
-         Never use this style as a direct child of a column container. */
+      /* Header label block: flex shorthand is safe because the parent is a ROW
+         flex; never use this style as a direct child of a column container. */
       rowText: { display: "flex", flexDirection: "column", gap: 2, flex: "1 1 260px", minWidth: 0 },
-      /* Section heading block (direct child of a column flex): no flex shorthand.
-         On a column axis a px flex-basis becomes the item HEIGHT, which is what
-         pushed the two selects down and left the blank under the heading. */
-      sectionText: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 },
-      rowTitle: { fontSize: 13, color: C.text },
-      rowSub: { fontSize: 12, lineHeight: 1.5, color: C.faint },
-      /* Control column: right-aligned on the row, never narrower than 240px,
-         so switches and selects line up in one column instead of being pushed
-         around by the label text. */
-      control: { display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6, flex: "0 0 auto", minWidth: 240 },
-      grid: { display: "grid", gridTemplateColumns: "minmax(120px, 190px) minmax(0, 1fr)", gap: "6px 12px", fontSize: 12 },
-      key: { color: C.sub },
-      value: { color: C.text, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" },
-      input: { boxSizing: "border-box", width: 96, height: 30, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, font: "inherit", fontSize: 13, fontVariantNumeric: "tabular-nums" },
-      select: { boxSizing: "border-box", width: 240, maxWidth: "100%", height: 30, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, font: "inherit", fontSize: 13 },
-      /* Same box as S.select so the two branches (catalog select / typed input)
-         line up in the control column and do not shift when the host catalog
-         flips between available and unavailable. */
-      textInput: { boxSizing: "border-box", width: 240, maxWidth: "100%", height: 30, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, font: "inherit", fontSize: 13 },
       error: { margin: 0, padding: "8px 10px", border: "1px solid " + C.danger, borderRadius: 6, color: C.danger, background: "rgba(192,57,43,0.08)", fontSize: 12, lineHeight: 1.55, whiteSpace: "pre-wrap" },
-      notice: { margin: 0, fontSize: 12, color: C.success },
       muted: { margin: 0, fontSize: 12, color: C.faint },
       summary: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13, lineHeight: 1.5 },
-      summarySep: { color: C.faint },
       dotOn: { width: 8, height: 8, borderRadius: 999, background: C.success, flex: "0 0 auto" },
       dotOff: { width: 8, height: 8, borderRadius: 999, background: C.faint, flex: "0 0 auto" },
+      tagOn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.success, background: "rgba(46,160,67,0.10)", color: C.success, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
+      tagOff: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.border, background: "transparent", color: C.faint, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
+      tagWarn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.danger, background: "rgba(192,57,43,0.08)", color: C.danger, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
+      tagInfo: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.accent, background: "rgba(47,98,240,0.08)", color: C.accent, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
+      groupList: { display: "flex", flexDirection: "column", gap: 12, width: "100%", minWidth: 0 },
+      statGroup: { display: "flex", flexDirection: "column", gap: 4, width: "100%", minWidth: 0 },
+      statList: { display: "flex", flexDirection: "column", gap: 2, width: "100%", minWidth: 0 },
+      statRow: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", fontSize: 12.5, lineHeight: 1.6, minWidth: 0 },
+      statLabel: { flex: "0 0 auto", minWidth: 132, color: C.sub },
+      statValue: { flex: "1 1 auto", minWidth: 0, color: C.text, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" },
       pluginSection: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 10, width: "100%", minWidth: 0, marginTop: 8, paddingTop: 12, borderTop: "1px solid " + C.border },
     }
 
@@ -253,343 +163,115 @@ window.__ModuleLoader__.load({
       return body
     }
 
-    function formFromState(data) {
-      const watchdog = data && typeof data.watchdog === "object" ? data.watchdog : {}
-      return {
-        enabled: !data || data.enabled === true,
-        routeGate: data && GATES.includes(data.routeGate) ? data.routeGate : "audit",
-        routeModelCheck: data && CHECKS.includes(data.routeModelCheck) ? data.routeModelCheck : "audit",
-        selfExecCheck: data && CHECKS.includes(data.selfExecCheck) ? data.selfExecCheck : "audit",
-        dispatchModel: data && typeof data.dispatchModel === "string" ? data.dispatchModel : "",
-        dispatchEffort: data && typeof data.dispatchEffort === "string" ? data.dispatchEffort : "",
-        parallelFirst: Boolean(data && data.parallelFirst === true),
-        reuseWindowMinutes: data && typeof data.reuseWindowMinutes === "number" ? String(data.reuseWindowMinutes) : "15",
-        sliceGroupSize: data && typeof data.sliceGroupSize === "number" ? String(data.sliceGroupSize) : "5",
-        silentMinutes: typeof watchdog.silentMinutes === "number" ? String(watchdog.silentMinutes) : "10",
-      }
+    /* Read-only renderers: a badge, a gate-mode badge, and one label/value row.
+       Nothing here takes an event handler. */
+    function Tag({ tone, children }) {
+      const style = tone === "on" ? S.tagOn : tone === "warn" ? S.tagWarn : tone === "info" ? S.tagInfo : S.tagOff
+      return h("span", { style: style }, children)
     }
 
-    function stateNumber(data, field) {
-      if (!data || typeof data !== "object") return null
-      const raw = field === "silentMinutes" ? (data.watchdog && data.watchdog.silentMinutes) : data[field]
-      return typeof raw === "number" ? raw : null
+    function ModeTag({ mode, t }) {
+      if (typeof mode !== "string" || mode.length === 0) return h(Tag, { tone: "off" }, "—")
+      if (!MODES.includes(mode)) return h(Tag, { tone: "info" }, mode)
+      return h(Tag, { tone: mode === "enforce" ? "warn" : mode === "audit" ? "info" : "off" }, t("mode." + mode))
     }
 
-    function parseNumberValue(raw, meta, t) {
-      const text = String(raw == null ? "" : raw).trim()
-      if (!text) return { ok: false, error: t("validate.required") }
-      const value = Number(text)
-      if (!Number.isFinite(value)) return { ok: false, error: t("validate.number") }
-      if (meta.integer && !Number.isInteger(value)) return { ok: false, error: t("validate.integer") }
-      if (value < meta.min) return { ok: false, error: t("validate.min") + meta.min }
-      return { ok: true, value: value }
+    function Stat({ label, children }) {
+      return h("div", { style: S.statRow },
+        h("span", { style: S.statLabel }, label),
+        h("span", { style: S.statValue }, children))
     }
 
-    function formatGate(gate, t) {
-      return t("gate." + (GATES.includes(gate) ? gate : "audit"))
-    }
-
-    function formatCheck(mode, t) {
-      return t("check." + (CHECKS.includes(mode) ? mode : "audit"))
-    }
-
-    function auditText(counts, t, lang) {
-      const entries = counts && typeof counts.entries === "number" ? counts.entries : 0
-      const byEvent = counts && counts.byEvent && typeof counts.byEvent === "object" ? counts.byEvent : {}
-      const names = Object.keys(byEvent).sort()
-      const parts = names.slice(0, 6).map((name) => name + " " + byEvent[name])
-      if (names.length > 6) parts.push("…")
-      const open = pick(lang, "（", " (")
-      const close = pick(lang, "）", ")")
-      return entries + t("status.auditEntries") + (parts.length ? open + parts.join(" · ") + close : "")
+    function StatGroup({ title, children }) {
+      return h("div", { style: S.statGroup },
+        h("h3", { style: S.heading }, title),
+        h("div", { style: S.statList }, children))
     }
 
     const Divider = () => h("div", { style: S.divider, role: "separator" })
 
-    function Button({ children, onClick, disabled, primary, danger, title }) {
-      const off = disabled === true
-      const style = {
-        appearance: "none", font: "inherit", fontSize: 12, lineHeight: "20px", padding: "3px 10px", borderRadius: 6,
-        border: "1px solid " + (primary ? C.accent : danger ? C.danger : C.border),
-        background: primary ? C.accent : danger ? "rgba(192,57,43,0.10)" : "transparent",
-        color: primary ? "#FFFFFF" : danger ? C.danger : C.text,
-        cursor: off ? "not-allowed" : "pointer", opacity: off ? 0.45 : 1, whiteSpace: "nowrap",
-      }
-      return h("button", { type: "button", title, disabled: off, onClick: off ? undefined : onClick, style }, children)
-    }
-
-    function Switch({ checked, disabled, label, onChange }) {
-      const off = disabled === true
-      return h("button", {
-        type: "button", role: "switch", "aria-checked": checked === true, "aria-label": label, disabled: off,
-        onClick: off ? undefined : () => onChange(!checked),
-        style: {
-          position: "relative", flex: "0 0 auto", width: 38, height: 22, padding: 0, borderRadius: 999,
-          border: "1px solid " + (checked ? C.accent : C.border), background: checked ? C.accent : "transparent",
-          cursor: off ? "not-allowed" : "pointer", opacity: off ? 0.45 : 1, transition: "background 120ms ease, border-color 120ms ease",
-        },
-      }, h("span", {
-        "aria-hidden": "true",
-        style: { position: "absolute", top: 2, left: checked ? 18 : 2, width: 16, height: 16, borderRadius: "50%", background: "#FFFFFF", boxShadow: "0 1px 2px rgba(0,0,0,0.3)", transition: "left 120ms ease" },
-      }))
-    }
-
-    function Row({ title, sub, control }) {
-      return h("div", { style: S.row },
-        h("div", { style: S.rowText }, h("div", { style: S.rowTitle }, title), sub ? h("div", { style: S.rowSub }, sub) : null),
-        h("div", { style: S.control }, control))
-    }
-
-    function NumberRow({ field, form, setForm, onCommit, busy, t }) {
-      const meta = NUMBER_FIELDS[field]
-      const label = t(meta.labelKey)
-      return h(Row, {
-        title: label,
-        sub: t(meta.hintKey),
-        control: h("span", { style: S.control },
-          h("input", {
-            type: "number", inputMode: meta.integer ? "numeric" : "decimal", min: meta.min, step: meta.integer ? 1 : "any",
-            value: form[field], disabled: busy, "aria-label": label, style: S.input,
-            onChange: (event) => setForm((prev) => Object.assign({}, prev, { [field]: event.target.value })),
-            onBlur: () => onCommit(field),
-            onKeyDown: (event) => { if (event.key === "Enter") event.currentTarget.blur() },
-          }),
-          h("span", { style: S.muted }, t(meta.unitKey))),
-      })
-    }
 
     function LeaderSettingsPage(props) {
       const t = props.t
-      const lang = props.lang
       const embedded = props.embedded === true
       const [stateData, setStateData] = useState(null)
       const [stateError, setStateError] = useState("")
       const [stateLoading, setStateLoading] = useState(true)
-      const [form, setForm] = useState(formFromState(null))
-      const [busy, setBusy] = useState(false)
-      const [configError, setConfigError] = useState("")
-      const [configNotice, setConfigNotice] = useState("")
-      const [modelCatalog, setModelCatalog] = useState(null)
       const stateSeq = useRef(0)
-      const busyRef = useRef(false)
 
-      const loadState = useCallback(async (options) => {
-        const silent = options && options.silent === true
+      /* Read-only page: one GET /state on mount. No refresh control, no PATCH,
+         no input of any kind — every value below is display only. */
+      const loadState = useCallback(async () => {
         const seq = ++stateSeq.current
-        if (!silent) setStateLoading(true)
+        setStateLoading(true)
         try {
           const data = await requestJson("/state", undefined, t)
           if (seq !== stateSeq.current) return
           setStateError("")
           setStateData(data)
-          if (!options || options.syncForm !== false) setForm(formFromState(data))
         } catch (error) {
           if (seq === stateSeq.current) setStateError(messageOf(error, t))
         } finally {
-          if (seq === stateSeq.current && !silent) setStateLoading(false)
+          if (seq === stateSeq.current) setStateLoading(false)
         }
       }, [t])
 
-      const loadModels = useCallback(async () => {
-        try {
-          const data = await requestJson("/models", undefined, t)
-          setModelCatalog({ models: Array.isArray(data.models) ? data.models : [], source: typeof data.source === "string" ? data.source : "unavailable" })
-        } catch (error) {
-          setModelCatalog({ models: [], source: "unavailable" })
-        }
-      }, [t])
-
-      useEffect(() => { loadState(); loadModels() }, [loadState, loadModels])
-
-      function applyConfig(config, keys) {
-        if (!config || typeof config !== "object" || !Array.isArray(keys)) return
-        setForm((prev) => {
-          const next = Object.assign({}, prev)
-          for (const key of keys) {
-            if (key === "enabled" || key === "parallelFirst") next[key] = config[key] === true
-            else if (key === "routeGate") next.routeGate = GATES.includes(config.routeGate) ? config.routeGate : "audit"
-            else if (key === "routeModelCheck") next.routeModelCheck = CHECKS.includes(config.routeModelCheck) ? config.routeModelCheck : "audit"
-            else if (key === "selfExecCheck") next.selfExecCheck = CHECKS.includes(config.selfExecCheck) ? config.selfExecCheck : "audit"
-            else if (key === "dispatchModel") next.dispatchModel = typeof config.dispatchModel === "string" ? config.dispatchModel : ""
-            else if (key === "dispatchEffort") next.dispatchEffort = typeof config.dispatchEffort === "string" ? config.dispatchEffort : ""
-            else if (key === "silentMinutes") {
-              if (config.watchdog && typeof config.watchdog.silentMinutes === "number") next.silentMinutes = String(config.watchdog.silentMinutes)
-            } else if (typeof config[key] === "number") next[key] = String(config[key])
-          }
-          return next
-        })
-      }
-
-      async function patchConfig(partial, keys) {
-        if (busyRef.current) return false
-        busyRef.current = true
-        setBusy(true)
-        setConfigError("")
-        setConfigNotice("")
-        try {
-          const result = await requestJson("/config", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(partial) }, t)
-          applyConfig(result.config, keys)
-          const errors = Array.isArray(result.errors) ? result.errors : []
-          if (errors.length) setConfigError(errors.join(pick(lang, "；", "; ")))
-          else setConfigNotice(t("actions.saved"))
-          await loadState({ silent: true, syncForm: false })
-          return errors.length === 0
-        } catch (error) {
-          const body = error && typeof error === "object" ? error.body : null
-          applyConfig(body && body.config, keys)
-          const errors = body && Array.isArray(body.errors) ? body.errors : []
-          setConfigError(errors.length ? errors.join(pick(lang, "；", "; ")) : messageOf(error, t))
-          await loadState({ silent: true, syncForm: false })
-          return false
-        } finally {
-          busyRef.current = false
-          setBusy(false)
-        }
-      }
-
-      function commitNumber(field) {
-        if (busyRef.current) return
-        const meta = NUMBER_FIELDS[field]
-        const parsed = parseNumberValue(form[field], meta, t)
-        if (!parsed.ok) { setConfigError(t(meta.labelKey) + pick(lang, "：", ": ") + parsed.error); setConfigNotice(""); return }
-        if (stateNumber(stateData, field) === parsed.value) { setConfigError(""); return }
-        patchConfig(field === "silentMinutes" ? { watchdog: { silentMinutes: parsed.value } } : { [field]: parsed.value }, [field])
-      }
-
-      function saveNumbers() {
-        if (busyRef.current) return
-        const partial = {}
-        const errors = []
-        for (const field of Object.keys(NUMBER_FIELDS)) {
-          const meta = NUMBER_FIELDS[field]
-          const parsed = parseNumberValue(form[field], meta, t)
-          if (!parsed.ok) { errors.push(t(meta.labelKey) + pick(lang, "：", ": ") + parsed.error); continue }
-          if (stateNumber(stateData, field) === parsed.value) continue
-          if (field === "silentMinutes") partial.watchdog = { silentMinutes: parsed.value }
-          else partial[field] = parsed.value
-        }
-        if (errors.length) { setConfigError(errors.join(pick(lang, "；", "; "))); setConfigNotice(""); return }
-        if (!Object.keys(partial).length) { setConfigError(""); setConfigNotice(t("actions.noChange")); return }
-        patchConfig(partial, Object.keys(NUMBER_FIELDS))
-      }
-
-      /* Typed-model branch: GET /models returned no catalog, so the value is
-         typed by hand and committed once on blur/Enter. Empty stays off (the
-         same null PATCH as the select's no-override option). */
-      function commitDispatchModel(raw) {
-        if (busyRef.current) return
-        const value = typeof raw === "string" ? raw.trim() : ""
-        const current = stateData && typeof stateData.dispatchModel === "string" ? stateData.dispatchModel : ""
-        if (value === current) { setConfigError(""); return }
-        patchConfig({ dispatchModel: value || null }, ["dispatchModel"])
-      }
+      useEffect(() => { loadState() }, [loadState])
 
       const data = stateData
-      const dispatchSupported = data
-        ? (Object.prototype.hasOwnProperty.call(data, "dispatchModel") || Object.prototype.hasOwnProperty.call(data, "dispatchEffort"))
-        : false
-      const catalog = modelCatalog && Array.isArray(modelCatalog.models) ? modelCatalog.models : []
-      const modelOptions = catalog.map((item) => {
-        if (typeof item === "string") return item
-        if (!item || typeof item !== "object") return ""
-        if (typeof item.id === "string") return item.id
-        if (typeof item.model === "string") return item.model
-        if (typeof item.name === "string") return item.name
-        return ""
-      }).filter((id) => typeof id === "string" && id.length > 0)
-      const modelMissing = form.dispatchModel && modelOptions.indexOf(form.dispatchModel) < 0
-      /* Two legal shapes: a select when the host projected a catalog, a typed
-         input otherwise (GET /models answers source=unavailable when the host
-         cannot read its model list). Empty still means no override. */
-      const modelSelectable = modelOptions.length > 0
+      const DASH = "—"
+      const amount = (value, unit) => {
+        if (typeof value !== "number" || !Number.isFinite(value)) return DASH
+        return unit ? value + " " + unit : String(value)
+      }
+      const onOff = (value) => (value === true ? t("value.on") : value === false ? t("value.off") : DASH)
+      const choice = (value, key) => {
+        if (typeof value !== "string" || value.length === 0) return DASH
+        return t(key)
+      }
 
       /* /state.enabled is the effective global switch; globalOverride only says
          that value came from a runtime /leader on|off override, so it must never
          flip the state shown here (F6, docs/VERIFY-0.2.3.md). */
-      const summaryText = (data && data.enabled === true ? t("summary.on") : t("summary.off"))
-        + (data && data.globalOverride === true ? " · " + t("summary.runtimeOverride") : "")
-      const summary = data
+      const status = data
         ? h("div", { style: S.summary },
           h("span", { style: data.enabled === true ? S.dotOn : S.dotOff, "aria-hidden": true }),
-          h("span", null, summaryText),
-          h("span", { style: S.summarySep, "aria-hidden": true }, "·"),
-          h("span", null, data.source === "override" ? t("status.sourceOverride") : t("status.sourceDefault")),
-          h("span", { style: S.summarySep, "aria-hidden": true }, "·"),
-          h("span", null, (typeof data.lines === "number" ? data.lines : 0) + pick(lang, " 行", " lines")),
-          h(Button, { onClick: () => loadState(), disabled: stateLoading }, stateLoading ? t("section.refreshing") : t("section.refresh")))
+          h(Tag, { tone: data.enabled === true ? "on" : "off" }, data.enabled === true ? t("summary.on") : t("summary.off")),
+          data.globalOverride === true ? h(Tag, { tone: "info" }, t("summary.runtimeOverride")) : null)
         : h("p", { style: S.muted }, stateLoading ? t("section.loading") : "")
 
-      const stateAlert = stateError
-        ? h("div", { role: "alert", style: S.error }, stateError,
-          h("div", { style: { marginTop: 6 } }, h(Button, { danger: true, onClick: () => loadState() }, t("section.retry"))))
+      const statusList = data
+        ? h("div", { style: S.groupList },
+          h(StatGroup, { title: t("group.contract") },
+            h(Stat, { label: t("stat.source") }, choice(data.source, data.source === "override" ? "status.sourceOverride" : "status.sourceDefault")),
+            h(Stat, { label: t("stat.lines") }, amount(data.lines, t("unit.lines")))),
+          h(StatGroup, { title: t("group.selfExec") },
+            h(Stat, { label: t("stat.selfExecWrite") }, h(ModeTag, { mode: data.selfExecCheck, t: t })),
+            h(Stat, { label: t("stat.selfExecRead") }, h(ModeTag, { mode: data.selfExecReadRun, t: t }))),
+          h(StatGroup, { title: t("group.dispatch") },
+            h(Stat, { label: t("stat.routeGate") }, h(ModeTag, { mode: data.routeGate, t: t })),
+            h(Stat, { label: t("stat.modelCheck") }, h(ModeTag, { mode: data.routeModelCheck, t: t }))),
+          h(StatGroup, { title: t("group.archive") },
+            h(Stat, { label: t("stat.archiveAuto") }, onOff(data.archiveOnComplete)),
+            h(Stat, { label: t("stat.reuseWindow") }, amount(data.reuseWindowMinutes, t("unit.minutes")))),
+          h(StatGroup, { title: t("group.runtime") },
+            h(Stat, { label: t("stat.active") }, amount(data.activeCount, null)),
+            h(Stat, { label: t("stat.audit") }, amount(data.auditCounts && data.auditCounts.entries, t("unit.entries")))),
+          typeof data.version === "string" && data.version.length > 0
+            ? h(StatGroup, { title: t("group.version") }, h(Stat, { label: t("stat.version") }, data.version))
+            : null)
         : null
 
-      const enabledSection = h("div", { style: S.section },
-        h(Row, { title: t("row.enabledTitle"), sub: t("row.enabledSub"), control: h(Switch, { checked: form.enabled, disabled: busy, label: t("row.enabledTitle"), onChange: (next) => patchConfig({ enabled: next }, ["enabled"]) }) }))
-
-      const dispatchSection = h("div", { style: S.section },
-        h("div", { style: S.sectionText },
-          h("h3", { style: S.heading }, t("section.dispatch")),
-          h("p", { style: S.desc }, t("section.dispatchDesc"))),
-        h(Row, {
-          title: t("dispatch.model"),
-          sub: dispatchSupported ? t("dispatch.modelSub") : t("dispatch.unavailable"),
-          control: modelSelectable
-            ? h("select", {
-              value: form.dispatchModel,
-              disabled: busy || !dispatchSupported,
-              "aria-label": t("dispatch.model"),
-              style: S.select,
-              onChange: (event) => patchConfig({ dispatchModel: event.target.value || null }, ["dispatchModel"]),
-            },
-              h("option", { key: "__off", value: "" }, t("dispatch.off")),
-              modelOptions.map((id) => h("option", { key: id, value: id }, id)),
-              modelMissing ? h("option", { key: "__current", value: form.dispatchModel }, form.dispatchModel) : null)
-            : h("input", {
-              type: "text",
-              value: form.dispatchModel,
-              disabled: busy || !dispatchSupported,
-              placeholder: t("dispatch.modelPlaceholder"),
-              maxLength: 120,
-              spellCheck: false,
-              autoComplete: "off",
-              "aria-label": t("dispatch.model"),
-              style: S.textInput,
-              onChange: (event) => setForm((prev) => Object.assign({}, prev, { dispatchModel: event.target.value })),
-              onBlur: (event) => commitDispatchModel(event.target.value),
-              onKeyDown: (event) => { if (event.key === "Enter") event.currentTarget.blur() },
-            }),
-        }),
-        h(Row, {
-          title: t("dispatch.effort"),
-          sub: dispatchSupported ? t("dispatch.effortSub") : t("dispatch.unavailable"),
-          control: h("select", {
-            value: form.dispatchEffort,
-            disabled: busy || !dispatchSupported,
-            "aria-label": t("dispatch.effort"),
-            style: S.select,
-            onChange: (event) => patchConfig({ dispatchEffort: event.target.value || null }, ["dispatchEffort"]),
-          },
-            h("option", { key: "__off", value: "" }, t("dispatch.off")),
-            EFFORTS.map((mode) => h("option", { key: mode, value: mode }, t("effort." + mode)))),
-        }),
-        dispatchSupported && !modelSelectable ? h("p", { style: S.muted }, t("dispatch.modelsUnavailable")) : null,
-        configError ? h("div", { role: "alert", style: S.error }, configError) : null,
-        configNotice ? h("p", { role: "status", style: S.notice }, configNotice) : null)
+      const stateAlert = stateError ? h("div", { role: "alert", style: S.error }, stateError) : null
 
       const header = embedded ? null : h("div", { style: S.section },
-        h("div", { style: S.head },
-          h("div", { style: S.rowText }, h("h2", { style: S.title }, t("nav.label")), h("p", { style: S.desc }, t("page.desc"))),
-          typeof props.onOpenPluginPage === "function" ? h(Button, { onClick: props.onOpenPluginPage }, t("page.openPlugin")) : null))
+        h("div", { style: S.rowText }, h("h2", { style: S.title }, t("nav.label")), h("p", { style: S.desc }, t("page.desc"))))
 
-      return h("section", { style: S.page },
+      return h("section", { style: S.page, "data-dsh-leader-status": "readonly" },
         header,
         header ? h(Divider) : null,
-        h("div", { style: S.section }, summary, stateAlert),
-        h(Divider),
-        enabledSection,
-        h(Divider),
-        dispatchSection)
+        h("div", { style: S.section }, status, stateAlert),
+        statusList)
     }
 
     function isLeaderSubject(subject) {
@@ -631,14 +313,6 @@ window.__ModuleLoader__.load({
         const currentLang = () => (isZh(readLocale()) ? "zh" : "en")
         const navLabel = () => message(currentLang(), "nav.label")
 
-        const openPluginPage = () => {
-          try {
-            const navigation = ctx.get("pluginNavigation")
-            if (navigation && typeof navigation.openBundle === "function") navigation.openBundle("dsh-leader")
-          } catch (err) {
-            /* browsing is optional: the Plugins page may not be available */
-          }
-        }
 
         function LocaleBound(Component, extra) {
           return function LocaleBoundComponent(props) {
@@ -656,8 +330,8 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const BoundSettingsPage = LocaleBound(LeaderSettingsPage, { onOpenPluginPage: openPluginPage })
-        const BoundPluginSection = LocaleBound(LeaderPluginSection, { onOpenPluginPage: openPluginPage })
+        const BoundSettingsPage = LocaleBound(LeaderSettingsPage)
+        const BoundPluginSection = LocaleBound(LeaderPluginSection)
 
         ctx.slots.inject("settings.section", () => ctx.slots.register({
           name: "settings.section",

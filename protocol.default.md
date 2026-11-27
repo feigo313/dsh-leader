@@ -34,7 +34,6 @@ First line of the subagent prompt, format (full-width or half-width separators b
 - model is provider/model or a bare model; effort is low|medium|high|xhigh|none.
 - A declared model/effort must match the actual dispatch parameters; the plugin reconciles it, records mismatches, and denies under enforce.
 - The plugin only checks that declarations exist and do not conflict; it cannot verify they are true — so do not write boilerplate.
-- Default-model takeover: when the plugin sets dispatchModel / dispatchEffort, every [ROUTE] must write exactly those values (see docs/DISPATCH-MODEL.md); a missing or different declaration is recorded under audit and denied under enforce.
 
 4. Slicing and parallelism
 Parallelism is not writing the same task several times; it is cutting the work into disjoint slices, each written separately.

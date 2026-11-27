@@ -57,7 +57,7 @@ The same `pre-execute` hook watches for the main agent doing implementation work
 
 ## Settings page and HTTP API
 
-The settings page registers under the host's `settings.section`, titled "Leader Contract / Leader 合同". It is deliberately short — three blocks: a one-line status summary, the master switch, and the subagent default model plus reasoning level (default: not set). The contract text is not shown in the UI; it lives only in the file layer. Everything else (route gate, model check, self-execution modes, parallel-first, reuse window, slice group, watchdog, capacity) is not rendered: those are not per-use choices, so they live only in `$DSH_HOME/dsh-leader/config.json` and the HTTP API. The page text follows the DSH GUI locale: Chinese when the interface is Chinese, English otherwise.
+The settings page registers under the host's `settings.section`, titled "Leader Contract / Leader 合同". It is a read-only status card that reports what the plugin has taken over: contract injection (on/off, text source, line count), self-execution gates (mutating calls, read/run calls), dispatch gates (route gate, model/effort check), archiving (automatic, reuse window), runtime counters (active subagents, audit events), and the version when the host exposes it. There are no controls on purpose: nothing a user would have to choose per use is exposed, the contract text lives only in the file layer, and settings live in `$DSH_HOME/dsh-leader/config.json` plus the HTTP API. The page follows the DSH GUI locale.
 
 Host routes, loopback only, method allowlist, request body up to 64 KB, JSON errors throughout:
 
@@ -65,7 +65,6 @@ Host routes, loopback only, method allowlist, request body up to 64 KB, JSON err
 | --- | --- | --- |
 | GET | `/dsh-leader/api/state` | Effective state and counters, including `globalOverride` |
 | PATCH | `/dsh-leader/api/config` | Partial config write; returns `{ok, config, errors}` and allows partial success |
-| GET | `/dsh-leader/api/models` | Model list for the takeover dropdown (`{models, source, defaultModel, degraded}`; graceful `unavailable`) |
 | GET | `/dsh-leader/api/protocol` | Contract text in effect and its source (`override` or `default`) |
 | PUT | `/dsh-leader/api/protocol` | Write the override file (a `.bak` is written first) |
 | DELETE | `/dsh-leader/api/protocol` | Delete the override file, back to the packaged text |
@@ -97,9 +96,6 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 | `routeModelCheck` | `audit` | `off` / `audit` / `enforce`: compares the `model=` / `effort=` declared in `[ROUTE]` with the actual dispatch arguments |
 | `selfExecCheck` | `enforce` | `off` / `audit` / `enforce`: the main agent's own mutating calls before it dispatches (second distinct path is denied under enforce) |
 | `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`: the main agent's consecutive local read/run calls (threshold 3); audit by default because the leader must be able to verify |
-| `dispatchModel` | `null` | Subagent default model; when set, the contract requires every `[ROUTE]` to declare it |
-| `dispatchEffort` | `null` | Subagent default reasoning level (`low`/`medium`/`high`/`xhigh`/`none`) |
-| `dispatchModelRequired` | `off` | `off` / `audit` / `enforce`: what happens when a dispatch omits the declared default model/effort |
 | `parallelFirst` | `false` | Normalized and exposed; the contract text is not interpolated from it, so nothing is wired to it yet |
 | `sliceGroupSize` | `5` | Slices per group (capacity math) |
 | `maxActiveSubagents` | `8` | Mirror of the host's hard limit, used for capacity display |
