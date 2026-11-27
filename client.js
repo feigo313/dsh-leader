@@ -115,12 +115,12 @@ window.__ModuleLoader__.load({
       tagOff: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.border, background: "transparent", color: C.faint, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagWarn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.danger, background: "rgba(192,57,43,0.08)", color: C.danger, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagInfo: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.accent, background: "rgba(47,98,240,0.08)", color: C.accent, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
-      groupList: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, width: "100%", minWidth: 0, alignItems: "start" },
+      groupList: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 16, width: "100%", minWidth: 0, alignItems: "start" },
       statGroup: { display: "flex", flexDirection: "column", gap: 4, width: "100%", minWidth: 0 },
       statList: { display: "flex", flexDirection: "column", gap: 2, width: "100%", minWidth: 0 },
-      statRow: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", fontSize: 12.5, lineHeight: 1.6, minWidth: 0 },
-      statLabel: { flex: "0 0 auto", minWidth: 132, color: C.sub },
-      statValue: { flex: "1 1 auto", minWidth: 0, color: C.text, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" },
+      statRow: { display: "flex", flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8, fontSize: 12.5, lineHeight: 1.6, minWidth: 0 },
+      statLabel: { flex: "0 0 auto", color: C.sub, whiteSpace: "nowrap" },
+      statValue: { flex: "1 1 auto", minWidth: 0, color: C.text, fontVariantNumeric: "tabular-nums", textAlign: "right", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
       pluginSection: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 10, width: "100%", minWidth: 0 },
     }
 
@@ -169,9 +169,12 @@ window.__ModuleLoader__.load({
     }
 
     function Stat({ label, children }) {
+      /* Values stay on the label line; anything too long is ellipsized, and the
+         spans carry the full text in title so the cut copy stays reachable. */
+      const full = typeof children === "string" || typeof children === "number" ? String(children) : undefined
       return h("div", { style: S.statRow },
-        h("span", { style: S.statLabel }, label),
-        h("span", { style: S.statValue }, children))
+        h("span", { style: S.statLabel, title: typeof label === "string" ? label : undefined }, label),
+        h("span", { style: S.statValue, title: full }, children))
     }
 
     function StatGroup({ title, children }) {
@@ -241,10 +244,10 @@ window.__ModuleLoader__.load({
             h(Stat, { label: t("stat.modelCheck") }, h(ModeTag, { mode: data.routeModelCheck, t: t }))),
           h(StatGroup, { title: t("group.runtime") },
             h(Stat, { label: t("stat.active") }, amount(data.activeCount, null)),
-            h(Stat, { label: t("stat.audit") }, amount(data.auditCounts && data.auditCounts.entries, t("unit.entries")))),
-          typeof data.version === "string" && data.version.length > 0
-            ? h(StatGroup, { title: t("group.version") }, h(Stat, { label: t("stat.version") }, data.version))
-            : null)
+            h(Stat, { label: t("stat.audit") }, amount(data.auditCounts && data.auditCounts.entries, t("unit.entries"))),
+            typeof data.version === "string" && data.version.length > 0
+              ? h(Stat, { label: t("stat.version") }, data.version)
+              : null))
         : null
 
       const stateAlert = stateError ? h("div", { role: "alert", style: S.error }, stateError) : null
@@ -275,6 +278,24 @@ window.__ModuleLoader__.load({
         h(LeaderSettingsPage, Object.assign({}, props, { embedded: true })))
     }
 
+    /* Wide layout lives in the inline style so the grid is correct even before
+       this sheet lands; the media block narrows it below 760px and 420px, and
+       !important is what lets a sheet rule beat the inline declaration. */
+    const GRID_STYLE_ID = "dsh-leader-status-grid"
+    const GRID_CSS = [
+      '@media (max-width: 759.98px) { [data-dsh-leader-groups="grid"] { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }',
+      '@media (max-width: 419.98px) { [data-dsh-leader-groups="grid"] { grid-template-columns: minmax(0, 1fr) !important; } }',
+    ].join("\n")
+
+    function ensureGridStyles(doc) {
+      if (!doc || !doc.head || typeof doc.createElement !== "function") return
+      if (doc.getElementById(GRID_STYLE_ID)) return
+      const style = doc.createElement("style")
+      style.id = GRID_STYLE_ID
+      style.textContent = GRID_CSS
+      doc.head.appendChild(style)
+    }
+
     function LeaderIcon({ size }) {
       const edge = typeof size === "number" && size > 0 ? size : 16
       return h("svg", { viewBox: "0 0 16 16", width: edge, height: edge, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 1.3, strokeLinecap: "round", strokeLinejoin: "round" },
@@ -286,6 +307,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ["slots", "locale"],
       apply(ctx) {
+        if (typeof document !== "undefined") ensureGridStyles(document)
         const readLocale = () => {
           try {
             const snapshot = ctx.locale.getSnapshot()

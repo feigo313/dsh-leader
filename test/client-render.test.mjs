@@ -7,7 +7,7 @@ const CLIENT = fileURLToPath(new URL("../client.js", import.meta.url))
 const STATE = {
   enabled: true,
   globalOverride: false,
-  source: "default",
+  source: "override",
   lines: 42,
   selfExecCheck: "enforce",
   selfExecReadRun: "audit",
@@ -17,7 +17,7 @@ const STATE = {
   reuseWindowMinutes: 15,
   activeCount: 2,
   auditCounts: { entries: 7 },
-  version: "0.2.10",
+  version: "0.2.11",
 }
 
 /* Minimal React stand-in: enough to mount the real client bundle in Node with
@@ -58,7 +58,8 @@ function createRuntime() {
         flat.push(child)
       }
       children.forEach(push)
-      return { type, props: Object.assign({}, props || {}, { children: flat }), children: flat }
+      const childProps = flat.length === 0 ? undefined : flat.length === 1 ? flat[0] : flat
+      return { type, props: Object.assign({}, props || {}, { children: childProps }), children: flat }
     },
     useState(initial) {
       const index = current.cursor++
@@ -149,20 +150,31 @@ function loadClient() {
     throw new Error("unexpected require: " + name)
   })
   const slots = {}
-  module.apply({
-    locale: {
-      getSnapshot: () => ({ active: "en", locales: ["en"], revision: 1 }),
-      subscribe: () => () => {},
-    },
-    slots: {
-      inject: (name, callback) => {
-        const registered = callback()
-        slots[name] = registered.component
+  const injected = []
+  const previousDocument = globalThis.document
+  globalThis.document = {
+    head: { appendChild: (node) => { injected.push(node) } },
+    createElement: () => ({}),
+    getElementById: () => null,
+  }
+  try {
+    module.apply({
+      locale: {
+        getSnapshot: () => ({ active: "en", locales: ["en"], revision: 1 }),
+        subscribe: () => () => {},
       },
-      register: (meta, component) => ({ meta, component }),
-    },
-  })
-  return { runtime, slots }
+      slots: {
+        inject: (name, callback) => {
+          const registered = callback()
+          slots[name] = registered.component
+        },
+        register: (meta, component) => ({ meta, component }),
+      },
+    })
+  } finally {
+    globalThis.document = previousDocument
+  }
+  return { runtime, slots, injected }
 }
 
 function serveState(t) {
@@ -176,7 +188,6 @@ function serveState(t) {
   t.after(() => { globalThis.fetch = previous })
 }
 
-const isHost = (node) => typeof node.type === "string"
 const textOf = (node) => {
   if (!node) return ""
   if (node.type === "#text") return node.text
@@ -193,27 +204,70 @@ const findAll = (node, predicate) => {
   return found
 }
 const headingsOf = (tree) => findAll(tree, (node) => node.type === "h3").map(textOf)
+const groupsOf = (tree) => {
+  const grid = findAll(tree, (node) => node.props && node.props["data-dsh-leader-groups"] === "grid")[0]
+  assert.ok(grid, "status grid exists")
+  return grid.children.filter((node) => node.type === "div")
+}
+const statRowsOf = (group) => findAll(group, (node) => node.props && node.props.style && node.props.style.display === "flex" && node.props.style.flexDirection === "row")
 
-test("设置页：状态组横排成 grid，整行铺满，不再有分隔条", async (t) => {
+test("设置页：四组横排 grid、每行 label/value 同排、长值截断", async (t) => {
   serveState(t)
-  const { runtime, slots } = loadClient()
+  const { runtime, slots, injected } = loadClient()
   const tree = await runtime.render(slots["settings.section"], {})
 
   assert.equal(tree.type, "section")
   assert.equal(tree.props["data-dsh-leader-status"], "readonly")
   assert.equal(findAll(tree, (node) => node.props && node.props.role === "separator").length, 0, "no standalone divider")
 
-  const grids = findAll(tree, (node) => node.props && node.props["data-dsh-leader-groups"] === "grid")
-  assert.equal(grids.length, 1, "one status grid")
-  const style = grids[0].props.style
-  assert.equal(style.display, "grid", "status list is a grid")
-  assert.match(style.gridTemplateColumns, /repeat\(auto-fit, minmax\(220px, 1fr\)\)/, "auto-fit minmax columns")
-  assert.equal(style.width, "100%", "grid spans the container")
+  const groups = groupsOf(tree)
+  assert.equal(groups.length, 4, "four stat groups")
+  assert.deepEqual(headingsOf(tree), ["Contract injection", "Self-execution gate", "Dispatch gate", "Runtime"])
 
-  const groups = grids[0].children.filter(isHost)
-  assert.equal(groups.length, 5, "five stat groups")
-  assert.deepEqual(headingsOf(grids[0]), ["Contract injection", "Self-execution gate", "Dispatch gate", "Runtime", "Version"])
-  assert.ok(!/Archiving|Archive on completion|Reuse window/.test(textOf(grids[0])), "archiving group is gone")
+  const gridStyle = findAll(tree, (node) => node.props && node.props["data-dsh-leader-groups"] === "grid")[0].props.style
+  assert.equal(gridStyle.display, "grid")
+  assert.equal(gridStyle.gridTemplateColumns, "repeat(4, minmax(0, 1fr))", "four equal columns")
+  assert.match(gridStyle.gridTemplateColumns, /^repeat\(4, minmax\(0, 1fr\)\)$/, "four minmax tracks")
+  assert.equal(gridStyle.gap, 16)
+
+  for (const group of groups) {
+    const rows = statRowsOf(group)
+    assert.ok(rows.length >= 2, "each group keeps its stats")
+    for (const row of rows) {
+      const style = row.props.style
+      assert.equal(style.display, "flex")
+      assert.equal(style.flexDirection, "row", "label and value share one row")
+      assert.equal(style.justifyContent, "space-between", "label left, value right")
+      assert.equal(style.flexWrap, undefined, "rows never wrap")
+      assert.equal(row.children.length, 2, "one label span and one value span")
+      const [label, value] = row.children
+      assert.equal(label.type, "span")
+      assert.equal(value.type, "span")
+      assert.equal(label.props.style.whiteSpace, "nowrap", "label stays on one line")
+      assert.equal(value.props.style.whiteSpace, "nowrap", "value stays on one line")
+      assert.equal(value.props.style.overflow, "hidden")
+      assert.equal(value.props.style.textOverflow, "ellipsis")
+      assert.equal(value.props.style.textAlign, "right")
+      assert.equal(value.props.style.minWidth, 0)
+    }
+  }
+
+  const contractRows = statRowsOf(groups[0])
+  assert.deepEqual(contractRows.map((row) => textOf(row.children[0])), ["Text source", "Protocol lines"])
+  const sourceRow = contractRows[0]
+  assert.equal(textOf(sourceRow.children[1]), "User override protocol.md", "long value stays one line")
+  assert.equal(sourceRow.children[1].props.title, "User override protocol.md", "full value kept in title")
+
+  const runtimeRows = statRowsOf(groups[3])
+  assert.deepEqual(runtimeRows.map((row) => textOf(row.children[0])), ["Active subagents", "Audit events", "Version"])
+  assert.equal(runtimeRows[2].props.children.length, 2, "version folds into the runtime group")
+
+  assert.equal(injected.length, 1, "one layout sheet injected")
+  const css = injected[0].textContent
+  assert.match(css, /max-width: 759\.98px/, "two-column breakpoint below 760px")
+  assert.match(css, /repeat\(2, minmax\(0, 1fr\)\) \!important/)
+  assert.match(css, /max-width: 419\.98px/, "single-column breakpoint below 420px")
+  assert.match(css, /grid-template-columns: minmax\(0, 1fr\) \!important/)
 })
 
 test("插件详情页：标题与状态卡之间没有空块或分隔线，状态组同样横排", async (t) => {
@@ -232,10 +286,28 @@ test("插件详情页：标题与状态卡之间没有空块或分隔线，状�
   })
   assert.equal(banded.length, 0, "no top banding between the version row and the status card")
 
-  const grids = findAll(tree, (node) => node.props && node.props["data-dsh-leader-groups"] === "grid")
-  assert.equal(grids.length, 1, "one status grid")
-  assert.equal(grids[0].props.style.display, "grid")
-
-  assert.deepEqual(headingsOf(tree), ["Leader Contract", "Contract injection", "Self-execution gate", "Dispatch gate", "Runtime", "Version"])
+  const groups = groupsOf(tree)
+  assert.equal(groups.length, 4, "four stat groups")
+  assert.deepEqual(headingsOf(tree), ["Leader Contract", "Contract injection", "Self-execution gate", "Dispatch gate", "Runtime"])
   assert.ok(!/Archiving|Archive on completion|Reuse window/.test(textOf(tree)), "archiving copy is gone from the detail card")
+})
+
+test("stub 几何：每组行数与行内两栏结构", async (t) => {
+  serveState(t)
+  const { runtime, slots } = loadClient()
+  const tree = await runtime.render(slots["settings.section"], {})
+  const geometry = groupsOf(tree).map((group) => {
+    const rows = statRowsOf(group).map((row) => ({
+      label: textOf(row.children[0]),
+      value: textOf(row.children[1]),
+      labelFlex: row.children[0].props.style.flex,
+      valueFlex: row.children[1].props.style.flex,
+      valueMinWidth: row.children[1].props.style.minWidth,
+    }))
+    return { group: textOf(findAll(group, (node) => node.type === "h3")[0]), rowCount: rows.length, rows }
+  })
+  if (process.env.DSH_LAYOUT_REPORT === "1") {
+    console.log(JSON.stringify({ columns: 4, gap: 16, groups: geometry }, null, 2))
+  }
+  assert.deepEqual(geometry.map((entry) => entry.rowCount), [2, 2, 2, 3])
 })

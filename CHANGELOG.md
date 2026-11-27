@@ -4,6 +4,13 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.2.11 (2026-11-27)
+
+### Changed
+
+- Status groups form a four-column grid (four equal tracks, 16px gaps) that narrows to two columns below 760px and one below 420px. The version number folds into the Runtime group, so exactly four groups line up instead of five leaving one alone on a second row.
+- Every stat row keeps its label and value on one line: label on the left, value right-aligned, long values ellipsized instead of wrapping to a second line, with the full text kept in the `title` attribute.
+
 ## 0.2.10 (2026-11-27)
 
 ### Changed
