@@ -560,6 +560,102 @@ test('classifyMutation：shell 包装器先解包载荷再跑同一套分析（F
   assert.equal(shell('pwsh -Command "Get-ChildItem"'), null)
 })
 
+test('classifyMutation：Windows 原生写命令与 cmd 内建命令命中（F1）', () => {
+  const pwsh = (command) => classifyMutation('pwsh', { command })
+
+  // pwsh / Windows 别名：del→Remove-Item、copy→Copy-Item、move→Move-Item、ren→Rename-Item、md→New-Item
+  for (const [name, command, expected] of [
+    ['del', 'del notes/a.txt', ['notes/a.txt']],
+    ['erase', 'erase notes/b.txt', ['notes/b.txt']],
+    ['copy', 'copy notes/a.txt notes/c.txt', ['notes/c.txt']],
+    ['move', 'move notes/a.txt notes/d.txt', ['notes/d.txt']],
+    ['ren', 'ren notes/a.txt notes/e.txt', ['notes/e.txt']],
+    ['rename', 'rename notes/a.txt notes/f.txt', ['notes/f.txt']],
+    ['md', 'md notes/out', ['notes/out']],
+    ['rd', 'rd notes/old', ['notes/old']],
+    ['rmdir', 'rmdir notes/old2', ['notes/old2']],
+    ['del -Path', 'del -Path notes/g.txt', ['notes/g.txt']],
+    ['copy -Destination', 'copy -Path notes/a.txt -Destination notes/h.txt', ['notes/h.txt']],
+    ['ren -NewName', 'ren -Path notes/a.txt -NewName notes/i.txt', ['notes/i.txt']],
+    ['del 开关', 'del /q /f notes/j.txt', ['notes/j.txt']],
+    ['多目标 del', 'del notes/k.txt notes/l.txt', ['notes/k.txt', 'notes/l.txt']],
+    ['cmd /c del', 'cmd /c del notes/m.txt', ['notes/m.txt']],
+    ['cmd /c copy', 'cmd /c copy notes/a.txt notes/n.txt', ['notes/n.txt']],
+    ['cmd /c move', 'cmd /c move notes/a.txt notes/o.txt', ['notes/o.txt']],
+    ['cmd /c ren', 'cmd /c ren notes/a.txt notes/p.txt', ['notes/p.txt']],
+    ['cmd /c md', 'cmd /c md notes/new', ['notes/new']],
+    ['cmd /c rd', 'cmd /c rd notes/stale', ['notes/stale']],
+    ['cmd /c type >', 'cmd /c type notes/a.txt > notes/report.txt', ['notes/report.txt']],
+    ['cmd /c echo >', 'cmd /c echo hi > notes/note.txt', ['notes/note.txt']],
+    ['带空格路径', 'cmd /c del "notes/r s.txt"', ['notes/r s.txt']],
+  ]) {
+    const result = pwsh(command)
+    assert.equal(result?.mutating, true, name)
+    assert.deepEqual(result.paths, expected, name)
+  }
+
+  // 全名 cmdlet 与旧口径一致：别名映射不能误伤已有规则
+  assert.deepEqual(pwsh('Remove-Item notes/a.txt').paths, ['notes/a.txt'])
+  assert.deepEqual(pwsh('Set-Content -Path notes/a.txt -Value x').paths, ['notes/a.txt'])
+  assert.deepEqual(pwsh('Copy-Item -Path notes/a.txt -Destination notes/b.txt').paths, ['notes/b.txt'])
+
+  // 只读命令不误报：Get-Content / dir / type / Get-ChildItem / echo
+  for (const command of ['Get-Content notes/a.txt', 'dir', 'type notes/a.txt', 'Get-ChildItem', 'echo hi']) {
+    assert.equal(pwsh(command), null, command)
+  }
+  assert.equal(pwsh('cmd /c type notes/a.txt'), null)
+  assert.equal(pwsh('cmd /c dir'), null)
+})
+
+test('classifyMutation：fs 方括号成员名的字符串拼接先折叠（F3）', () => {
+  const code = (body) => classifyMutation('run_code', { code: body })
+
+  for (const [name, body, expected] of [
+    ['write+File', "fs['write' + 'File']('a.txt', 'x')", ['a.txt']],
+    ['无空格拼接', "fs['write'+'FileSync']('a.txt', 'x')", ['a.txt']],
+    ['三段拼接', "fs['wr' + 'ite' + 'FileSync']('a.txt', 'x')", ['a.txt']],
+    ['双引号拼接', 'fs["append" + "File"]("logs/a.log", "x")', ['logs/a.log']],
+    ['rm+Sync', "fs['rm' + 'Sync']('a.txt')", ['a.txt']],
+    ['promises 拼接', "fs.promises['write' + 'File']('a.txt', 'x')", ['a.txt']],
+  ]) {
+    const result = code(body)
+    assert.equal(result?.mutating, true, name)
+    assert.deepEqual(result.paths, expected, name)
+  }
+
+  // 折叠后是只读方法仍然豁免
+  assert.equal(code("fs['read' + 'File']('a.txt')"), null)
+  assert.equal(code("fs['stat' + 'Sync']('a.txt')"), null)
+
+  // 拼接里有变量时方法名不可读 → 按未知成员计，不猜方法名（路径仍取第一个实参）
+  const dynamic = code("fs['write' + suffix]('a.txt', 'x')")
+  assert.equal(dynamic.mutating, true)
+  assert.deepEqual(dynamic.paths, ['a.txt'])
+
+  // 纯静态成员名与动态成员名的旧口径不变
+  assert.deepEqual(code("fs['writeFile']('a.txt', 'x')").paths, ['a.txt'])
+  assert.equal(code("fs[name]('a.txt', 'x')").mutating, true)
+})
+
+test('audit：pwsh del / cmd copy 计入变更路径（F1 端到端）', async (t) => {
+  const h = harness(t, { selfExecCheck: 'audit' })
+  const g = gate(h)
+
+  assert.deepEqual(await g(rootExec('pwsh', { command: 'del notes/a.txt' }), allowNext), { kind: 'allow' })
+  assert.equal(selfEvents(h).length, 0)
+  assert.deepEqual(
+    await g(rootExec('pwsh', { command: 'cmd /c copy notes/a.txt notes/b.txt' }), allowNext),
+    { kind: 'allow' },
+  )
+
+  const rows = selfEvents(h)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].kind, 'mutation')
+  assert.equal(rows[0].tool, 'pwsh')
+  assert.equal(rows[0].distinctPaths, 2)
+  assert.deepEqual([...rows[0].paths].sort(), ['notes/a.txt', 'notes/b.txt'])
+})
+
 test('classifyMutation：注释 / 字符串 / 引号段不误报（F3）', () => {
   const code = (body) => classifyMutation('run_code', { code: body })
   assert.equal(code('// fs.writeFileSync("x", "y")\nconsole.log(1)'), null)

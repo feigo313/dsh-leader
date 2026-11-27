@@ -197,6 +197,8 @@ const MAX_TRACKED_RUNS = 50
 const MAX_TEAM_MEMBERS = 200
 const MAX_TEAM_NOTES = 200
 const MAX_TIMER_MS = 2_147_483_647
+/** F2：已归档 childId 的内存集合上限（只用于去重，超出淘汰最早记录）。 */
+const MAX_ARCHIVED_CHILDREN = 200
 
 function sessionKeyOf(sessionId) {
   return typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : DEFAULT_SESSION_KEY
@@ -414,6 +416,10 @@ export function createLeaderRuntime(options = {}) {
     lastActivityAt: clock(),
     watchdogAlarmed: false,
     runs: new Map(),
+    // F2：按 childId 记已归档集合与待执行的自动归档 timer，三条归档路径共用。
+    archivedChildren: new Set(),
+    archiveTimers: new Map(),
+    archiveInFlight: new Map(),
     lastSliceCount: new Map(),
     teamMembers: new Map(),
     teamNotes: new Set(),
@@ -747,11 +753,72 @@ export function createLeaderRuntime(options = {}) {
     return { kind: 'error', message: '归档失败：' + renderError(error) }
   }
 
+  /** F2：撤销某个 childId 已挂的自动归档 timer（手动 close / 重新 start / 归档成功时调用）。 */
+  function clearArchiveTimer(childId) {
+    const timer = state.archiveTimers.get(childId)
+    if (timer === undefined) return false
+    state.archiveTimers.delete(childId)
+    state.timers.delete(timer)
+    try {
+      clearTimeout(timer)
+    } catch {
+      // timer 已触发或被宿主清掉：忽略
+    }
+    return true
+  }
+
+  /** F2：已归档集合带容量上限；只用于去重，长进程里淘汰最早记录避免无界增长。 */
+  function markArchived(childId) {
+    state.archivedChildren.add(childId)
+    while (state.archivedChildren.size > MAX_ARCHIVED_CHILDREN) {
+      const oldest = state.archivedChildren.values().next().value
+      state.archivedChildren.delete(oldest)
+    }
+  }
+
+  /** F2：移除该 child 的台账行（含 persisted 行）；归档后 close --idle 与下次启动扫描不再枚举到。 */
+  function dropRunsByChildId(childId) {
+    let removed = 0
+    for (const [key, run] of [...state.runs]) {
+      if (run.id === childId) {
+        state.runs.delete(key)
+        removed += 1
+      }
+    }
+    return removed
+  }
+
   async function archiveChild(childId, trigger) {
     if (typeof childId !== 'string' || childId.length === 0) {
       degrade('archive', new Error('缺少子代理 session id'), { trigger: trigger ?? null })
       return { ok: false, reason: '缺少子代理 session id' }
     }
+    // F2：同一 childId 只归档一次。自动 timer / 手动 close / 启动扫描任一先到后，
+    // 其余路径命中 archivedChildren 即跳过：不再打宿主、不再虚增 archivedCount。
+    if (state.archivedChildren.has(childId)) {
+      clearArchiveTimer(childId)
+      if (dropRunsByChildId(childId) > 0) persistRuns()
+      return { ok: true, deduped: true }
+    }
+    // F2：同一 childId 的并发归档（auto timer 与 close --idle 撞车）复用同一次宿主调用。
+    const inFlight = state.archiveInFlight.get(childId)
+    if (inFlight !== undefined) {
+      const previous = await inFlight
+      return previous.ok
+        ? { ok: true, deduped: true }
+        : { ok: false, kind: previous.kind, reason: previous.reason }
+    }
+    const job = runArchiveAttempt(childId, trigger)
+    state.archiveInFlight.set(childId, job)
+    try {
+      return await job
+    } finally {
+      state.archiveInFlight.delete(childId)
+    }
+  }
+
+  /** archiveChild 的单次宿主归档尝试：调用方已保证 archivedSet / in-flight 去重。 */
+  async function runArchiveAttempt(childId, trigger) {
     const service = state.workspaceRegistry
     if (!service || typeof service.archiveSession !== 'function') {
       degrade('archive-unavailable', new Error('workspaceRegistry.archiveSession 不可用'), {
@@ -764,6 +831,10 @@ export function createLeaderRuntime(options = {}) {
       // stopActivity：运行中的子代理由宿主先停再归档，避免 WorkspaceActiveSessionError（PLAN §4.6）。
       await service.archiveSession(childId, { stopActivity: true })
       state.archivedCount += 1
+      markArchived(childId)
+      clearArchiveTimer(childId)
+      // F2：归档成功即清台账并落盘，避免下次进程启动扫描把同一 child 再归档一次。
+      if (dropRunsByChildId(childId) > 0) persistRuns()
       record({ event: 'archive', childId, trigger: trigger ?? 'manual' })
       return { ok: true }
     } catch (error) {
@@ -776,15 +847,22 @@ export function createLeaderRuntime(options = {}) {
   function scheduleArchive(childId, runId) {
     const config = cfg()
     if (!config.archiveOnComplete) return
+    if (state.archivedChildren.has(childId)) return
+    // F2：同一 childId 只留一个待执行 timer（重复 end / 窗口内再次复用不叠计时）。
+    clearArchiveTimer(childId)
     const minutes = Number(config.reuseWindowMinutes)
     const rawDelay = Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0
     const delay = Math.min(MAX_TIMER_MS, Math.max(0, Math.round(rawDelay)))
     const timer = setTimeout(() => {
       state.timers.delete(timer)
+      if (state.archiveTimers.get(childId) === timer) state.archiveTimers.delete(childId)
+      // F2：到点再查一次已归档集合（排队期间可能已被手动 close 归档）。
+      if (state.disposed || state.archivedChildren.has(childId)) return
       void archiveChild(childId, 'auto').catch((error) => degrade('archive-auto', error, { childId, runId }))
     }, delay)
     if (typeof timer.unref === 'function') timer.unref()
     state.timers.add(timer)
+    state.archiveTimers.set(childId, timer)
   }
 
   /** 跟踪台账落盘路径（插件加载时扫描空闲子代理用）。 */
@@ -864,6 +942,8 @@ export function createLeaderRuntime(options = {}) {
       const targets = []
       for (const run of [...state.runs.values()]) {
         if (persistedOnly && run.persisted !== true) continue
+        // F2：已归档集合优先，命中即跳过（自动 timer / 手动 close 已处理过）。
+        if (asString(run.id) && state.archivedChildren.has(run.id)) continue
         if (run.endedAt === null || !Number.isFinite(run.endedAt)) continue
         if (now - run.endedAt < windowMs) continue
         if (!asString(run.id)) {
@@ -882,10 +962,8 @@ export function createLeaderRuntime(options = {}) {
           result.failed += 1
           continue
         }
-        result.archived += 1
-        for (const [key, run] of [...state.runs]) {
-          if (run.id === target.id && run.endedAt !== null) state.runs.delete(key)
-        }
+        // F2：并发路径（如自动 timer 先到）返回 deduped 时不算新归档，避免「已归档 N 个」虚高。
+        if (archived.deduped !== true) result.archived += 1
       }
       persistRuns()
     } catch (error) {
@@ -902,6 +980,9 @@ export function createLeaderRuntime(options = {}) {
       // 同一个 session id 再次出现：丢掉上次进程的 persisted 记录，避免重复归档。
       const childSessionId = asString(info.id)
       if (childSessionId) {
+        // F2：同一会话重新开工 → 撤销已挂 timer，并允许这一轮结束后再归档（真正的新一轮）。
+        clearArchiveTimer(childSessionId)
+        state.archivedChildren.delete(childSessionId)
         for (const [key, run] of [...state.runs]) {
           if (run.persisted && run.id === childSessionId) state.runs.delete(key)
         }
@@ -1586,7 +1667,12 @@ export function createLeaderRuntime(options = {}) {
               + '。')
           }
           const target = resolveAgentTarget(arg)
+          // F2：手动 close 撤销该 run 已挂的自动归档 timer，窗口到点不会再归档一次。
+          clearArchiveTimer(target)
           const result = await archiveChild(target, 'command')
+          if (result.ok && result.deduped) {
+            return success('子代理会话已归档过：' + target + '（跳过重复归档）。')
+          }
           return result.ok
             ? success('已归档子代理会话：' + target + '（界面管理，不回收磁盘；可 unarchive 恢复）。')
             : failure(result.reason)
@@ -1670,6 +1756,8 @@ export function createLeaderRuntime(options = {}) {
       }
     }
     state.timers.clear()
+    state.archiveTimers.clear()
+    state.archiveInFlight.clear()
   }
 
   /** 审计里的接管快照：只放稳定字段，别把整份配置抄进 audit.jsonl。 */

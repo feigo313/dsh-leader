@@ -4,6 +4,14 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.2.5 (2026-11-27)
+
+### Fixed
+
+- Windows 原生写命令计入变更：PowerShell 别名 `del` / `erase` / `copy` / `move` / `ren` / `md` / `rd`、它们的 `-Path` / `-Destination` / `-NewName` 形式，以及 `cmd /c` 内建命令（含 `type >` / `echo >`）不再绕过闸门；只读命令（`Get-Content`、`dir`、`type`）仍豁免。
+- 字符串拼接的成员名先折叠再匹配：`fs['write' + 'File']`、`fs['wr'+'ite'+'FileSync']` 能识别；含变量的拼接仍按一条未知路径计，不猜方法名。
+- 归档幂等：同一条子代理最多归档一次；自动归档、`/leader close --idle`、启动扫描与手动 `close` 共用一份已归档集合，挂起的定时器会被撤销，成功归档后从台账移除。
+
 ## 0.2.4 (2026-11-27)
 
 ### Added

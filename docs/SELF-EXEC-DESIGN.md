@@ -25,16 +25,23 @@ routeGate 只审「派活时的 [ROUTE] 头」，对「根本没有派活」这�
 - 已知写工具（write/edit/multi_edit/apply_patch/create_file/delete_file/move_file/copy_file、ops_* 写变体）；
   任意非只读工具的 args 含 file_path/filePath，或 write 参数是 true / 非空字符串 / 非空数组 / 非空对象
   （空串、0、false、空数组、空对象都不算；read/read_* 等只读工具豁免，否则读文件会被误判）。
-- run_code / python / node 等代码工具按代码正文识别：fs.writeFile、fs['writeFile']（方括号成员）、
+- run_code / python / node 等代码工具按代码正文识别：fs.writeFile、fs['writeFile']（方括号成员；
+  相邻字符串字面量先用 + 折叠，fs['write'+'File'] 与 fs.writeFile 同口径，0.2.5 / F3）、
   fs.promises.rm、fs.cp、fs.rm、fs.unlink、fs.mkdir、fs.rename、fs.copyFile、fs.truncate、
   fs.createWriteStream、fs.appendFile、fs.symlink、fs.chmod、fs.open(path, 'w')，以及 Path().write_text()、
   shutil.copy、os.remove、open(path, 'w') 等。识别前先剥掉行注释、块注释、行首 # 注释与字符串内容，
   注释或字符串里提到写盘 API 不算。
 - shell 里的明显写盘：重定向 > / >> / &>（引号感知；目标是变量时算「写盘但路径未知」）、tee、
   sed/perl -i、truncate、dd of=、touch/mkdir/rm/mv/cp/ln/chmod/chown、git apply/checkout/...、
-  PowerShell Set-Content/Out-File 等。包装器先解包载荷再跑同一套分析：bash/sh/zsh -c（含 -lc）、
-  cmd /c、pwsh -Command、node -e、python -c、sudo/env/xargs/nohup/time 前缀、git -C/--git-dir 全局选项；
-  node -e / python -c 的载荷按代码正文分析。
+  PowerShell Set-Content/Out-File 等。Windows 原生写命令同样识别（0.2.5 / F1）：pwsh 的别名
+  del/erase（Remove-Item）、copy（Copy-Item）、move（Move-Item）、ren/rename（Rename-Item）、
+  md（New-Item 目录）、rd/rmdir（Remove-Item 目录）映射到对应 cmdlet，支持 -Path/-LiteralPath/
+  -Destination/-NewName；del/erase/md/rd 收全部位置参数，copy/move/ren 取最后一个位置参数（目的地）。
+  cmd /c 之后整行都当命令文本（del a.txt 通常不带引号），内建 del/erase/copy/move/ren/md/rd 与
+  type > / echo > 同样识别，/q /y /f 这类开关不算路径；单独调用的 type/dir/Get-Content 等只读命令不判。
+  包装器先解包载荷再跑同一套分析：bash/sh/zsh -c（含 -lc）、cmd /c、pwsh -Command、node -e、
+  python -c、sudo/env/xargs/nohup/time 前缀、git -C/--git-dir 全局选项；node -e / python -c 的载荷
+  按代码正文分析。
 
 计数：按「不同路径」累计。mutation 路径有独立归一（normalizeMutationPath，不复用写入范围的
 normalizeScope）：反斜杠统一正斜杠、去 ./ 与尾斜杠、大小写原样保留（A.js 与 a.js 是两个文件）、
@@ -102,9 +109,10 @@ event=self-execution，与 dispatch/slice-conflict 同台账，只新增、不�
 - 默认 selfExecReadRun=enforce，连续读 3 个文件即拦（第 3 次读/跑调用被 deny）；需要连续读/跑时
   先派子代理（或显式把 selfExecReadRun 配成 audit，0.3 默认不下放给自执行）。
 - 子代理与嵌套会话完全不判。
-- 方括号形式 fs[...] 只在成员名可读时按名单区分读写：读方法（readFile/readdir/stat/...）豁免，
-  其余成员（含动态变量名）按变更类调用计——其他对象的同名成员调用（如 list.rm()）可能被误计，
-  属启发式代价。
+- 方括号形式 fs[...] 的成员名先折叠单层字符串字面量拼接（fs['write' + 'File'] 与 fs.writeFile
+  同口径；0.2.5 起），再按名单区分读写：读方法（readFile/readdir/stat/...）豁免，其余成员按变更类
+  调用计。拼接里只要有一段不是字面量（fs['write' + suffix]），方法名就不可读、不猜，按「未知成员 =
+  变更类调用」折算——其他对象的同名成员调用（如 list.rm()）可能被误计，属启发式代价。
 
 ## 8. 残余风险
 
@@ -124,4 +132,7 @@ off 不记、子代理会话不生效、同路径去重与 ./ 归一、ops_bash 
 另有对抗用例：fs 点号 / 方括号 / promises / 动态方法名与 fs.open 写模式、shell 包装器（pwsh -Command、
 bash -c 与 -lc、cmd /c、sh -c、node -e、python -c、sudo/env/xargs、git -C）、注释与字符串里的写盘 API
 不误报、heredoc 正文不误报、write 参数真值、模板字符串不编造路径、mutation 路径不合并
-（../x.js 与 x.js、绝对与相对、跨盘符、大小写）。
+（../x.js 与 x.js、绝对与相对、跨盘符、大小写）。0.2.5 追加：Windows 原生写命令（pwsh 的
+del/copy/move/ren/md/rd 别名、多目标 del、cmd /c 内建命令、type>/echo>、带空格路径与 /q /y 开关、
+Get-Content/dir/type 反例）、fs 方括号成员名字符串拼接（fs['write'+'File'] 命中、fs['read'+'File']
+豁免、变量拼接按未知成员计）。

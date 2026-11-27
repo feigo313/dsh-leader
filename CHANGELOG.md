@@ -4,6 +4,14 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.2.5 (2026-11-27)
+
+### Fixed
+
+- Windows native write commands are now counted as mutations: PowerShell aliases `del` / `erase` / `copy` / `move` / `ren` / `md` / `rd`, their `-Path` / `-Destination` / `-NewName` forms, and `cmd /c` built-ins (including `type >` / `echo >`) no longer slip past the gate; read-only commands (`Get-Content`, `dir`, `type`) stay exempt.
+- String-concatenated member names are folded before matching: `fs['write' + 'File']` and `fs['wr'+'ite'+'FileSync']` are recognised; concatenation with variables still counts as one unknown path instead of guessing.
+- Archiving is idempotent: a child is archived at most once; automatic archiving, `/leader close --idle`, the startup sweep and a manual `close` share one archive set, the pending timer is cleared, and the run row is removed after success.
+
 ## 0.2.4 (2026-11-27)
 
 ### Added
