@@ -89,7 +89,7 @@ test('classifyMutation：写工具 / file_path / shell 写盘 / 只读豁免', (
 
   // 路径等价归一：反斜杠、大小写、./ 前缀都收敛到 normalizeScope 口径
   const win = classifyMutation('write', { file_path: 'C:\\repo\\src\\a.js' })
-  assert.deepEqual(win.paths, ['c:/repo/src/a.js'])
+  assert.deepEqual(win.paths, ['C:/repo/src/a.js'])
   const dot = classifyMutation('write', { file_path: './src/a.js' })
   assert.deepEqual(dot.paths, ['src/a.js'])
   const dotDot = classifyMutation('write', { file_path: 'src/./b/../a.js' })
@@ -157,14 +157,14 @@ test('run_code 写盘：enforce 下第二次拒，纯读代码不拒', async (t)
   assert.match(denied.reason, /主代理不得自己改 ≥2 个文件/)
 })
 
-test('selfExecCheck / selfExecReadRun 配置：默认 enforce + audit、非法回落、运行期可改', async (t) => {
+test('selfExecCheck / selfExecReadRun 配置：默认 enforce + enforce、非法回落、运行期可改', async (t) => {
   assert.equal(DEFAULT_CONFIG.selfExecCheck, 'enforce')
-  assert.equal(DEFAULT_CONFIG.selfExecReadRun, 'audit')
+  assert.equal(DEFAULT_CONFIG.selfExecReadRun, 'enforce')
   assert.equal(normalizeConfig({}).selfExecCheck, 'enforce')
-  assert.equal(normalizeConfig({}).selfExecReadRun, 'audit')
+  assert.equal(normalizeConfig({}).selfExecReadRun, 'enforce')
   for (const bad of ['bogus', '', 1, null, true, ['off'], { mode: 'off' }]) {
     assert.equal(normalizeConfig({ selfExecCheck: bad }).selfExecCheck, 'enforce', String(bad))
-    assert.equal(normalizeConfig({ selfExecReadRun: bad }).selfExecReadRun, 'audit', String(bad))
+    assert.equal(normalizeConfig({ selfExecReadRun: bad }).selfExecReadRun, 'enforce', String(bad))
   }
   assert.equal(normalizeConfig({ selfExecCheck: ' ENFORCE ' }).selfExecCheck, 'enforce')
   assert.equal(normalizeConfig({ selfExecCheck: 'Off' }).selfExecCheck, 'off')
@@ -172,7 +172,7 @@ test('selfExecCheck / selfExecReadRun 配置：默认 enforce + audit、非法�
 
   const h = harness(t)
   assert.equal(h.runtime.config.selfExecCheck, 'enforce')
-  assert.equal(h.runtime.config.selfExecReadRun, 'audit')
+  assert.equal(h.runtime.config.selfExecReadRun, 'enforce')
   const patched = h.runtime.patchConfig({ selfExecCheck: 'enforce' })
   assert.equal(patched.ok, true)
   assert.equal(h.runtime.config.selfExecCheck, 'enforce')
@@ -272,8 +272,8 @@ test('enforce：第 2 个不同路径的变更被拒，同路径重写仍放行'
   assert.equal(selfEvents(h).length, 2)
 })
 
-test('selfExecCheck=enforce 不再管连续读/跑；默认 selfExecReadRun=audit 只记账', async (t) => {
-  const h = harness(t, { selfExecCheck: 'enforce' })
+test('selfExecCheck=enforce 不再管连续读/跑；显式 selfExecReadRun=audit 只记账', async (t) => {
+  const h = harness(t, { selfExecCheck: 'enforce', selfExecReadRun: 'audit' })
   const g = gate(h)
 
   for (const name of ['a.js', 'b.js', 'c.js']) {
@@ -476,11 +476,217 @@ test('GET /dsh-leader/api/state 暴露 selfExecCheck / selfExecReadRun', async (
   await route.handler(makeRequest({ url: '/dsh-leader/api/state' }), first)
   assert.equal(first.statusCode, 200)
   assert.equal(JSON.parse(first.body).selfExecCheck, 'enforce')
-  assert.equal(JSON.parse(first.body).selfExecReadRun, 'audit')
+  assert.equal(JSON.parse(first.body).selfExecReadRun, 'enforce')
 
-  h.runtime.patchConfig({ selfExecCheck: 'off', selfExecReadRun: 'enforce' })
+  h.runtime.patchConfig({ selfExecCheck: 'off', selfExecReadRun: 'audit' })
   const second = makeResponse()
   await route.handler(makeRequest({ url: '/dsh-leader/api/state' }), second)
   assert.equal(JSON.parse(second.body).selfExecCheck, 'off')
-  assert.equal(JSON.parse(second.body).selfExecReadRun, 'enforce')
+  assert.equal(JSON.parse(second.body).selfExecReadRun, 'audit')
+})
+
+test('classifyMutation：fs 的点号 / 方括号 / promises 写方法都命中（F2）', () => {
+  const code = (body) => classifyMutation('run_code', { code: body })
+  for (const [name, body] of [
+    ['fs.writeFile', "fs.writeFile('a.js', 'x')"],
+    ['fs[writeFile]', "fs['writeFile']('a.js', 'x')"],
+    ['fs["writeFile"]', 'fs["writeFile"]("a.js", "x")'],
+    ['fs.promises.writeFile', "fs.promises.writeFile('a.js', 'x')"],
+    ['fs.promises.rm', "fs.promises.rm('a.js')"],
+    ['fs.rm', "fs.rm('a.js')"],
+    ['fs.cp', "fs.cp('a', 'b')"],
+    ['fs.unlink', "fs.unlink('a.js')"],
+    ['fs.mkdir', "fs.mkdir('out')"],
+    ['fs.rename', "fs.rename('a', 'b')"],
+    ['fs.copyFile', "fs.copyFile('a', 'b')"],
+    ['fs.truncate', "fs.truncate('a')"],
+    ['fs.createWriteStream', "fs.createWriteStream('a')"],
+    ['fs.appendFile', "fs.appendFile('a', 'x')"],
+    ['fs.symlink', "fs.symlink('a', 'b')"],
+    ['fs.chmod', "fs.chmod('a', 0o644)"],
+  ]) {
+    const result = code(body)
+    assert.equal(result?.mutating, true, name)
+    assert.equal(result.reason, 'code-write', name)
+  }
+
+  // 动态方法名（方括号里是变量）按变更类调用处理，路径从第一个实参取
+  const dynamic = code("const m = 'write' + 'File'; fs[m]('a.js', 'x')")
+  assert.equal(dynamic.mutating, true)
+  assert.deepEqual(dynamic.paths, ['a.js'])
+
+  // 只读方法不误报
+  assert.equal(code("fs.readFileSync('a.js')"), null)
+  assert.equal(code("fs['readFile']('a.js')"), null)
+  assert.equal(code("fs.promises.readFile('a.js')"), null)
+
+  // 低层 open 只有带写模式才算（读模式不判）
+  assert.equal(code("fs.open('a.txt', 'w')").mutating, true)
+  assert.equal(code("fs.open('a.txt', 'r')"), null)
+})
+
+test('classifyMutation：shell 包装器先解包载荷再跑同一套分析（F2）', () => {
+  const shell = (command) => classifyMutation('ops_bash', { command })
+
+  const pwsh = shell('pwsh -Command "Set-Content -Path a.txt -Value x"')
+  assert.equal(pwsh.mutating, true)
+  assert.deepEqual(pwsh.paths, ['a.txt'])
+
+  assert.deepEqual(shell("bash -c 'echo x > f'").paths, ['f'])
+  assert.deepEqual(shell('cmd /c "echo x > f"').paths, ['f'])
+  assert.deepEqual(shell("sh -c 'rm -rf x'").paths, ['x'])
+  assert.deepEqual(shell("bash -lc 'rm x'").paths, ['x'])
+  assert.deepEqual(shell('sudo rm -rf /tmp/x').paths, ['/tmp/x'])
+  assert.deepEqual(shell('env FOO=1 rm x').paths, ['x'])
+  assert.deepEqual(shell('xargs rm x').paths, ['x'])
+
+  const nodePayload = "require('fs').writeFileSync('x', 'y')"
+  assert.deepEqual(shell('node -e "' + nodePayload + '"').paths, ['x'])
+  const pyPayload = "open('x', 'w').write('1')"
+  assert.deepEqual(shell('python -c "' + pyPayload + '"').paths, ['x'])
+
+  // git 全局选项 -C 之后才取子命令；路径解析不出按未知路径计
+  const git = shell('git -C /g/repo checkout -- f')
+  assert.equal(git.mutating, true)
+  assert.deepEqual(git.paths, [])
+
+  // PowerShell Copy/Move 取目的地，不取源
+  assert.deepEqual(shell('Copy-Item a.txt b.txt').paths, ['b.txt'])
+  assert.deepEqual(shell('Copy-Item -Path a.txt -Destination b.txt').paths, ['b.txt'])
+
+  // 包装器里的载荷是只读命令时不误报
+  assert.equal(shell("bash -c 'npm test'"), null)
+  assert.equal(shell('node -e "console.log(1)"'), null)
+  assert.equal(shell('pwsh -Command "Get-ChildItem"'), null)
+})
+
+test('classifyMutation：注释 / 字符串 / 引号段不误报（F3）', () => {
+  const code = (body) => classifyMutation('run_code', { code: body })
+  assert.equal(code('// fs.writeFileSync("x", "y")\nconsole.log(1)'), null)
+  assert.equal(code('/* fs.writeFileSync("x") */\nconsole.log(1)'), null)
+  assert.equal(code('# fs.writeFileSync("x")\nprint(1)'), null)
+  assert.equal(code("const s = 'call fs.writeFileSync(1)'"), null)
+  assert.equal(code('const note = "use fs.writeFileSync(path, data)"'), null)
+
+  const shell = (command) => classifyMutation('ops_bash', { command })
+  assert.equal(shell('echo "a; rm -rf x"'), null)
+  assert.equal(shell("echo 'fs.writeFileSync(1)'"), null)
+  // 注释里的重定向 / 写命令不算（shell 注释在整条命令上遮蔽）
+  assert.equal(shell('npm test # > out.txt'), null)
+  assert.equal(shell('npm test # rm -rf x'), null)
+  assert.deepEqual(shell('rm -rf x # clean').paths, ['x'])
+  // heredoc 正文是数据：正文里的 > 与 rm 不算写盘
+  const heredoc = ["cat > notes/a.txt <<'EOF'", 'const bigger = a > 1', 'rm -rf not-a-path', 'EOF', 'echo done'].join('\n')
+  assert.deepEqual(shell(heredoc).paths, ['notes/a.txt'])
+  assert.equal(shell(["cat <<'EOF'", 'rm -rf x', 'EOF'].join('\n')), null)
+
+  // write 参数只认 true / 非空字符串 / 非空数组 / 非空对象
+  const probe = (value) => classifyMutation('custom_tool', { write: value })
+  for (const empty of ['', 0, false, [], {}]) {
+    assert.equal(probe(empty), null, JSON.stringify(empty))
+  }
+  for (const filled of [true, 'x', ['a'], { a: 1 }]) {
+    assert.equal(probe(filled).mutating, true, JSON.stringify(filled))
+  }
+
+  // 模板字符串带插值：宁可按未知路径，也不编造假路径；纯静态模板仍取得到
+  const bt = String.fromCharCode(96)
+  const dynamicPath = code('fs.writeFileSync(' + bt + 'notes/' + '$' + '{name}.txt' + bt + ', x)')
+  assert.equal(dynamicPath.mutating, true)
+  assert.deepEqual(dynamicPath.paths, [])
+  const staticPath = code('fs.writeFileSync(' + bt + 'notes/a.txt' + bt + ', x)')
+  assert.deepEqual(staticPath.paths, ['notes/a.txt'])
+})
+
+test('normalizeMutationPath：保大小写 / 不猜 cwd / 不吞越界两点段（F4）', () => {
+  const path = (value) => classifyMutation('write', { file_path: value }).paths[0]
+  assert.equal(path('../x.js'), '../x.js')
+  assert.equal(path('x.js'), 'x.js')
+  assert.notEqual(path('../x.js'), path('x.js'))
+  assert.equal(path('src/../../x.js'), '../x.js')
+
+  // 绝对路径与相对路径各算一条（取不到 cwd 时不猜）
+  assert.equal(path('G:/repo/src/a.js'), 'G:/repo/src/a.js')
+  assert.equal(path('src/a.js'), 'src/a.js')
+  assert.notEqual(path('G:/repo/src/a.js'), path('src/a.js'))
+
+  // 跨盘符、大小写都不合并
+  assert.equal(path('C:/a.js'), 'C:/a.js')
+  assert.equal(path('D:/a.js'), 'D:/a.js')
+  assert.notEqual(path('C:/a.js'), path('D:/a.js'))
+  assert.notEqual(path('A.js'), path('a.js'))
+
+  // 同一文件的不同写法仍然收敛
+  assert.equal(path('G:\\repo\\src\\a.js'), 'G:/repo/src/a.js')
+  assert.equal(path('./x.js'), 'x.js')
+  assert.equal(path('src/./b/../a.js'), 'src/a.js')
+})
+
+test('enforce：../x.js 与 x.js、绝对与相对按不同路径累计（F4）', async (t) => {
+  const first = harness(t, { selfExecCheck: 'enforce' })
+  const firstGate = gate(first)
+  assert.deepEqual(await firstGate(writeExec('../x.js'), allowNext), { kind: 'allow' })
+  const denied = await firstGate(writeExec('x.js'), allowNext)
+  assert.equal(denied.kind, 'deny')
+  // 被拒调用不落账，但事件里的 distinctPaths 证明两条路径是分开计的
+  const rows = selfEvents(first)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].distinctPaths, 2)
+
+  const second = harness(t, { selfExecCheck: 'enforce' })
+  const secondGate = gate(second)
+  assert.deepEqual(await secondGate(writeExec('src/a.js'), allowNext), { kind: 'allow' })
+  assert.equal((await secondGate(writeExec('G:/repo/src/a.js'), allowNext)).kind, 'deny')
+
+  const third = harness(t, { selfExecCheck: 'audit' })
+  const thirdGate = gate(third)
+  assert.deepEqual(await thirdGate(writeExec('A.js'), allowNext), { kind: 'allow' })
+  assert.deepEqual(await thirdGate(writeExec('a.js'), allowNext), { kind: 'allow' })
+  assert.equal(third.runtime.selfExecStats('root-1').distinctPaths, 2)
+})
+
+test('模板字符串路径：一次调用最多折算 1 条未知路径（F3）', async (t) => {
+  const h = harness(t, { selfExecCheck: 'audit' })
+  const g = gate(h)
+  const bt = String.fromCharCode(96)
+  const program = 'fs.writeFileSync(' + bt + 'out/' + '$' + '{name}.txt' + bt + ', 1); '
+    + 'fs.writeFileSync(' + bt + 'out/' + '$' + '{name}.txt' + bt + ', 2)'
+
+  assert.deepEqual(await g(rootExec('run_code', { code: program }), allowNext), { kind: 'allow' })
+  assert.equal(h.runtime.selfExecStats('root-1').distinctPaths, 1)
+
+  // 另一次调用仍按 1 条新增未知路径计（无法静态判断是不是同一文件）
+  assert.deepEqual(await g(rootExec('run_code', { code: program }), allowNext), { kind: 'allow' })
+  assert.equal(h.runtime.selfExecStats('root-1').distinctPaths, 2)
+})
+
+test('enforce：注释 / 字符串里的 fs 调用不累计路径（F3）', async (t) => {
+  const h = harness(t, { selfExecCheck: 'enforce' })
+  const g = gate(h)
+  const benign = '// fs.writeFileSync("x", "y")\nconsole.log(1)'
+  for (let i = 0; i < 3; i += 1) {
+    assert.deepEqual(await g(rootExec('run_code', { code: benign }), allowNext), { kind: 'allow' })
+  }
+  assert.equal(h.runtime.selfExecStats('root-1').distinctPaths, 0)
+  assert.equal(selfEvents(h).length, 0)
+})
+
+test('默认 selfExecReadRun=enforce：第 3 次连续读/跑被拒，派活后放行（0.3 硬闸门不下放）', async (t) => {
+  const h = harness(t)
+  const g = gate(h)
+  assert.equal(h.runtime.config.selfExecReadRun, 'enforce')
+
+  assert.deepEqual(await g(readExec('a.js'), allowNext), { kind: 'allow' })
+  assert.deepEqual(await g(readExec('b.js'), allowNext), { kind: 'allow' })
+  const denied = await g(readExec('c.js'), allowNext)
+  assert.equal(denied.kind, 'deny')
+  assert.match(denied.reason, /连续自己读\+跑命令 ≥3 次/)
+  assert.equal(h.runtime.stats().deniedCount, 1)
+
+  // 派活后解除：同一根会话再读不再拦
+  const onStart = h.handlers.get('subagent/start')
+  onStart({ runId: 'run-1', id: 'child-1', parentSessionId: 'root-1' })
+  assert.deepEqual(await g(readExec('d.js'), allowNext), { kind: 'allow' })
+  assert.deepEqual(await g(readExec('e.js'), allowNext), { kind: 'allow' })
+  assert.equal(h.runtime.stats().deniedCount, 1)
 })

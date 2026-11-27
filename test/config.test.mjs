@@ -14,7 +14,7 @@ test('默认值与 PLAN §4.1 表格一致', () => {
     routeGate: 'audit',
     routeModelCheck: 'audit',
     selfExecCheck: 'enforce',
-    selfExecReadRun: 'audit',
+    selfExecReadRun: 'enforce',
     dispatchModel: null,
     dispatchEffort: null,
     dispatchModelRequired: 'off',
@@ -22,9 +22,10 @@ test('默认值与 PLAN §4.1 表格一致', () => {
     sliceGroupSize: 5,
     maxActiveSubagents: 8,
     routeHeaderRequired: true,
-    archiveOnComplete: false,
+    archiveOnComplete: true,
     reuseWindowMinutes: 15,
     teamArchiveOnRetire: false,
+    teamNotice: 'auto',
     watchdog: { enabled: true, silentMinutes: 10 },
     auditLogMaxMB: 5,
   })
@@ -69,6 +70,7 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     archiveOnComplete: true,
     reuseWindowMinutes: 0,
     teamArchiveOnRetire: true,
+    teamNotice: 'auto',
     watchdog: { enabled: false, silentMinutes: 0 },
     auditLogMaxMB: 0.25,
   })
@@ -126,7 +128,7 @@ test('布尔项只认真布尔，字符串/数字不猜', () => {
   assert.equal(normalizeConfig({ enabled: false }).enabled, false)
   assert.equal(normalizeConfig({ parallelFirst: 'yes' }).parallelFirst, false)
   assert.equal(normalizeConfig({ routeHeaderRequired: 0 }).routeHeaderRequired, true)
-  assert.equal(normalizeConfig({ archiveOnComplete: 'true' }).archiveOnComplete, false)
+  assert.equal(normalizeConfig({ archiveOnComplete: 'true' }).archiveOnComplete, true)
   assert.equal(normalizeConfig({ teamArchiveOnRetire: 1 }).teamArchiveOnRetire, false)
 })
 

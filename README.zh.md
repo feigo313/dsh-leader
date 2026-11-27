@@ -38,7 +38,7 @@
 - **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不解析。
 - **模型 / effort 对账**：`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
 - **切片登记**：会话级 scope 表；同一产物路径只允许一个 owner（按声明判定）。公共文件（README / package.json / index.js / 锁文件）默认单 owner。`enforce` 下后到的冲突调用被整次拒绝，已派出的不撤销。
-- **生命周期**：`subagent/end` 记 runId / 子会话 id / 父会话 id / stopReason / 耗时；默认**不自动归档**。`/leader close <agent>` 显式调 `workspaceRegistry.archiveSession(childId, {stopActivity:true})`（活跃 / 未知会话错误分开提示）；`archiveOnComplete=true` 时按 `reuseWindowMinutes` 计时归档（计时器 `unref`，进程可退出）。另两个归档时机：`session/disposed`（会话关闭）归档该会话已跟踪的直接子代理；`teamArchiveOnRetire=true` 时在 `agent_teams_remove_member` 成功后，用参数 / 结果 / `team/member` 映射解析 session id 归档，解析不到记 `degraded` 跳过。
+- **生命周期**：`subagent/end` 记 runId / 子会话 id / 父会话 id / stopReason / 耗时；默认**自动归档**：完成的子代理在 `reuseWindowMinutes` 后归档，窗口内仍可复用，窗口外清出名单。`/leader close <agent>` 显式调 `workspaceRegistry.archiveSession(childId, {stopActivity:true})`（活跃 / 未知会话错误分开提示）；`archiveOnComplete=true` 时按 `reuseWindowMinutes` 计时归档（计时器 `unref`，进程可退出）。另两个归档时机：`session/disposed`（会话关闭）归档该会话已跟踪的直接子代理；`teamArchiveOnRetire=true` 时在 `agent_teams_remove_member` 成功后，用参数 / 结果 / `team/member` 映射解析 session id 归档，解析不到记 `degraded` 跳过。
 - **watchdog**：按 `watchdog.silentMinutes` 自维护 `unref` 计时器；有活跃子代理且长时间无活动时记审计并计数，绝不阻塞。没有可确认的「安全注入提醒」API，因此只记账，不注入提醒。
 - **fail-open**：任何异常只记录不抛；`apply` 自身失败也不会让宿主加载失败。
 
@@ -47,7 +47,7 @@
 同一个 `pre-execute` hook 还负责发现「主代理没派活、自己把实现做了」。判断口径是「本会话有没有派出过子代理」，不看正文怎么写。
 
 - **作用范围**：只对根会话、合同已开启、且本会话尚未派出过子代理时生效；派出第一个子代理后，本会话不再干预。
-- **档位**：两条独立线——`selfExecCheck`（`off` / `audit` / `enforce`，默认 `enforce`）只管变更类调用；`selfExecReadRun`（`off` / `audit` / `enforce`，默认 `audit`）只管连续读/跑。
+- **档位**：两条独立线——`selfExecCheck`（`off` / `audit` / `enforce`，默认 `enforce`）只管变更类调用；`selfExecReadRun`（`off` / `audit` / `enforce`，默认 `enforce`）只管连续读/跑。
 - **变更类记账**：写工具、带 `file_path` / `path` 或 `write` 参数的调用、shell 里的明显写盘命令（重定向、`tee`、`sed -i`、`dd of=`、git 写子命令、PowerShell 写 cmdlet），以及 `run_code` / `code` / `python` 里调用 fs 写盘 API 的代码（`fs.writeFile`、`writeFileSync`、`appendFile`、`rename`、`copyFile`、`unlink`、`mkdir`、`createWriteStream`、Python `open(..., 'w')`、`write_text`、`shutil.copy`、`os.remove`）。按「不同路径」在会话内累计，同一文件反复改只算 1 条；解析不出路径的变更类调用按「一次调用 = 一条未知路径」折算。
 - **连续读跑记账**：连续的「读本地文件 / 跑命令」调用会累计成一条 streak，其他工具调用会把它清零。
 - **触线**：第 2 条不同路径，或连续第 3 次读 / 跑调用。
@@ -56,7 +56,7 @@
 
 ## 设置页与 HTTP API
 
-设置页注册在宿主 `settings.section`，标题「Leader 合同」，文案随 DSH 界面语言中英自适应。刻意做短，只有四块：一行状态摘要、总开关、子代理默认模型与思考等级（接管；默认「不接管」）、合同文本预览 / 编辑 / 恢复出厂。其余旋钮（路由门禁、模型核对、自我执行档位、并行优先、复用窗口、切片组、watchdog、容量）不渲染——它们不是日常选项，只走 `$DSH_HOME/dsh-leader/config.json` 与 HTTP API。
+设置页注册在宿主 `settings.section`，标题「Leader 合同」，文案随 DSH 界面语言中英自适应。刻意做短，只有三块：一行状态摘要、总开关、子代理默认模型与思考等级。合同文本不在界面展示，只走文件层。其余旋钮（路由门禁、模型核对、自我执行档位、并行优先、复用窗口、切片组、watchdog、容量）不渲染——它们不是日常选项，只走 `$DSH_HOME/dsh-leader/config.json` 与 HTTP API。
 
 宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）：
 
@@ -90,7 +90,7 @@
 | `routeGate` | `audit` | `off` / `audit` / `enforce`：只校验 prompt 头存在与切片冲突 |
 | `routeModelCheck` | `audit` | `off` / `audit` / `enforce`：核对 `[ROUTE]` 的 `model=` / `effort=` 声明与实际派发参数 |
 | `selfExecCheck` | `enforce` | `off` / `audit` / `enforce`：主代理派活前自己的变更类调用（第 2 个不同路径在 enforce 下直接拒） |
-| `selfExecReadRun` | `audit` | `off` / `audit` / `enforce`：连续读/跑调用（阈值 3）；默认 audit，因为 leader 验收必须能读 |
+| `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`：连续读/跑调用（阈值 3）；默认 audit，因为 leader 验收必须能读 |
 | `dispatchModel` | `null` | 子代理默认模型；设置后合同要求每次 `[ROUTE]` 声明它 |
 | `dispatchEffort` | `null` | 子代理默认思考等级（`low`/`medium`/`high`/`xhigh`/`none`） |
 | `dispatchModelRequired` | `off` | `off` / `audit` / `enforce`：派活未按默认模型/等级声明时的处理 |
@@ -98,7 +98,7 @@
 | `sliceGroupSize` | `5` | 每组切片数（容量计算） |
 | `maxActiveSubagents` | `8` | 宿主硬上限镜像，用于容量展示 |
 | `routeHeaderRequired` | `true` | 合同要求每次派活带 `[ROUTE]`；门禁始终解析，此键不改变判定 |
-| `archiveOnComplete` | `false` | 默认不自动归档 |
+| `archiveOnComplete` | `true` | 完成后按复用窗口自动归档（可逆） |
 | `reuseWindowMinutes` | `15` | 仅 `archiveOnComplete=true` 时生效 |
 | `teamArchiveOnRetire` | `false` | 团队退役后归档（监听 `agent_teams_remove_member`；id 解析不到则跳过） |
 | `watchdog.enabled` | `true` | 事件监听（0 token） |
@@ -117,7 +117,7 @@
 
 - `status`：人读摘要 + 末行机器可读 JSON：
 
-        {"enabled":true,"source":"default","lines":73,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+        {"enabled":true,"source":"default","lines":75,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
   `source` 为 `override`（会话级覆盖或运行期全局覆盖）或 `default`（配置值）。
 - `show`：打印当前生效的合同文本。

@@ -3,3 +3,6 @@ node_modules/
 asar_index.pkl
 *.tmp
 asgrep.py
+
+# local diagnostics
+.tmp-*.png

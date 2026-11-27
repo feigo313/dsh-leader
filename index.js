@@ -13,6 +13,10 @@
  *    在合同末尾追加接管段，dispatchModelRequired 决定 [ROUTE] 缺声明/写错时记账还是拒。
  * 4. 宿主 HTTP API（beta2）：/dsh-leader/api/* 提供状态、运行期配置、协议文本、会话开关；
  *    webServer 缺失时只跳过并记 degraded，不影响其余通道。
+ * 5. 团队开关提醒（docs/TEAM-FALLBACK.md）：systemPrompt 注入时用 agentTeams.isEnabled(agent)
+ *    现场读宿主「启用智能体团队协作」开关——关着就在合同末尾追加 1 行英文提示，开着逐字不变；
+ *    读不到服务时退到本步骤工具可见性，再读不到就追加静态回退句。pre-execute 命中 agent_teams_*
+ *    且开关确认为关时记一条 team-unavailable（不 deny：工具本就可见）。
  *
  * 配置优先级（PLAN §4.1）：$DSH_HOME/dsh-leader/config.json（UI 写入，热读）
  *  > cordis apply 传入的 config > DEFAULT_CONFIG；section 与 pre-execute 都读实时值。
@@ -20,7 +24,7 @@
  * 红线：任何异常只记录（$DSH_HOME/dsh-leader/audit.jsonl 的 event:"degraded"）不抛；
  * apply 自身不得让宿主加载失败；软拒不等于物理限制。
  */
-import { readFileSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,10 +37,15 @@ import { parseDispatchHeader } from './lib/route.js'
 import {
   appendDispatchDefaults,
   dispatchDeclarationIssues,
-  dispatchDefaultsDenyReason,
   resolveDispatchDefaults,
 } from './lib/dispatch-defaults.js'
 import { SELF_EXEC_EVENT, createSelfExecTracker } from './lib/self-exec.js'
+import {
+  appendTeamNotice,
+  isTeamToolName,
+  probeTeamAvailability,
+  resolveTeamService,
+} from './lib/team-availability.js'
 import { createScopeRegistry, normalizeScope, overlaps, PUBLIC_FILES } from './lib/slices.js'
 import { planWaves } from './lib/capacity.js'
 
@@ -49,6 +58,9 @@ export const COMMAND_NAME = 'leader'
 
 /** 三个派活工具：只有它们的 prompt 参数参与 [ROUTE] 门禁（PLAN §4.3）。 */
 export const DISPATCH_TOOLS = Object.freeze(['subagent', 'subagent_fork', 'subagent_omp'])
+
+/** 工具签名里带 provider/model/reasoning_effort 的派活工具（实际参数只能核对这些）。 */
+export const MODEL_ARG_TOOLS = Object.freeze(['subagent'])
 
 /** 派活合同引用（deny reason 里指回合同）。 */
 export const ROUTE_CONTRACT_REF = 'docs/PLAN-v0.2.md §4.3'
@@ -183,6 +195,7 @@ const DEFAULT_SESSION_KEY = '(default)'
 const PUBLIC_FILE_SET = new Set(PUBLIC_FILES.map((file) => normalizeScope(file)))
 const MAX_TRACKED_RUNS = 50
 const MAX_TEAM_MEMBERS = 200
+const MAX_TEAM_NOTES = 200
 const MAX_TIMER_MS = 2_147_483_647
 
 function sessionKeyOf(sessionId) {
@@ -403,12 +416,19 @@ export function createLeaderRuntime(options = {}) {
     runs: new Map(),
     lastSliceCount: new Map(),
     teamMembers: new Map(),
+    teamNotes: new Set(),
     workspaceRegistry: null,
     timers: new Set(),
     disposed: false,
+    startupScanDone: false,
+    startupScan: null,
   }
 
+  // 插件加载即恢复上次进程落盘的子代理台账（空闲归档的输入）。
+  loadPersistedRuns()
+
   let audit = null
+  let teamServiceRef = null
   let sessionStore = null
   let sessionStoreOk = false
   let auditMaxMB = cfg().auditLogMaxMB
@@ -523,6 +543,74 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
+  /**
+   * agentTeams 服务：优先用注入值（测试/宿主显式给），否则从 cordis 上下文实时取。
+   * 不强依赖 inject —— 宿主没装 agent-team 插件时取到 null，探测自动退到工具可见性。
+   */
+  function teamService() {
+    try {
+      const injected = options.teamService
+      if (injected && typeof injected.isEnabled === 'function') return injected
+    } catch {
+      // 读注入值失败按「没有服务」处理
+    }
+    // inject(['agentTeams']) 命中时缓存下来的实例优先（最可靠的一条路）。
+    if (teamServiceRef) return teamServiceRef
+    return resolveTeamService(options.ctx)
+  }
+
+  /** 缓存 inject(['agentTeams']) 拿到的实例；形状不对就当没有。 */
+  function setTeamService(service) {
+    teamServiceRef = service && typeof service.isEnabled === 'function' ? service : null
+  }
+
+  /**
+   * 探测一次团队开关状态；teamNotice=off 时直接跳过（不探测、不注入）。
+   * 一切异常收敛成 unknown（注入静态回退句），绝不抛进拼装链路。
+   * @param {unknown} context systemPrompt 的 AssembleContext，或 pre-execute 的 exec。
+   * @returns {{ state: string, source: string }}
+   */
+  function teamProbe(context) {
+    try {
+      if (cfg().teamNotice === 'off') return { state: 'skipped', source: 'config' }
+      return probeTeamAvailability({ context, service: teamService() })
+    } catch (error) {
+      degrade('team-availability', error)
+      return { state: 'unknown', source: 'error' }
+    }
+  }
+
+  /**
+   * 第三方团队工具不看官方开关（@nanmicoder/dsh-agent-teams 无条件注册），
+   * 所以命中 agent_teams_* 且开关确认为关时记一条审计 —— 不 deny：工具本来就可见。
+   * 每个「会话 × 工具」只记一次，避免刷日志。
+   */
+  function noteTeamToolUse(exec, tool, sessionId) {
+    try {
+      if (cfg().teamNotice === 'off' || !isTeamToolName(tool)) return
+      if (!effectiveEnabled(sessionId)) return
+      const probe = teamProbe(exec)
+      if (probe.state !== 'off') return
+      const key = sessionKeyOf(sessionId) + '\u0000' + tool
+      if (state.teamNotes.has(key)) return
+      state.teamNotes.add(key)
+      if (state.teamNotes.size > MAX_TEAM_NOTES) {
+        const oldest = state.teamNotes.values().next()
+        if (!oldest.done) state.teamNotes.delete(oldest.value)
+      }
+      record({
+        event: 'team-unavailable',
+        tool,
+        session: sessionId,
+        state: probe.state,
+        source: probe.source,
+        denied: false,
+      })
+    } catch (error) {
+      degrade('team-unavailable', error)
+    }
+  }
+
   /** 注入文本函数：异常一律返回空串，绝不让回合失败。 */
   function text(context) {
     try {
@@ -531,7 +619,9 @@ export function createLeaderRuntime(options = {}) {
       const sessionId = getSessionId(context)
       if (!effectiveEnabled(sessionId)) return ''
       // 0.3：未接管默认模型时原样返回合同（逐字不变）；接管后才在末尾追加接管段。
-      return appendDispatchDefaults(protocolText(), cfg())
+      const base = appendDispatchDefaults(protocolText(), cfg())
+      // 团队开关提醒：宿主开关关着就追加 1 行提示；开着时逐字不变（teamNotice=off 等于升级前）。
+      return appendTeamNotice(base, teamProbe(context), cfg())
     } catch {
       return ''
     }
@@ -697,11 +787,125 @@ export function createLeaderRuntime(options = {}) {
     state.timers.add(timer)
   }
 
+  /** 跟踪台账落盘路径（插件加载时扫描空闲子代理用）。 */
+  function runsFilePath() {
+    return join(dshHome(), 'dsh-leader', 'runs.json')
+  }
+
+  /** best-effort 落盘：只写带 session id 的记录；失败只 degraded，不抛。 */
+  function persistRuns() {
+    try {
+      const rows = []
+      for (const run of state.runs.values()) {
+        const id = asString(run.id)
+        if (!id) continue
+        const lastActiveAt = Number.isFinite(run.endedAt) ? run.endedAt : run.startedAt
+        rows.push({
+          id,
+          runId: run.runId ?? null,
+          parentSessionId: run.parentSessionId ?? null,
+          lastActiveAt: Number.isFinite(lastActiveAt) ? lastActiveAt : clock(),
+        })
+      }
+      const file = runsFilePath()
+      mkdirSync(dirname(file), { recursive: true })
+      const tmp = file + '.' + process.pid + '.tmp'
+      writeFileSync(tmp, JSON.stringify({ version: 1, runs: rows.slice(-MAX_TRACKED_RUNS) }) + '\n', 'utf8')
+      renameSync(tmp, file)
+    } catch (error) {
+      degrade('runs-persist', error)
+    }
+  }
+
+  /** 读取上次落盘台账（坏 JSON / 坏形状当空）；缺 id 的记录也保留，供扫描时记 degraded。 */
+  function loadPersistedRuns() {
+    try {
+      const parsed = JSON.parse(readFileSync(runsFilePath(), 'utf8'))
+      const rows = Array.isArray(parsed?.runs) ? parsed.runs : []
+      for (let index = 0; index < rows.length; index += 1) {
+        const row = rows[index]
+        if (!isPlainObject(row)) continue
+        const id = asString(row.id)
+        const lastActiveAt = Number.isFinite(row.lastActiveAt) ? row.lastActiveAt : null
+        const key = 'persisted:' + (id ?? 'unknown:' + index)
+        if (state.runs.has(key)) continue
+        state.runs.set(key, {
+          runId: key,
+          id,
+          parentSessionId: asString(row.parentSessionId),
+          provider: null,
+          startedAt: lastActiveAt ?? clock(),
+          endedAt: lastActiveAt ?? clock(),
+          stopReason: 'persisted',
+          durationMs: null,
+          persisted: true,
+        })
+      }
+    } catch {
+      // 无台账 / 坏 JSON：按首次启动处理
+    }
+  }
+
+  /**
+   * 归档空闲子代理（窗口 = reuseWindowMinutes）。
+   * - 只处理已结束（endedAt 非空）且最后活跃时间超过窗口的记录；运行中的不碰。
+   * - 解析不到 session id 记 degraded 跳过，绝不猜。
+   * - options.persistedOnly：启动扫描只处理上次进程落盘的条目，避免和本次进程的自动归档重复。
+   * @returns {Promise<{ archived: number, failed: number, unresolved: number }>}
+   */
+  async function archiveIdle(trigger, options = {}) {
+    const persistedOnly = options.persistedOnly === true
+    const result = { archived: 0, failed: 0, unresolved: 0 }
+    try {
+      const config = cfg()
+      const minutes = Number(config.reuseWindowMinutes)
+      const windowMs = Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0
+      const now = clock()
+      const targets = []
+      for (const run of [...state.runs.values()]) {
+        if (persistedOnly && run.persisted !== true) continue
+        if (run.endedAt === null || !Number.isFinite(run.endedAt)) continue
+        if (now - run.endedAt < windowMs) continue
+        if (!asString(run.id)) {
+          result.unresolved += 1
+          degrade('archive-idle-unresolved', new Error('缺少可解析的子代理 session id，已跳过归档'), {
+            trigger: trigger ?? 'idle',
+            runId: run.runId ?? null,
+          })
+          continue
+        }
+        targets.push({ id: run.id })
+      }
+      for (const target of targets) {
+        const archived = await archiveChild(target.id, trigger ?? 'idle')
+        if (!archived.ok) {
+          result.failed += 1
+          continue
+        }
+        result.archived += 1
+        for (const [key, run] of [...state.runs]) {
+          if (run.id === target.id && run.endedAt !== null) state.runs.delete(key)
+        }
+      }
+      persistRuns()
+    } catch (error) {
+      degrade('archive-idle', error, { trigger: trigger ?? 'idle' })
+    }
+    return result
+  }
+
   function onSubagentStart(info) {
     touch()
     try {
       if (!isPlainObject(info)) return
       const runId = asString(info.runId) ?? 'anonymous-' + (state.runs.size + 1)
+      // 同一个 session id 再次出现：丢掉上次进程的 persisted 记录，避免重复归档。
+      const childSessionId = asString(info.id)
+      if (childSessionId) {
+        for (const [key, run] of [...state.runs]) {
+          if (run.persisted && run.id === childSessionId) state.runs.delete(key)
+        }
+      }
       markDispatched(asString(info.parentSessionId))
       state.activeCount += 1
       state.runs.set(runId, {
@@ -727,6 +931,7 @@ export function createLeaderRuntime(options = {}) {
         parentSessionId: asString(info.parentSessionId),
         provider: asString(info.provider),
       })
+      persistRuns()
     } catch (error) {
       degrade('subagent-start', error)
     }
@@ -760,6 +965,7 @@ export function createLeaderRuntime(options = {}) {
         archived: false,
       })
       if (childId) scheduleArchive(childId, runId)
+      persistRuns()
     } catch (error) {
       degrade('subagent-end', error)
     }
@@ -1127,6 +1333,8 @@ export function createLeaderRuntime(options = {}) {
       if (!tool) return await passThrough()
 
       const sessionId = getSessionId(exec)
+      // 团队开关提醒：团队工具命中且开关确认为关 → 记一条 team-unavailable（只记账，不拦）。
+      if (isTeamToolName(tool)) noteTeamToolUse(exec, tool, sessionId)
       // 非派活工具先过「主代理自我执行」检测；派活本身不是变更类调用，不会被它卡住。
       if (!DISPATCH_TOOLS.includes(tool)) {
         const denied = selfExecGate(exec, tool, sessionId)
@@ -1169,7 +1377,10 @@ export function createLeaderRuntime(options = {}) {
           }
         }
         // [ROUTE] 整个缺失时，默认模型接管仍按「声明全缺」处理。
-        const missing = defaultsMode === 'off' ? [] : dispatchDeclarationIssues(null, liveCfg)
+        const missing = defaultsMode === 'off' ? [] : [
+          ...dispatchDeclarationIssues(null, liveCfg),
+          ...actualDispatchIssues(null, args, liveCfg, tool),
+        ]
         if (missing.length > 0) {
           const denied = defaultsMode === 'enforce'
           if (denied) state.deniedCount += 1
@@ -1183,8 +1394,10 @@ export function createLeaderRuntime(options = {}) {
             denied,
             dispatchDefaults: dispatchDefaultsPayload(liveCfg, missing),
           })
-          if (denied) return { kind: 'deny', reason: dispatchDefaultsDenyReason(missing, liveCfg) }
+          if (denied) return { kind: 'deny', reason: dispatchEnforcementReason(missing, liveCfg) }
         }
+        // F5：只要派活被放行（哪怕 [ROUTE] 没解析成功），都算「已派活」，解除 self-exec 判定。
+        markDispatched(sessionId)
         return await passThrough()
       }
 
@@ -1215,7 +1428,10 @@ export function createLeaderRuntime(options = {}) {
       // 0.3：默认模型接管对账——[ROUTE] 必须按 dispatchModel / dispatchEffort 写。
       const defaultsIssues = defaultsMode === 'off'
         ? []
-        : dispatchDeclarationIssues(parsed.route, liveCfg)
+        : [
+          ...dispatchDeclarationIssues(parsed.route, liveCfg),
+          ...actualDispatchIssues(parsed.route, args, liveCfg, tool),
+        ]
       if (defaultsMode === 'enforce' && defaultsIssues.length > 0) {
         state.deniedCount += 1
         record({
@@ -1230,7 +1446,7 @@ export function createLeaderRuntime(options = {}) {
           sliceCount: parsed.slices.length,
           dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues),
         })
-        return { kind: 'deny', reason: dispatchDefaultsDenyReason(defaultsIssues, liveCfg) }
+        return { kind: 'deny', reason: dispatchEnforcementReason(defaultsIssues, liveCfg) }
       }
 
       // routeGate=off 但接管仍在查（audit）：只记账，不参与切片登记/冲突判定。
@@ -1359,7 +1575,16 @@ export function createLeaderRuntime(options = {}) {
             + (applied.scoped ? '' : ' 未取得 session id 或会话状态不可写，已退回全局开关。'))
         }
         case 'close': {
-          if (!arg) return failure('用法：/leader close <agent>（子代理 session id 或 runId）')
+          // 无参数 / --idle / idle：归档所有超过复用窗口的空闲子代理，用户不必记名字。
+          const closeArg = arg.trim().toLowerCase()
+          if (closeArg === '' || closeArg === '--idle' || closeArg === 'idle') {
+            const idle = await archiveIdle('command-idle')
+            return success('已归档空闲子代理 ' + idle.archived + ' 个（窗口 '
+              + cfg().reuseWindowMinutes + ' 分钟）'
+              + (idle.failed > 0 ? '；失败 ' + idle.failed + ' 个（详见 degraded）' : '')
+              + (idle.unresolved > 0 ? '；' + idle.unresolved + ' 个缺 session id 已跳过' : '')
+              + '。')
+          }
           const target = resolveAgentTarget(arg)
           const result = await archiveChild(target, 'command')
           return result.ok
@@ -1386,7 +1611,7 @@ export function createLeaderRuntime(options = {}) {
           return success('已重置 Leader 合同开关与切片登记（回到默认值 enabled=' + cfg().enabled + '）。')
         }
         default:
-          return failure('未知子命令「' + verb + '」。用法：/leader [status|show|on|off|close <agent>|reset]')
+          return failure('未知子命令「' + verb + '」。用法：/leader [status|show|on|off|close <agent>|close --idle|reset]')
       }
     } catch (error) {
       degrade('command', error)
@@ -1395,7 +1620,19 @@ export function createLeaderRuntime(options = {}) {
   }
 
   function setWorkspaceRegistry(service) {
-    state.workspaceRegistry = service && typeof service.archiveSession === 'function' ? service : null
+    const next = service && typeof service.archiveSession === 'function' ? service : null
+    const gained = next !== null && state.workspaceRegistry === null
+    state.workspaceRegistry = next
+    // 插件加载 / registry 就绪时扫一次：把上次进程遗留、超过复用窗口的空闲子代理真正归档。
+    if (gained && state.startupScanDone !== true) {
+      state.startupScanDone = true
+      state.startupScan = Promise.resolve()
+        .then(() => archiveIdle('startup', { persistedOnly: true }))
+        .catch((error) => {
+          degrade('archive-startup', error)
+          return { archived: 0, failed: 0, unresolved: 0 }
+        })
+    }
   }
 
   function stats() {
@@ -1445,6 +1682,98 @@ export function createLeaderRuntime(options = {}) {
       active: resolved.active,
       mismatches: Array.isArray(issues) ? issues : [],
     }
+  }
+
+  /** 模型名互认：provider/model 全写与纯 model（大小写不敏感）。 */
+  function dispatchModelMatches(declared, expected) {
+    const left = declared.toLowerCase()
+    const right = expected.toLowerCase()
+    return left === right || left.endsWith('/' + right) || right.endsWith('/' + left)
+  }
+
+  /**
+   * 0.3.1 复审 F1：实际派发参数核对（只核对，不改参数）。
+   * - 接管开启时，支持 model 参数的派活工具（subagent）必须带 provider/model 与
+   *   reasoning_effort，并与默认值、[ROUTE] 声明一致；缺一项或对不上都要记 / 拒。
+   * - subagent_fork / subagent_omp 的工具签名里没有这些参数，实际核对跳过（只核对声明），
+   *   见 docs/DISPATCH-MODEL.md「误伤边界」。
+   */
+  function actualDispatchIssues(route, args, config, tool) {
+    const resolved = resolveDispatchDefaults(config)
+    if (!resolved.active) return []
+    if (!MODEL_ARG_TOOLS.includes(tool)) return []
+    const source = isPlainObject(args) ? args : {}
+    const declaredModel = textOrNull(route?.model)
+    const declaredEffort = textOrNull(route?.effort)
+    const issues = []
+    if (resolved.model !== null) {
+      const provider = textOrNull(source.provider)
+      const modelName = textOrNull(source.model)
+      const actual = modelName === null
+        ? null
+        : provider === null ? modelName : provider + '/' + modelName
+      if (actual === null) {
+        issues.push({
+          field: 'model', problem: 'actual-missing',
+          expected: resolved.model, declared: declaredModel, actual: null,
+        })
+      } else if (!dispatchModelMatches(actual, resolved.model)) {
+        issues.push({
+          field: 'model', problem: 'actual-mismatch',
+          expected: resolved.model, declared: declaredModel, actual,
+        })
+      } else if (declaredModel !== null && !dispatchModelMatches(actual, declaredModel)) {
+        issues.push({
+          field: 'model', problem: 'actual-mismatch',
+          expected: declaredModel, declared: declaredModel, actual,
+        })
+      }
+    }
+    if (resolved.effort !== null) {
+      const actual = textOrNull(source.reasoning_effort)
+      if (actual === null) {
+        issues.push({
+          field: 'effort', problem: 'actual-missing',
+          expected: resolved.effort, declared: declaredEffort, actual: null,
+        })
+      } else if (actual.toLowerCase() !== resolved.effort) {
+        issues.push({
+          field: 'effort', problem: 'actual-mismatch',
+          expected: resolved.effort, declared: declaredEffort, actual,
+        })
+      } else if (declaredEffort !== null && actual.toLowerCase() !== declaredEffort.toLowerCase()) {
+        issues.push({
+          field: 'effort', problem: 'actual-mismatch',
+          expected: declaredEffort, declared: declaredEffort, actual,
+        })
+      }
+    }
+    return issues
+  }
+
+  /** enforce 理由：同时覆盖「[ROUTE] 声明」与「实际派发参数」两类不符。 */
+  function dispatchEnforcementReason(issues, config) {
+    const resolved = resolveDispatchDefaults(config)
+    const expected = []
+    if (resolved.model !== null) expected.push('model=' + resolved.model)
+    if (resolved.effort !== null) expected.push('effort=' + resolved.effort)
+    const detail = (Array.isArray(issues) ? issues : []).slice(0, 4).map((issue) => {
+      const label = issue.field === 'model' ? 'model' : 'effort'
+      switch (issue.problem) {
+        case 'missing':
+          return '[ROUTE] 缺少 ' + label + ' 声明（应为 ' + issue.expected + '）'
+        case 'mismatch':
+          return '[ROUTE] ' + label + ' 声明「' + issue.declared + '」≠ 「' + issue.expected + '」'
+        case 'actual-missing':
+          return '实际参数未设置 ' + label + '（应为 ' + issue.expected + '）'
+        default:
+          return '实际参数 ' + label + '「' + issue.actual + '」≠ 「' + issue.expected + '」'
+      }
+    }).join('；')
+    return 'leader 驳回：派活未按「默认模型声明」交接（dispatchModelRequired=enforce，'
+      + 'docs/DISPATCH-MODEL.md）。' + detail + '。请按「' + expected.join(' ') + '」声明，'
+      + '并把同样的值如实传给实际派发参数；本插件只核对、不改参数，要改派其他模型请清空 '
+      + 'dispatchModel / dispatchEffort 或把 dispatchModelRequired 调回 off。'
   }
 
   /**
@@ -1641,6 +1970,8 @@ export function createLeaderRuntime(options = {}) {
     setSessionState,
     globalOverridden,
     text,
+    teamAvailability: (context) => teamProbe(context),
+    setTeamService,
     modelCatalog,
     status: statusOf,
     runCommand,
@@ -1651,6 +1982,9 @@ export function createLeaderRuntime(options = {}) {
     onSessionEvent,
     postExecute,
     archiveChild,
+    archiveIdle,
+    waitForStartupScan: () => state.startupScan
+      ?? Promise.resolve({ archived: 0, failed: 0, unresolved: 0 }),
     capacity: capacityPlan,
     startWatchdog,
     setWorkspaceRegistry,
@@ -1700,6 +2034,8 @@ function createFallbackRuntime(config) {
     onSessionEvent: () => {},
     postExecute: async (_exec, _result, next) => (typeof next === 'function' ? next() : { kind: 'accept' }),
     archiveChild: async () => ({ ok: false, reason: '运行期初始化失败' }),
+    archiveIdle: async () => ({ archived: 0, failed: 0, unresolved: 0 }),
+    waitForStartupScan: () => Promise.resolve({ archived: 0, failed: 0, unresolved: 0 }),
     capacity: () => ({
       fits: false,
       reason: '运行期初始化失败',
@@ -1820,6 +2156,18 @@ export function apply(ctx, config = {}) {
     }, 'dsh-leader: root-session protocol section')
   })
 
+  safely('team-service', () => {
+    // 团队开关服务是可选的：inject 命中就缓存实例，没装 agent-team 插件也不影响加载。
+    if (!ctx || typeof ctx.inject !== 'function') return
+    ctx.inject(['agentTeams'], (child) => {
+      try {
+        runtime.setTeamService(child?.agentTeams)
+      } catch {
+        // 取不到就继续走 ctx.get 兜底
+      }
+    })
+  })
+
   safely('http-api', () => {
     const api = createHttpApi({
       runtime,
@@ -1852,7 +2200,7 @@ export function apply(ctx, config = {}) {
       host.effect(() => host.commands.register({
         name: COMMAND_NAME,
         description: 'Leader 合同：status / show / on / off / close / reset',
-        input: { hint: '[status|show|on|off|close <agent>|reset]' },
+        input: { hint: '[status|show|on|off|close <agent>|close --idle|reset]' },
         handler: (invocation) => runtime.runCommand(invocation),
       }), 'dsh-leader: /leader command')
     }

@@ -55,7 +55,7 @@ Boss 的指令随时可能进来。任何时刻你都要能立刻回话；不许
 写代码的子代理不给自己签字；另起 verifier，或你亲自核对 diff、测试数字与回滚路径。
 
 八、生命周期
-- 一次性 subagent 干完即散，默认不自动归档；要收口用 /leader close，归档可逆、不删数据。
+- 一次性 subagent 干完即散；要收口用 /leader close <agent>，或 /leader close --idle（裸 /leader close 同义）归档所有超过 reuseWindowMinutes 的空闲子代理；归档可逆、不删数据。
 - 团队子 agent 可复用；退役用 remove_member，是否归档看 teamArchiveOnRetire。
 - 归档只影响界面与唤醒门禁，不回收磁盘。
 
@@ -68,7 +68,7 @@ Boss 的指令随时可能进来。任何时刻你都要能立刻回话；不许
 十一、主代理自我执行检测（selfExecCheck / selfExecReadRun）
 - 硬规则：准备由自己改第二个文件之前，必须先派子代理；这条默认 enforce，会直接拒。
 - selfExecCheck（默认 enforce）只管「变更类调用触碰 ≥2 个不同文件」（同一文件反复改只算 1 条）：audit 只记账（event=self-execution，kind=mutation），enforce 拒绝触线的那一次调用。
-- selfExecReadRun（默认 audit）只管「连续自己读文件 / 跑命令 ≥3 次」：audit 记账（kind=read-run），enforce 才拒；selfExecCheck 不再管这一条，验收可以连续读/跑。
+- selfExecReadRun（默认 enforce）只管「连续自己读文件 / 跑命令 ≥3 次」：audit 记账（kind=read-run），enforce 拒绝第 3 次；selfExecCheck 不再管这一条。验收确实需要连读时，先派 verifier，或显式把这一档改成 audit/off。
 - 只对根会话生效；子代理、嵌套会话、已派过活的会话不判定；三个派活工具本身豁免。
 - 关闭：/leader off，或改 $DSH_HOME/dsh-leader/config.json / PATCH /dsh-leader/api/config 里的 selfExecCheck / selfExecReadRun；设置页控件随下个版本提供。
 - 边界：run_code / code / python 的代码正文按正则识别写盘 API（命中计 1 条路径，解析不出算 1 条未知路径）；shell 内嵌脚本、构建产物、terminal_send 打字等静态不可见，不在判定内；这是软拒，不是沙箱。

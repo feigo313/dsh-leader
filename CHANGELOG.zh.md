@@ -4,6 +4,24 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.2.4 (2026-11-27)
+
+### Added
+
+- 团队开关探测：确认本会话官方「启用智能体团队协作」关闭时，注入合同末尾追加一行英文，要求改用并行子代理，并每「会话×工具」记一次 `team-unavailable` 审计；开关开启时注入文本逐字不变。
+- 空闲归档：完成的子代理在 `reuseWindowMinutes`（默认 15 分钟）后自动归档；启动时扫描并归档上次进程遗留的记录，`/leader close --idle`（或不带参数的 `close`）批量归档所有超过窗口的空闲子代理，用户不需要记名字。
+
+### Changed
+
+- `selfExecReadRun` 默认改为 `enforce`：leader 连续第 3 次自己读/跑会被拒，除非已派出子代理；`selfExecCheck`（变更类）保持 `enforce`。
+- `archiveOnComplete` 默认改为 `true`。
+- 子代理默认模型/思考等级改为「声明 + 核对」：插件改不了派发参数，因此要求 `[ROUTE]` 写清声明，并在实际 `provider` / `model` / `reasoning_effort` 不符时拒绝。
+- `run_code` 写盘识别覆盖方括号取值、`fs.promises.*` 与 shell 包装器（`bash -c`、`pwsh -Command`、`node -e`、`python -c`、`sudo`、`git -C`）；注释、字符串、`write: '' / 0` 不再误判。
+
+### Fixed
+
+- 设置页：整块移除合同文本（合同只走文件层）；修正开关开着却显示「已关闭」的状态反转；修掉内嵌插件页里 260px flex-basis 造成的大片空白。
+
 ## 0.2.3 (2026-11-27)
 
 ### Added

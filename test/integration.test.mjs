@@ -697,13 +697,13 @@ test('routeModelCheck=off：不核对 model/effort，dispatch 事件不带新字
   assert.equal('mismatches' in row, false)
 })
 
-test('未知子命令与缺参返回 error，不抛', async (t) => {
+test('未知子命令返回 error；close 无参数等于 close --idle', async (t) => {
   const h = mount(t)
   const unknown = await run(h, 'bogus', { id: 'root-1' })
   assert.equal(unknown.kind, 'error')
   assert.match(unknown.text, /未知子命令/)
 
-  const missing = await run(h, 'close', { id: 'root-1' })
-  assert.equal(missing.kind, 'error')
-  assert.match(missing.text, /用法/)
+  const idle = await run(h, 'close', { id: 'root-1' })
+  assert.equal(idle.kind, 'success')
+  assert.match(idle.text, /已归档空闲子代理 0 个/)
 })

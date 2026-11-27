@@ -158,7 +158,7 @@ test('GET /state：默认状态是完整可断言对象', async (t) => {
   assert.deepEqual(json.watchdog, { enabled: true, silentMinutes: 10 })
   assert.equal(json.auditLogMaxMB, 5)
   assert.equal(json.selfExecCheck, 'enforce')
-  assert.equal(json.selfExecReadRun, 'audit')
+  assert.equal(json.selfExecReadRun, 'enforce')
   assert.equal(json.dispatchModel, null)
   assert.equal(json.dispatchEffort, null)
   assert.equal(json.dispatchModelRequired, 'off')

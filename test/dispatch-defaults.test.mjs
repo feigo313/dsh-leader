@@ -184,7 +184,10 @@ test('required=audit：缺声明只记账、放行；对上不写 dispatchDefaul
   assert.equal(rows[0].dispatchDefaults.mismatches[0].problem, 'missing')
 
   const ok = harness(t, { dispatchModel: 'gpt-4o', dispatchModelRequired: 'audit' })
-  assert.deepEqual(await gate(ok)(dispatchExec('｜model=gpt-4o'), allowNext), { kind: 'allow' })
+  assert.deepEqual(
+    await gate(ok)(rootExec('subagent', { prompt: routePrompt('｜model=gpt-4o'), model: 'gpt-4o' }), allowNext),
+    { kind: 'allow' },
+  )
   assert.equal(dispatchRows(ok).filter((row) => row.dispatchDefaults).length, 0)
 })
 
@@ -205,9 +208,79 @@ test('required=enforce：缺声明 / 写错 soft-deny，写对放行', async (t)
 
   const ok = harness(t, { dispatchModel: 'gpt-4o', dispatchEffort: 'high', dispatchModelRequired: 'enforce' })
   assert.deepEqual(
-    await gate(ok)(dispatchExec('｜model=openai/gpt-4o｜effort=HIGH'), allowNext),
+    await gate(ok)(rootExec('subagent', {
+      prompt: routePrompt('｜model=openai/gpt-4o｜effort=HIGH'),
+      provider: 'openai',
+      model: 'gpt-4o',
+      reasoning_effort: 'high',
+    }), allowNext),
     { kind: 'allow' },
   )
+})
+
+test('F1：接管开启但实际 args 缺 model/effort → enforce 拒、audit 只记账', async (t) => {
+  const h = harness(t, { dispatchModel: 'gpt-4o', dispatchEffort: 'high', dispatchModelRequired: 'enforce' })
+  let nextCalls = 0
+  const denied = await gate(h)(dispatchExec('｜model=gpt-4o｜effort=high'), async () => {
+    nextCalls += 1
+    return { kind: 'allow' }
+  })
+  assert.equal(denied.kind, 'deny')
+  assert.equal(nextCalls, 0)
+  assert.match(denied.reason, /实际参数未设置 model（应为 gpt-4o）/)
+  assert.match(denied.reason, /实际参数未设置 effort（应为 high）/)
+  const mismatches = dispatchRows(h)[0].dispatchDefaults.mismatches
+  assert.deepEqual(mismatches.map((row) => row.problem).sort(), ['actual-missing', 'actual-missing'])
+
+  const audit = harness(t, { dispatchModel: 'gpt-4o', dispatchModelRequired: 'audit' })
+  assert.deepEqual(await gate(audit)(dispatchExec('｜model=gpt-4o'), allowNext), { kind: 'allow' })
+  const issues = dispatchRows(audit)[0].dispatchDefaults.mismatches
+  assert.deepEqual(issues.map((row) => [row.field, row.problem]), [['model', 'actual-missing']])
+})
+
+test('F1：声明与实际 args 都对 → 放行；实际模型不符 → 拒', async (t) => {
+  const ok = harness(t, { dispatchModel: 'gpt-4o', dispatchModelRequired: 'enforce' })
+  assert.deepEqual(
+    await gate(ok)(rootExec('subagent', {
+      prompt: routePrompt('｜model=openai/gpt-4o'),
+      provider: 'openai',
+      model: 'gpt-4o',
+    }), allowNext),
+    { kind: 'allow' },
+  )
+
+  const bad = harness(t, { dispatchModel: 'gpt-4o', dispatchModelRequired: 'enforce' })
+  const denied = await gate(bad)(rootExec('subagent', {
+    prompt: routePrompt('｜model=gpt-4o'),
+    provider: 'openai',
+    model: 'o3',
+  }), allowNext)
+  assert.equal(denied.kind, 'deny')
+  assert.match(denied.reason, /实际参数 model「openai\/o3」/)
+})
+
+test('F1：subagent_omp 签名没有 model 参数 → 跳过实际核对（只核对声明）', async (t) => {
+  const h = harness(t, { dispatchModel: 'gpt-4o', dispatchModelRequired: 'enforce' })
+  assert.deepEqual(
+    await gate(h)(rootExec('subagent_omp', { prompt: routePrompt('｜model=gpt-4o') }), allowNext),
+    { kind: 'allow' },
+  )
+})
+
+test('F5：[ROUTE] 解析失败但被放行也算已派活（routeGate=audit / gate=off 两路）', async (t) => {
+  const configs = [
+    { routeGate: 'audit' },
+    { routeGate: 'off', dispatchModel: 'gpt-4o', dispatchModelRequired: 'audit' },
+  ]
+  for (const config of configs) {
+    const h = harness(t, config)
+    const g = gate(h)
+    assert.deepEqual(await g(rootExec('subagent', { prompt: '没有 ROUTE 头的派活' }), allowNext), { kind: 'allow' })
+    assert.equal(h.runtime.selfExecStats('root-1').dispatched > 0, true)
+    assert.deepEqual(await g(rootExec('write', { file_path: 'src/a.js', content: 'x' }), allowNext), { kind: 'allow' })
+    assert.deepEqual(await g(rootExec('write', { file_path: 'src/b.js', content: 'x' }), allowNext), { kind: 'allow' })
+    assert.equal(h.runtime.readAudit().filter((row) => row.event === 'self-execution').length, 0)
+  }
 })
 
 test('required 默认 off：[ROUTE] 不写 model/effort 也不产生 dispatchDefaults 字段', async (t) => {

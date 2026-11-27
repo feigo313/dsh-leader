@@ -38,7 +38,7 @@ Channel 3 is a call-level soft deny. The tool stays visible and the arguments pa
 - **Dispatch gate.** Only the `prompt` argument of `subagent`, `subagent_fork`, and `subagent_omp` is parsed. `routeGate=audit` records a missing header and allows the call; `enforce` returns `deny` with a reason that points back to the dispatch contract; `off` does not parse.
 - **Model and effort check.** `routeModelCheck=off` skips it. `audit` records any difference between the `model=` / `effort=` declared in `[ROUTE]` and the actual dispatch arguments (`provider` / `model` / `reasoning_effort`) in the `dispatch` event, then allows the call; `enforce` returns `deny` on a mismatch. An undeclared field is not an error. `model` accepts `provider/model` or a bare model name; `effort` comparison ignores case.
 - **Slice registry.** A per-session scope table. An output path has one owner at a time, decided from declarations. Public files (README, package.json, index.js, lock files) are single-owner by default. Under `enforce`, a later conflicting call is rejected as a whole; calls that were already dispatched are not revoked.
-- **Lifecycle.** `subagent/end` records runId, child session id, parent session id, stopReason, and duration. Automatic archiving is off by default. `/leader close <agent>` calls `workspaceRegistry.archiveSession(childId, {stopActivity:true})`, with separate messages for active and unknown sessions. With `archiveOnComplete=true`, archiving is scheduled after `reuseWindowMinutes` (the timer is `unref`ed, so it never holds the process open). Two more archiving points: `session/disposed` archives the tracked direct subagents of the closed session; with `teamArchiveOnRetire=true`, a successful `agent_teams_remove_member` archives that member's session when its id resolves from arguments, results, or the `team/member` map, and otherwise records `degraded` and skips.
+- **Lifecycle.** `subagent/end` records runId, child session id, parent session id, stopReason, and duration. Automatic archiving is on by default: a finished subagent is archived after `reuseWindowMinutes`, which keeps reuse possible inside the window and still cleans up the roster. `/leader close <agent>` calls `workspaceRegistry.archiveSession(childId, {stopActivity:true})`, with separate messages for active and unknown sessions. With `archiveOnComplete=true`, archiving is scheduled after `reuseWindowMinutes` (the timer is `unref`ed, so it never holds the process open). Two more archiving points: `session/disposed` archives the tracked direct subagents of the closed session; with `teamArchiveOnRetire=true`, a successful `agent_teams_remove_member` archives that member's session when its id resolves from arguments, results, or the `team/member` map, and otherwise records `degraded` and skips.
 - **Watchdog.** A self-maintained, `unref`ed timer. When subagents are active and nothing happens for `watchdog.silentMinutes`, it records an event and increments a counter. It never blocks. No confirmed host API exists for injecting a reminder, so this build only records.
 - **Fail-open.** Exceptions are recorded, never thrown. A failing `apply` does not keep the host from loading.
 
@@ -47,7 +47,7 @@ Channel 3 is a call-level soft deny. The tool stays visible and the arguments pa
 The same `pre-execute` hook watches for the main agent doing implementation work itself instead of dispatching.
 
 - **Scope.** Root session only, contract enabled, and only until that session dispatches its first subagent. After a dispatch, the check stands down for that session.
-- **Modes.** Two independent keys: `selfExecCheck` (`off` / `audit` / `enforce`, default `enforce`) covers mutating calls; `selfExecReadRun` (`off` / `audit` / `enforce`, default `audit`) covers the consecutive read/run streak.
+- **Modes.** Two independent keys: `selfExecCheck` (`off` / `audit` / `enforce`, default `enforce`) covers mutating calls; `selfExecReadRun` (`off` / `audit` / `enforce`, default `enforce`) covers the consecutive read/run streak.
 - **Mutation accounting.** Write tools, arguments that carry `file_path` / `path` or `write`, shell commands that write (redirection, `tee`, `sed -i`, `dd of=`, git write subcommands, PowerShell write cmdlets), and `run_code` / `code` / `python` payloads that call fs write APIs (`fs.writeFile`, `writeFileSync`, `appendFile`, `rename`, `copyFile`, `unlink`, `mkdir`, `createWriteStream`, Python `open(..., 'w')`, `write_text`, `shutil.copy`, `os.remove`). Distinct paths accumulate per session, so editing the same file again counts once. A mutating call whose path cannot be resolved counts as one unknown path.
 - **Sequence accounting.** Consecutive local read/run calls — reading files or running commands — form a streak; any other tool call resets it.
 - **Thresholds.** The second distinct path, or the third consecutive read/run call.
@@ -56,7 +56,7 @@ The same `pre-execute` hook watches for the main agent doing implementation work
 
 ## Settings page and HTTP API
 
-The settings page registers under the host's `settings.section`, titled "Leader Contract / Leader 合同". It is deliberately short — four blocks: a one-line status summary, the master switch, the subagent default model and reasoning level (takeover; default is "not taken over"), and the contract text with edit and restore-default. Everything else (route gate, model check, self-execution modes, parallel-first, reuse window, slice group, watchdog, capacity) is not rendered: those are not per-use choices, so they live only in `$DSH_HOME/dsh-leader/config.json` and the HTTP API. The page text follows the DSH GUI locale: Chinese when the interface is Chinese, English otherwise.
+The settings page registers under the host's `settings.section`, titled "Leader Contract / Leader 合同". It is deliberately short — three blocks: a one-line status summary, the master switch, and the subagent default model plus reasoning level (default: not set). The contract text is not shown in the UI; it lives only in the file layer. Everything else (route gate, model check, self-execution modes, parallel-first, reuse window, slice group, watchdog, capacity) is not rendered: those are not per-use choices, so they live only in `$DSH_HOME/dsh-leader/config.json` and the HTTP API. The page text follows the DSH GUI locale: Chinese when the interface is Chinese, English otherwise.
 
 Host routes, loopback only, method allowlist, request body up to 64 KB, JSON errors throughout:
 
@@ -95,7 +95,7 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 | `routeGate` | `audit` | `off` / `audit` / `enforce`: checks that the prompt header exists and that slices do not conflict |
 | `routeModelCheck` | `audit` | `off` / `audit` / `enforce`: compares the `model=` / `effort=` declared in `[ROUTE]` with the actual dispatch arguments |
 | `selfExecCheck` | `enforce` | `off` / `audit` / `enforce`: the main agent's own mutating calls before it dispatches (second distinct path is denied under enforce) |
-| `selfExecReadRun` | `audit` | `off` / `audit` / `enforce`: the main agent's consecutive local read/run calls (threshold 3); audit by default because the leader must be able to verify |
+| `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`: the main agent's consecutive local read/run calls (threshold 3); audit by default because the leader must be able to verify |
 | `dispatchModel` | `null` | Subagent default model; when set, the contract requires every `[ROUTE]` to declare it |
 | `dispatchEffort` | `null` | Subagent default reasoning level (`low`/`medium`/`high`/`xhigh`/`none`) |
 | `dispatchModelRequired` | `off` | `off` / `audit` / `enforce`: what happens when a dispatch omits the declared default model/effort |
@@ -103,7 +103,7 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 | `sliceGroupSize` | `5` | Slices per group (capacity math) |
 | `maxActiveSubagents` | `8` | Mirror of the host's hard limit, used for capacity display |
 | `routeHeaderRequired` | `true` | The contract requires a `[ROUTE]` header on every dispatch; the gate always parses it, and this key does not change the decision |
-| `archiveOnComplete` | `false` | Do not archive automatically by default |
+| `archiveOnComplete` | `true` | Archive a finished subagent after the reuse window (reversible) |
 | `reuseWindowMinutes` | `15` | Only applies when `archiveOnComplete=true` |
 | `teamArchiveOnRetire` | `false` | Archive a retired team member (listens to `agent_teams_remove_member`; skips when no id resolves) |
 | `watchdog.enabled` | `true` | Event listening (0 tokens) |
@@ -122,7 +122,7 @@ Note on precedence: `/leader on|off` without a session id writes a **runtime glo
 
 - `status`: a readable summary, then one machine-readable JSON line:
 
-        {"enabled":true,"source":"default","lines":73,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+        {"enabled":true,"source":"default","lines":75,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
   `source` is `override` (session override or runtime global override) or `default` (the configured value).
 - `show`: print the contract text currently in effect.

@@ -2,8 +2,10 @@
  * dsh-leader — Client half.
  *
  * One settings page ("Leader 合同" / "Leader Contract") for the beta2 host HTTP
- * API under /dsh-leader/api: state, runtime config, protocol text. Every write
- * goes through the host API; no JSX, no imports, no build, inline styles only.
+ * API under /dsh-leader/api: state and runtime config. The contract text is
+ * file-only ($DSH_HOME/dsh-leader/protocol.md, else the bundled
+ * protocol.default.md) and is never rendered here. Every write goes through the
+ * host API; no JSX, no imports, no build, inline styles only.
  *
  * Language follows the DSH GUI locale (ctx.locale snapshot "active"): zh* shows
  * Chinese, every other locale shows English. No dictionary registration is
@@ -36,8 +38,8 @@ window.__ModuleLoader__.load({
     const MESSAGES = {
       "nav.label": m("Leader 合同", "Leader Contract"),
       "page.desc": m(
-        "常用项如下；其余旋钮走配置文件与 HTTP API。",
-        "Only the essentials are here; every other knob lives in config and the HTTP API."),
+        "常用项如下；合同文本只走文件（$DSH_HOME/dsh-leader/protocol.md），其余旋钮走配置文件与 HTTP API。",
+        "Only the essentials are here; the contract text is file-only ($DSH_HOME/dsh-leader/protocol.md), and every other knob lives in config and the HTTP API."),
       "page.openPlugin": m("插件详情", "Plugin page"),
       "section.current": m("当前状态", "Current status"),
       "section.currentDesc": m("这一轮注入了什么、读的是哪份文本（GET /dsh-leader/api/state）。", "What this session receives and which text is read (GET /dsh-leader/api/state)."),
@@ -49,10 +51,6 @@ window.__ModuleLoader__.load({
       "section.runtimeDesc": m(
         "PATCH /dsh-leader/api/config：写入 $DSH_HOME/dsh-leader/config.json（UI 补丁层），下一轮热生效。",
         "PATCH /dsh-leader/api/config writes $DSH_HOME/dsh-leader/config.json (UI patch layer); it takes effect on the next turn."),
-      "section.protocol": m("合同文本", "Contract text"),
-      "section.protocolDesc": m(
-        "改完下一轮生效；保存前自动写 .bak 备份。",
-        "Applies next turn; a .bak copy is written before saving."),
       "section.models": m("子代理模型", "Subagent models"),
       "section.modelsDesc": m(
         "跟随官方设置：关闭 allowlist＝继承父 Agent；开启＝从已定义模型列表投影。",
@@ -74,7 +72,7 @@ window.__ModuleLoader__.load({
       "effort.none": m("none · 关闭", "none"),
       "summary.on": m("生效中", "Active"),
       "summary.off": m("已关闭", "Off"),
-      "summary.globalOff": m("全局关闭", "Globally off"),
+      "summary.runtimeOverride": m("运行期覆盖", "runtime override"),
       "status.enabled": m("总开关", "Master switch"),
       "status.enabledOn": m("开 · 根会话注入", "On · injected into root sessions"),
       "status.enabledOff": m("关 · 根会话不注入", "Off · root sessions not injected"),
@@ -131,23 +129,6 @@ window.__ModuleLoader__.load({
       "actions.saveHint": m("失焦会提交单项；「保存数值」一次提交所有改动。", "Blur submits one field; Save values submits every change at once."),
       "actions.saved": m("已保存，并已刷新状态", "Saved and status refreshed"),
       "actions.noChange": m("数值没有变化", "No numeric changes"),
-      "editor.edit": m("编辑", "Edit"),
-      "editor.save": m("保存", "Save"),
-      "editor.cancel": m("取消", "Cancel"),
-      "editor.restore": m("恢复出厂", "Restore default"),
-      "editor.restoreTitle": m("删除覆盖文件，回到出厂文本", "Delete the override and restore the bundled text"),
-      "editor.alreadyDefault": m("当前已是出厂文本", "Already using the bundled text"),
-      "editor.ariaEdit": m("编辑 Leader 合同文本", "Edit the Leader contract text"),
-      "editor.ariaPreview": m("Leader 合同文本预览", "Leader contract text preview"),
-      "editor.source": m("来源：", "Source: "),
-      "editor.sourceOverride": m("用户覆盖（protocol.md）", "User override (protocol.md)"),
-      "editor.sourceDefault": m("出厂默认（protocol.default.md）", "Bundled (protocol.default.md)"),
-      "editor.lines": m("行数：", "Lines: "),
-      "editor.confirm": m("确认恢复出厂？将删除用户覆盖文件，回到包内 protocol.default.md。", "Restore the bundled text? This deletes the user override and returns to protocol.default.md."),
-      "editor.confirmAction": m("确认恢复", "Restore"),
-      "editor.working": m("处理中…", "Working…"),
-      "editor.empty": m("协议文本不能为空", "The contract text cannot be empty"),
-      "editor.blank": m("合同文本为空", "The contract text is empty"),
       "gate.off": m("off · 不介入", "off · no intervention"),
       "gate.audit": m("audit · 只审计", "audit · record only"),
       "gate.enforce": m("enforce · 软拒（只拒这一次调用）", "enforce · soft-reject this call"),
@@ -192,24 +173,32 @@ window.__ModuleLoader__.load({
     }
 
     const S = {
-      page: { boxSizing: "border-box", display: "flex", flexDirection: "column", width: "100%", maxWidth: 760, padding: "2px 2px 32px", color: C.text, fontSize: 13, lineHeight: 1.55 },
+      /* Natural-height card: column stack, 8px gap + hairline divider = 17px
+         between blocks. alignSelf keeps a row-flex host from stretching us; no
+         flex-grow anywhere, so the card never fills spare height. */
+      page: { boxSizing: "border-box", display: "flex", flexDirection: "column", alignSelf: "flex-start", gap: 8, width: "100%", maxWidth: 760, padding: "0 0 12px", color: C.text, fontSize: 13, lineHeight: 1.55 },
       section: { display: "flex", flexDirection: "column", gap: 10 },
       head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 },
       title: { margin: 0, fontSize: 16, fontWeight: 600, lineHeight: 1.4 },
       heading: { margin: 0, fontSize: 13, fontWeight: 600, lineHeight: 1.5 },
       desc: { margin: 0, fontSize: 12, lineHeight: 1.55, color: C.sub },
-      divider: { height: 1, background: C.border, margin: "12px 0" },
+      divider: { height: 1, background: C.border, margin: 0 },
       row: { display: "flex", alignItems: "center", gap: 12, justifyContent: "space-between", flexWrap: "wrap" },
+      /* Row label block: flex shorthand is safe here because S.row is a ROW flex.
+         Never use this style as a direct child of a column container. */
       rowText: { display: "flex", flexDirection: "column", gap: 2, flex: "1 1 260px", minWidth: 0 },
+      /* Section heading block (direct child of a column flex): no flex shorthand.
+         On a column axis a px flex-basis becomes the item HEIGHT, which is what
+         pushed the two selects down and left the blank under the heading. */
+      sectionText: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 },
       rowTitle: { fontSize: 13, color: C.text },
       rowSub: { fontSize: 12, lineHeight: 1.5, color: C.faint },
       control: { display: "flex", alignItems: "center", gap: 6, flex: "0 0 auto" },
-      panel: { boxSizing: "border-box", padding: "10px 12px", border: "1px solid " + C.border, borderRadius: 8, background: C.panel },
       grid: { display: "grid", gridTemplateColumns: "minmax(120px, 190px) minmax(0, 1fr)", gap: "6px 12px", fontSize: 12 },
       key: { color: C.sub },
       value: { color: C.text, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" },
       input: { boxSizing: "border-box", width: 96, height: 30, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, font: "inherit", fontSize: 13, fontVariantNumeric: "tabular-nums" },
-      select: { boxSizing: "border-box", height: 30, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, font: "inherit", fontSize: 13 },
+      select: { boxSizing: "border-box", height: 30, maxWidth: 260, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, font: "inherit", fontSize: 13 },
       error: { margin: 0, padding: "8px 10px", border: "1px solid " + C.danger, borderRadius: 6, color: C.danger, background: "rgba(192,57,43,0.08)", fontSize: 12, lineHeight: 1.55, whiteSpace: "pre-wrap" },
       notice: { margin: 0, fontSize: 12, color: C.success },
       muted: { margin: 0, fontSize: 12, color: C.faint },
@@ -217,9 +206,6 @@ window.__ModuleLoader__.load({
       summarySep: { color: C.faint },
       dotOn: { width: 8, height: 8, borderRadius: 999, background: C.success, flex: "0 0 auto" },
       dotOff: { width: 8, height: 8, borderRadius: 999, background: C.faint, flex: "0 0 auto" },
-      editor: { boxSizing: "border-box", width: "100%", height: 200, padding: 10, border: "1px solid " + C.border, borderRadius: 8, background: "transparent", color: C.text, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", fontSize: 12, lineHeight: 1.55, resize: "vertical" },
-      meta: { margin: 0, fontSize: 12, color: C.sub, display: "flex", flexWrap: "wrap", gap: 10 },
-      buttonRow: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" },
       pluginSection: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 10, marginTop: 8, paddingTop: 12, borderTop: "1px solid " + C.border },
     }
 
@@ -370,16 +356,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [configError, setConfigError] = useState("")
       const [configNotice, setConfigNotice] = useState("")
-      const [protocolData, setProtocolData] = useState(null)
-      const [protocolError, setProtocolError] = useState("")
-      const [protocolLoading, setProtocolLoading] = useState(true)
-      const [editing, setEditing] = useState(false)
-      const [draft, setDraft] = useState("")
-      const [protocolBusy, setProtocolBusy] = useState(false)
-      const [resetArmed, setResetArmed] = useState(false)
       const [modelCatalog, setModelCatalog] = useState(null)
       const stateSeq = useRef(0)
-      const protocolSeq = useRef(0)
       const busyRef = useRef(false)
 
       const loadState = useCallback(async (options) => {
@@ -399,23 +377,6 @@ window.__ModuleLoader__.load({
         }
       }, [t])
 
-      const loadProtocol = useCallback(async (options) => {
-        const silent = options && options.silent === true
-        const seq = ++protocolSeq.current
-        if (!silent) setProtocolLoading(true)
-        try {
-          const data = await requestJson("/protocol", undefined, t)
-          if (seq !== protocolSeq.current) return
-          setProtocolError("")
-          setProtocolData({ text: typeof data.text === "string" ? data.text : "", source: data.source === "override" ? "override" : "default" })
-          setDraft(typeof data.text === "string" ? data.text : "")
-        } catch (error) {
-          if (seq === protocolSeq.current) setProtocolError(messageOf(error, t))
-        } finally {
-          if (seq === protocolSeq.current && !silent) setProtocolLoading(false)
-        }
-      }, [t])
-
       const loadModels = useCallback(async () => {
         try {
           const data = await requestJson("/models", undefined, t)
@@ -425,7 +386,7 @@ window.__ModuleLoader__.load({
         }
       }, [t])
 
-      useEffect(() => { loadState(); loadProtocol(); loadModels() }, [loadState, loadProtocol, loadModels])
+      useEffect(() => { loadState(); loadModels() }, [loadState, loadModels])
 
       function applyConfig(config, keys) {
         if (!config || typeof config !== "object" || !Array.isArray(keys)) return
@@ -499,45 +460,6 @@ window.__ModuleLoader__.load({
         patchConfig(partial, Object.keys(NUMBER_FIELDS))
       }
 
-      function beginEdit() { setEditing(true); setDraft(protocolData ? protocolData.text : ""); setProtocolError(""); setResetArmed(false) }
-      function cancelEdit() { setEditing(false); setDraft(protocolData ? protocolData.text : ""); setProtocolError("") }
-
-      async function saveProtocol() {
-        if (protocolBusy) return
-        const text = draft.trim()
-        if (!text) { setProtocolError(t("editor.empty")); return }
-        if (protocolData && text === protocolData.text) { cancelEdit(); return }
-        setProtocolBusy(true)
-        setProtocolError("")
-        try {
-          await requestJson("/protocol", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }, t)
-          setEditing(false)
-          await loadProtocol({ silent: true })
-          await loadState({ silent: true, syncForm: false })
-        } catch (error) {
-          setProtocolError(messageOf(error, t))
-        } finally {
-          setProtocolBusy(false)
-        }
-      }
-
-      async function resetProtocol() {
-        if (protocolBusy) return
-        setProtocolBusy(true)
-        setProtocolError("")
-        try {
-          await requestJson("/protocol", { method: "DELETE" }, t)
-          setResetArmed(false)
-          setEditing(false)
-          await loadProtocol({ silent: true })
-          await loadState({ silent: true, syncForm: false })
-        } catch (error) {
-          setProtocolError(messageOf(error, t))
-        } finally {
-          setProtocolBusy(false)
-        }
-      }
-
       const data = stateData
       const dispatchSupported = data
         ? (Object.prototype.hasOwnProperty.call(data, "dispatchModel") || Object.prototype.hasOwnProperty.call(data, "dispatchEffort"))
@@ -554,10 +476,15 @@ window.__ModuleLoader__.load({
       const modelMissing = form.dispatchModel && modelOptions.indexOf(form.dispatchModel) < 0
       const catalogUnavailable = !modelCatalog || modelCatalog.source === "unavailable"
 
+      /* /state.enabled is the effective global switch; globalOverride only says
+         that value came from a runtime /leader on|off override, so it must never
+         flip the state shown here (F6, docs/VERIFY-0.2.3.md). */
+      const summaryText = (data && data.enabled === true ? t("summary.on") : t("summary.off"))
+        + (data && data.globalOverride === true ? " · " + t("summary.runtimeOverride") : "")
       const summary = data
         ? h("div", { style: S.summary },
-          h("span", { style: data.enabled === true && data.globalOverride !== true ? S.dotOn : S.dotOff, "aria-hidden": true }),
-          h("span", null, data.globalOverride === true ? t("summary.globalOff") : (data.enabled === true ? t("summary.on") : t("summary.off"))),
+          h("span", { style: data.enabled === true ? S.dotOn : S.dotOff, "aria-hidden": true }),
+          h("span", null, summaryText),
           h("span", { style: S.summarySep, "aria-hidden": true }, "·"),
           h("span", null, data.source === "override" ? t("status.sourceOverride") : t("status.sourceDefault")),
           h("span", { style: S.summarySep, "aria-hidden": true }, "·"),
@@ -574,7 +501,7 @@ window.__ModuleLoader__.load({
         h(Row, { title: t("row.enabledTitle"), sub: t("row.enabledSub"), control: h(Switch, { checked: form.enabled, disabled: busy, label: t("row.enabledTitle"), onChange: (next) => patchConfig({ enabled: next }, ["enabled"]) }) }))
 
       const dispatchSection = h("div", { style: S.section },
-        h("div", { style: S.rowText },
+        h("div", { style: S.sectionText },
           h("h3", { style: S.heading }, t("section.dispatch")),
           h("p", { style: S.desc }, t("section.dispatchDesc"))),
         h(Row, {
@@ -608,30 +535,6 @@ window.__ModuleLoader__.load({
         configError ? h("div", { role: "alert", style: S.error }, configError) : null,
         configNotice ? h("p", { role: "status", style: S.notice }, configNotice) : null)
 
-      const protocolText = protocolData ? protocolData.text : ""
-      const protocolLines = protocolText ? protocolText.split("\n").length : 0
-      const protocolSource = protocolData && protocolData.source === "override" ? t("editor.sourceOverride") : t("editor.sourceDefault")
-      const protocolButtons = editing ? [
-        h(Button, { key: "save", primary: true, onClick: saveProtocol, disabled: protocolBusy || !draft.trim() }, protocolBusy ? t("actions.saving") : t("editor.save")),
-        h(Button, { key: "cancel", onClick: cancelEdit, disabled: protocolBusy }, t("editor.cancel")),
-      ] : [
-        h(Button, { key: "edit", onClick: beginEdit, disabled: protocolBusy || protocolLoading || !protocolData }, t("editor.edit")),
-        h(Button, { key: "reset", danger: true, onClick: () => setResetArmed(true), disabled: protocolBusy || protocolLoading || !protocolData || protocolData.source !== "override", title: protocolData && protocolData.source === "override" ? t("editor.restoreTitle") : t("editor.alreadyDefault") }, t("editor.restore")),
-      ]
-      const protocolBody = !protocolData
-        ? (protocolLoading ? h("p", { style: S.muted }, t("section.loading")) : null)
-        : (!protocolText && !editing
-          ? h("p", { style: S.muted }, t("editor.blank"))
-          : h("textarea", { value: editing ? draft : protocolText, readOnly: !editing, spellCheck: false, "aria-label": editing ? t("editor.ariaEdit") : t("editor.ariaPreview"), style: S.editor, onChange: editing ? (event) => setDraft(event.target.value) : undefined }))
-      const protocolSection = h("div", { style: S.section },
-        h("div", { style: S.head },
-          h("div", { style: S.rowText }, h("h3", { style: S.heading }, t("section.protocol")), h("p", { style: S.desc }, t("section.protocolDesc"))),
-          h("div", { style: S.buttonRow }, protocolButtons)),
-        protocolData ? h("p", { style: S.meta }, h("span", null, t("editor.source") + protocolSource), h("span", null, t("editor.lines") + protocolLines + pick(lang, " 行", " lines"))) : null,
-        protocolError ? h("div", { role: "alert", style: S.error }, protocolError, protocolData ? null : h("div", { style: { marginTop: 6 } }, h(Button, { danger: true, onClick: () => loadProtocol() }, t("section.retry")))) : null,
-        protocolBody,
-        resetArmed ? h("div", { style: S.panel }, h("p", { style: S.desc }, t("editor.confirm")), h("div", { style: Object.assign({}, S.buttonRow, { marginTop: 8 }) }, h(Button, { danger: true, onClick: resetProtocol, disabled: protocolBusy }, protocolBusy ? t("editor.working") : t("editor.confirmAction")), h(Button, { onClick: () => setResetArmed(false), disabled: protocolBusy }, t("editor.cancel")))) : null)
-
       const header = embedded ? null : h("div", { style: S.section },
         h("div", { style: S.head },
           h("div", { style: S.rowText }, h("h2", { style: S.title }, t("nav.label")), h("p", { style: S.desc }, t("page.desc"))),
@@ -644,9 +547,7 @@ window.__ModuleLoader__.load({
         h(Divider),
         enabledSection,
         h(Divider),
-        dispatchSection,
-        h(Divider),
-        protocolSection)
+        dispatchSection)
     }
 
     function isLeaderSubject(subject) {

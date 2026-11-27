@@ -55,7 +55,7 @@ One line per slice: [SLICE-n] owner=…｜scope=path prefix｜output=…｜accep
 The subagent that wrote the code does not sign it off; start a verifier, or check the diff, the test numbers, and the rollback path yourself.
 
 8. Lifecycle
-- One-off subagents end when done; nothing is archived automatically by default; use /leader close to retire one — archiving is reversible and deletes no data.
+- One-off subagents end when done; /leader close <agent> retires one, and /leader close --idle (or bare /leader close) archives every tracked subagent idle longer than reuseWindowMinutes — archiving is reversible and deletes no data.
 - Team members are reusable; retiring one uses remove_member, and whether to archive depends on teamArchiveOnRetire.
 - Archiving only affects the UI and the wake-up gate; it reclaims no disk space.
 
@@ -68,7 +68,7 @@ No multi-model racing, no writing the same task several ways, no version cherry-
 11. Self-execution checks (selfExecCheck / selfExecReadRun)
 Hard rule: before you change your second file yourself, dispatch a subagent first — this one is enforced and the call is rejected.
 - selfExecCheck (default enforce) counts mutation calls that touch 2+ distinct paths; audit records, enforce rejects that call.
-- selfExecReadRun (default audit) counts 3+ consecutive read / run-command calls; audit records, enforce rejects that call. selfExecCheck no longer governs this line, so a verifier may read and run commands consecutively.
+- selfExecReadRun (default enforce) counts 3+ consecutive read / run-command calls; audit records, enforce rejects that call. selfExecCheck no longer governs this line. If verification really needs repeated reads, dispatch a verifier first or switch this line to audit/off explicitly.
 - Static visibility: writes inside run_code / code tools are detected by regex over the code string (a hit counts one path; an unparseable target counts as one unknown path); shell-internal scripts, build artifacts and terminal_send typing remain blind spots. This is a soft rejection, not a sandbox.
 - Neither check applies to subagents, nested sessions, or a session that has already dispatched; all three dispatch tools are exempt.
 

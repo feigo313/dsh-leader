@@ -4,6 +4,24 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.2.4 (2026-11-27)
+
+### Added
+
+- Team availability probe: when the official agent-teams toggle is confirmed off for the session, the injected contract appends one English line telling the leader to use parallel subagents instead, and a `team-unavailable` audit event is recorded once per session/tool. When the toggle is on, the injected text stays byte-identical.
+- Idle archiving: finished subagents are archived after `reuseWindowMinutes` (default 15); a startup sweep archives leftovers recorded by a previous process, and `/leader close --idle` (or bare `close`) archives every tracked subagent whose last activity is past the window, so no names need to be remembered.
+
+### Changed
+
+- `selfExecReadRun` now defaults to `enforce`: the third consecutive local read/run call by the leader is denied unless it has dispatched a subagent. `selfExecCheck` (mutations) stays `enforce`.
+- `archiveOnComplete` now defaults to `true`.
+- Subagent default model/effort is "declare + verify": the plugin still cannot rewrite dispatch arguments, so it requires the declared values in `[ROUTE]` and rejects a dispatch whose actual `provider` / `model` / `reasoning_effort` disagree.
+- `run_code` write detection now covers bracket access, `fs.promises.*`, and shell wrappers (`bash -c`, `pwsh -Command`, `node -e`, `python -c`, `sudo`, `git -C`), and no longer fires on commented-out code, string literals, or `write: '' / 0`.
+
+### Fixed
+
+- Settings page: removed the contract block entirely (contract lives in the file layer only); fixed the status summary showing "off" while the switch was on; fixed a 260px flex-basis bug that left a large blank area in the embedded plugin page.
+
 ## 0.2.3 (2026-11-27)
 
 ### Added

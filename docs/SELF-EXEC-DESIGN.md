@@ -1,7 +1,8 @@
 # 主代理自我执行检测（selfExecCheck）设计
 
 版本：dsh-leader 0.2.x。实现：index.js（pre-execute 挂钩）+ lib/self-exec.js（纯判定模块）；配置
-selfExecCheck = off | audit | enforce，默认 audit，走 DEFAULT_CONFIG / normalizeConfig / runtime-config 白名单 / GET /dsh-leader/api/state。
+selfExecCheck = off | audit | enforce，默认 enforce；selfExecReadRun 同档位，默认 enforce（0.3 起；0.2.x 为 audit），走 DEFAULT_CONFIG /
+normalizeConfig / runtime-config 白名单 / GET /dsh-leader/api/state。
 
 ## 1. 问题
 
@@ -20,23 +21,35 @@ routeGate 只审「派活时的 [ROUTE] 头」，对「根本没有派活」这�
 
 ### 3.1 变更类调用（mutation，阈值 2 个不同路径）
 
-识别（lib/self-exec.js 的 classifyMutation）：已知写工具（write/edit/multi_edit/apply_patch/
-create_file/delete_file/move_file/copy_file、ops_* 写变体）；任意非只读工具的 args 含 file_path/filePath
-或真值 write（read/read_* 等只读工具豁免，否则读文件会被误判）；shell 里的明显写盘（重定向 > / >>、
-tee、sed/perl -i、truncate、dd of=、touch/mkdir/rm/mv/cp/ln/chmod/chown、git apply/checkout/...、
-PowerShell Set-Content/Out-File 等）。
+识别（lib/self-exec.js 的 classifyMutation）：
+- 已知写工具（write/edit/multi_edit/apply_patch/create_file/delete_file/move_file/copy_file、ops_* 写变体）；
+  任意非只读工具的 args 含 file_path/filePath，或 write 参数是 true / 非空字符串 / 非空数组 / 非空对象
+  （空串、0、false、空数组、空对象都不算；read/read_* 等只读工具豁免，否则读文件会被误判）。
+- run_code / python / node 等代码工具按代码正文识别：fs.writeFile、fs['writeFile']（方括号成员）、
+  fs.promises.rm、fs.cp、fs.rm、fs.unlink、fs.mkdir、fs.rename、fs.copyFile、fs.truncate、
+  fs.createWriteStream、fs.appendFile、fs.symlink、fs.chmod、fs.open(path, 'w')，以及 Path().write_text()、
+  shutil.copy、os.remove、open(path, 'w') 等。识别前先剥掉行注释、块注释、行首 # 注释与字符串内容，
+  注释或字符串里提到写盘 API 不算。
+- shell 里的明显写盘：重定向 > / >> / &>（引号感知；目标是变量时算「写盘但路径未知」）、tee、
+  sed/perl -i、truncate、dd of=、touch/mkdir/rm/mv/cp/ln/chmod/chown、git apply/checkout/...、
+  PowerShell Set-Content/Out-File 等。包装器先解包载荷再跑同一套分析：bash/sh/zsh -c（含 -lc）、
+  cmd /c、pwsh -Command、node -e、python -c、sudo/env/xargs/nohup/time 前缀、git -C/--git-dir 全局选项；
+  node -e / python -c 的载荷按代码正文分析。
 
-计数：按「不同路径」累计（复用 lib/slices.js 的 normalizeScope：小写、正斜杠、去 ./ 与尾斜杠，
-「./src/a.js」与「src/a.js」等价）；同一文件反复编辑只算 1 条；一个调用命中 N 个新路径算 N 条；
-解析不出路径的变更类调用（如 git checkout）每次折算 1 条未知路径。第 2 条不同路径的调用即触线：
-audit 放行并记 1 条事件；enforce 直接拒绝这次调用（主代理因此最多只改到 1 个文件）。
+计数：按「不同路径」累计。mutation 路径有独立归一（normalizeMutationPath，不复用写入范围的
+normalizeScope）：反斜杠统一正斜杠、去 ./ 与尾斜杠、大小写原样保留（A.js 与 a.js 是两个文件）、
+不按会话 cwd 解析相对路径（绝对路径与相对路径各算一条，取不到 cwd 时不猜、跨盘符不合并）、
+两点段只在前面有真实段时词法抵消（../x.js 与 x.js 不会被合并）。同一文件反复编辑只算 1 条；
+一个调用命中 N 个新路径算 N 条；解析不出路径的变更类调用（git checkout、含插值的模板字符串路径）
+每次折算 1 条未知路径。第 2 条不同路径的调用即触线：audit 放行并记 1 条事件；enforce 直接拒绝这次调用
+（主代理因此最多只改到 1 个文件）。
 
 ### 3.2 连续读/跑命令（read-run，阈值 3 次）
 
 - 「读」= read/read_*、ops_read_*、ops_stat/grep/glob/diff、grep/glob（只认本地文件）；
   「跑」= 所有 shell 工具调用（含写盘命令）。
-- 连续计数；任何其它工具调用会把连击清零。第 3 次连续读/跑触线：audit 每次连击只记首条；
-  enforce 拒绝第 3 次（重试仍拒，但派活/其它工具不受影响）。
+- 连续计数；任何其它工具调用会把连击清零。第 3 次连续读/跑触线：默认 enforce 直接拒绝第 3 次
+  （重试仍拒，但派活/其它工具不受影响）；显式配成 audit 时只记首条、不拦。
 
 ## 4. enforce 语义与死锁分析
 
@@ -62,8 +75,8 @@ event=self-execution，与 dispatch/slice-conflict 同台账，只新增、不�
 
 ## 6. 配置与暴露
 
-- DEFAULT_CONFIG.selfExecCheck='audit'；normalizeConfig 只接受 off/audit/enforce（trim+小写），
-  非法回落 audit；未知键照旧保留。
+- DEFAULT_CONFIG.selfExecCheck='enforce'、selfExecReadRun='enforce'（0.3 硬闸门不下放）；normalizeConfig
+  只接受 off/audit/enforce（trim+小写），非法回落 enforce；未知键照旧保留。
 - runtime-config 白名单校验 selfExecCheck；GET /dsh-leader/api/state 返回 selfExecCheck；
   PATCH /config 可热改（无需重启）。
 - /leader reset 清空本会话的自我执行计数（mutation 路径、连续连击、已派活标记）。
@@ -71,25 +84,35 @@ event=self-execution，与 dispatch/slice-conflict 同台账，只新增、不�
 
 ## 7. 误伤边界（明确不判）
 
-- 脚本内部写盘（node -e fs.writeFileSync、python 脚本、构建工具产物）、npm/pnpm install、docker、
-  terminal_send 打字、run_code 内 node:fs：静态不可见，不判。
-- 只读工具参数里的 path 不算变更；通用探针只认 file_path/filePath 与真值 write，且 read/read_* 豁免。
+- 判不到的方法：os.system / subprocess / execSync 之类「代码里再开子进程」的载荷、eval 与动态
+  import、编码/加密后的代码、原生插件、terminal_send 打字、npm/pnpm install、docker、构建工具产物：
+  静态不可见，不判。
+- 只读工具参数里的 path 不算变更；通用探针只认 file_path/filePath 与真值 write（true / 非空字符串 /
+  非空数组 / 非空对象），且 read/read_* 豁免。
+- 代码里取不到静态路径的写盘（变量、表达式、含插值的模板字符串、fs.open 不带写模式）统一按
+  「一次调用 = 一条未知路径」折算，不编造路径；同一文件用变量路径连写两次会被算成 2 条未知路径
+  （宁可少判，不造错路径）。
+- heredoc 正文按数据处理：cat > f <<'EOF' 只算 f 一条路径，正文里的 > 与 rm 不算（正文本来就是数据）；
+  同理 shell 注释（# 行首/空白后）里的重定向与写命令也不算。
 - sed -i 只取最后一个非选项 token 当路径；多目标命令（chmod a b）可能只记一个，计数偏少。
 - 同一文件反复改只算 1 条，所以「一个文件改 10 次」不会触发 mutation；行数不参与判定
   （无法静态判断时按次数折算）。
 - 已派活即永久解除：先派一个空转任务即可绕过后续检测（当前口径的取舍，见 §8）。
 - 连续读/跑只认本地 read/shell；web 检索、todo/render 等会清零连击，不判。
-- enforce 下连续读 3 个文件即拦（第 3 次读/跑调用被 deny）；日常排障建议保持 audit，
-  只有确实要硬规则时再开 enforce。
+- 默认 selfExecReadRun=enforce，连续读 3 个文件即拦（第 3 次读/跑调用被 deny）；需要连续读/跑时
+  先派子代理（或显式把 selfExecReadRun 配成 audit，0.3 默认不下放给自执行）。
 - 子代理与嵌套会话完全不判。
+- 方括号形式 fs[...] 只在成员名可读时按名单区分读写：读方法（readFile/readdir/stat/...）豁免，
+  其余成员（含动态变量名）按变更类调用计——其他对象的同名成员调用（如 list.rm()）可能被误计，
+  属启发式代价。
 
 ## 8. 残余风险
 
 - 空转派活绕过；派活后主代理继续自执行不会被拦。
 - 写盘识别是启发式：读写混合工具、脚本封装、stdin 管道写盘会漏判；shell 变量路径（> "$OUT"）
-  记成未知路径而非真实路径。
+  记成未知路径而非真实路径。包装器只解到常见几层（上限 4 层），更深的嵌套按不可判定放行。
+- 代码里的 os.system / subprocess.run / execSync 载荷不判（本轮只覆盖 fs 与包装器里的直接命令）。
 - git add/commit 这类只改索引/对象、不直接落工作区的命令不判。
-- pwsh -Command "Set-Content …" 把写命令藏在参数里的调用漏判（只识别命令头与显式 -Path）。
 - 检测状态在内存：宿主重启/插件重载后计数清零（audit 台账保留历史）。
 - 派活放行即视为「已派活」（即使下游 hook 最终拒绝该次派发）；被 routeGate 拒绝的派发不计入。
 - 只 deny 单次调用，不阻止模型换一个工具继续（如改用 run_code），属于软拒定位。
@@ -98,3 +121,7 @@ event=self-execution，与 dispatch/slice-conflict 同台账，只新增、不�
 
 test/self-exec.test.mjs 覆盖：audit 记账（mutation/read-run）、enforce 两种拒绝、已派活不拦、
 off 不记、子代理会话不生效、同路径去重与 ./ 归一、ops_bash 写盘识别、session 与工具序列字段、/state 暴露。
+另有对抗用例：fs 点号 / 方括号 / promises / 动态方法名与 fs.open 写模式、shell 包装器（pwsh -Command、
+bash -c 与 -lc、cmd /c、sh -c、node -e、python -c、sudo/env/xargs、git -C）、注释与字符串里的写盘 API
+不误报、heredoc 正文不误报、write 参数真值、模板字符串不编造路径、mutation 路径不合并
+（../x.js 与 x.js、绝对与相对、跨盘符、大小写）。
