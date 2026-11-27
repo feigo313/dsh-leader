@@ -39,7 +39,6 @@ window.__ModuleLoader__.load({
       "group.contract": m("合同注入", "Contract injection"),
       "group.selfExec": m("自我执行门禁", "Self-execution gate"),
       "group.dispatch": m("派活门禁", "Dispatch gate"),
-      "group.archive": m("归档", "Archiving"),
       "group.runtime": m("运行", "Runtime"),
       "group.version": m("版本", "Version"),
       "stat.source": m("文本来源", "Text source"),
@@ -48,20 +47,15 @@ window.__ModuleLoader__.load({
       "stat.selfExecRead": m("连读调用", "Read & run calls"),
       "stat.routeGate": m("路由门禁", "Route gate"),
       "stat.modelCheck": m("模型/等级核对", "Model & effort check"),
-      "stat.archiveAuto": m("自动归档", "Archive on completion"),
-      "stat.reuseWindow": m("复用窗口", "Reuse window"),
       "stat.active": m("活跃子代理", "Active subagents"),
       "stat.audit": m("审计事件", "Audit events"),
       "stat.version": m("版本号", "Version"),
-      "value.on": m("开", "On"),
-      "value.off": m("关", "Off"),
       "mode.off": m("off · 不介入", "off · no gate"),
       "mode.audit": m("audit · 只记录", "audit · record"),
       "mode.enforce": m("enforce · 拦截", "enforce · block"),
       "status.sourceOverride": m("用户覆盖 protocol.md", "User override protocol.md"),
       "status.sourceDefault": m("出厂默认 protocol.default.md", "Bundled protocol.default.md"),
       "unit.lines": m("行", "lines"),
-      "unit.minutes": m("分钟", "min"),
       "unit.entries": m("条", "entries"),
       "err.connect": m("无法连接 Leader 接口 ", "Cannot reach the Leader API "),
       "err.read": m("读取接口响应失败：", "Failed to read the API response: "),
@@ -224,7 +218,6 @@ window.__ModuleLoader__.load({
         if (typeof value !== "number" || !Number.isFinite(value)) return DASH
         return unit ? value + " " + unit : String(value)
       }
-      const onOff = (value) => (value === true ? t("value.on") : value === false ? t("value.off") : DASH)
       const choice = (value, key) => {
         if (typeof value !== "string" || value.length === 0) return DASH
         return t(key)
@@ -251,9 +244,6 @@ window.__ModuleLoader__.load({
           h(StatGroup, { title: t("group.dispatch") },
             h(Stat, { label: t("stat.routeGate") }, h(ModeTag, { mode: data.routeGate, t: t })),
             h(Stat, { label: t("stat.modelCheck") }, h(ModeTag, { mode: data.routeModelCheck, t: t }))),
-          h(StatGroup, { title: t("group.archive") },
-            h(Stat, { label: t("stat.archiveAuto") }, onOff(data.archiveOnComplete)),
-            h(Stat, { label: t("stat.reuseWindow") }, amount(data.reuseWindowMinutes, t("unit.minutes")))),
           h(StatGroup, { title: t("group.runtime") },
             h(Stat, { label: t("stat.active") }, amount(data.activeCount, null)),
             h(Stat, { label: t("stat.audit") }, amount(data.auditCounts && data.auditCounts.entries, t("unit.entries")))),

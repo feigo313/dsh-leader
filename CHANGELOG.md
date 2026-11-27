@@ -4,6 +4,12 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.2.9 (2026-11-27)
+
+### Changed
+
+- The settings status page no longer renders the **Archiving** group: `archiveOnComplete` and `reuseWindowMinutes` are not shown anywhere. `GET /dsh-leader/api/state` still reports both fields and automatic archiving is unchanged.
+
 ## 0.2.8 (2026-11-27)
 
 ### Changed

@@ -4,6 +4,12 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.2.9 (2026-11-27)
+
+### Changed
+
+- 设置页状态卡不再渲染**归档**组：`archiveOnComplete` 与 `reuseWindowMinutes` 不再展示；`GET /dsh-leader/api/state` 仍返回这两项，自动归档行为不变。
+
 ## 0.2.8 (2026-11-27)
 
 ### Changed
