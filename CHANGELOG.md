@@ -4,6 +4,13 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.2.10 (2026-11-27)
+
+### Changed
+
+- The plugin detail section no longer opens with an empty band: the hairline, top margin and top padding above the "Leader Contract" card are gone, so the card sits directly under the plugin's version row. The standalone divider between the page header and the status card is gone as well.
+- Status groups lay out horizontally: the status list is now a `grid` with `repeat(auto-fit, minmax(220px, 1fr))` columns that spans the full container and folds back to a single column in a narrow slot, instead of a left-hand column with empty space on the right.
+
 ## 0.2.9 (2026-11-27)
 
 ### Changed

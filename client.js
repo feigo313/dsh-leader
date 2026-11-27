@@ -94,9 +94,8 @@ window.__ModuleLoader__.load({
          the Plugins detail section, so it owns its width instead of trusting
          the host axis. width:100% + minWidth:0 fills either slot and there is
          no max-width or align-self to shrink it into a narrow strip on a wide
-         page. Natural height only: 8px gap + 1px hairline divider = 17px
-         between blocks (16-18px band), no height:100% and no flex-grow, so the
-         card never stretches vertically. */
+         page. Natural height only: an 8px gap separates blocks, with no
+         height:100% and no flex-grow, so the card never stretches vertically. */
       page: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 8, width: "100%", minWidth: 0, padding: "0 0 8px", color: C.text, fontSize: 13, lineHeight: 1.55 },
       section: { display: "flex", flexDirection: "column", gap: 10, width: "100%", minWidth: 0 },
       head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minWidth: 0 },
@@ -104,7 +103,6 @@ window.__ModuleLoader__.load({
       heading: { margin: 0, fontSize: 13, fontWeight: 600, lineHeight: 1.5 },
       /* Running copy (not the card) keeps a readable measure on wide pages. */
       desc: { margin: 0, fontSize: 12, lineHeight: 1.55, color: C.sub, maxWidth: 760 },
-      divider: { height: 1, background: C.border, margin: 0 },
       /* Header label block: flex shorthand is safe because the parent is a ROW
          flex; never use this style as a direct child of a column container. */
       rowText: { display: "flex", flexDirection: "column", gap: 2, flex: "1 1 260px", minWidth: 0 },
@@ -117,13 +115,13 @@ window.__ModuleLoader__.load({
       tagOff: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.border, background: "transparent", color: C.faint, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagWarn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.danger, background: "rgba(192,57,43,0.08)", color: C.danger, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagInfo: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.accent, background: "rgba(47,98,240,0.08)", color: C.accent, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
-      groupList: { display: "flex", flexDirection: "column", gap: 12, width: "100%", minWidth: 0 },
+      groupList: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, width: "100%", minWidth: 0, alignItems: "start" },
       statGroup: { display: "flex", flexDirection: "column", gap: 4, width: "100%", minWidth: 0 },
       statList: { display: "flex", flexDirection: "column", gap: 2, width: "100%", minWidth: 0 },
       statRow: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", fontSize: 12.5, lineHeight: 1.6, minWidth: 0 },
       statLabel: { flex: "0 0 auto", minWidth: 132, color: C.sub },
       statValue: { flex: "1 1 auto", minWidth: 0, color: C.text, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" },
-      pluginSection: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 10, width: "100%", minWidth: 0, marginTop: 8, paddingTop: 12, borderTop: "1px solid " + C.border },
+      pluginSection: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 10, width: "100%", minWidth: 0 },
     }
 
     const messageOf = (error, t) => (error instanceof Error && error.message ? error.message : t("err.unknown"))
@@ -182,9 +180,6 @@ window.__ModuleLoader__.load({
         h("div", { style: S.statList }, children))
     }
 
-    const Divider = () => h("div", { style: S.divider, role: "separator" })
-
-
     function LeaderSettingsPage(props) {
       const t = props.t
       const embedded = props.embedded === true
@@ -234,7 +229,7 @@ window.__ModuleLoader__.load({
         : h("p", { style: S.muted }, stateLoading ? t("section.loading") : "")
 
       const statusList = data
-        ? h("div", { style: S.groupList },
+        ? h("div", { style: S.groupList, "data-dsh-leader-groups": "grid" },
           h(StatGroup, { title: t("group.contract") },
             h(Stat, { label: t("stat.source") }, choice(data.source, data.source === "override" ? "status.sourceOverride" : "status.sourceDefault")),
             h(Stat, { label: t("stat.lines") }, amount(data.lines, t("unit.lines")))),
@@ -259,7 +254,6 @@ window.__ModuleLoader__.load({
 
       return h("section", { style: S.page, "data-dsh-leader-status": "readonly" },
         header,
-        header ? h(Divider) : null,
         h("div", { style: S.section }, status, stateAlert),
         statusList)
     }
