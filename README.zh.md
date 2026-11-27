@@ -45,19 +45,20 @@
 
 ## 自我执行检测
 
-同一个 `pre-execute` hook 还负责发现「主代理没派活、自己把实现做了」。判断口径是「本会话有没有派出过子代理」，不看正文怎么写。
+同一个 `pre-execute` hook 还负责发现「主代理没派活、自己把实现做了」。一次调用只属于一个分类：`mutation > run > read`。
 
-- **作用范围**：只对根会话、合同已开启、且本会话尚未派出过子代理时生效；派出第一个子代理后，本会话不再干预。
-- **档位**：两条独立线——`selfExecCheck`（`off` / `audit` / `enforce`，默认 `enforce`）只管变更类调用；`selfExecReadRun`（`off` / `audit` / `enforce`，默认 `enforce`）只管连续读/跑。
-- **变更类记账**：写工具、带 `file_path` / `path` 或 `write` 参数的调用、shell 里的明显写盘命令（重定向、`tee`、`sed -i`、`dd of=`、git 写子命令、PowerShell 写 cmdlet），以及 `run_code` / `code` / `python` 里调用 fs 写盘 API 的代码（`fs.writeFile`、`writeFileSync`、`appendFile`、`rename`、`copyFile`、`unlink`、`mkdir`、`createWriteStream`、Python `open(..., 'w')`、`write_text`、`shutil.copy`、`os.remove`）。按「不同路径」在会话内累计，同一文件反复改只算 1 条；解析不出路径的变更类调用按「一次调用 = 一条未知路径」折算。
-- **连续读跑记账**：连续的「读本地文件 / 跑命令」调用会累计成一条 streak，其他工具调用会把它清零。
-- **触线**：第 2 条不同路径，或连续第 3 次读 / 跑调用。
+- **作用范围与豁免**：只对根会话、合同已开启时生效。豁免只认真实派活：宿主 `subagent/start` 的 `parentSessionId` 匹配本会话时，子代理活跃期间豁免，最后一个 `subagent/end` 之后再给 10 分钟宽限。放行一次 `[ROUTE]` 派活调用不再授予豁免——空转派活不是免费绕过。
+- **档位**：两条独立线——`selfExecCheck`（`off` / `audit` / `enforce`，默认 `enforce`）只管变更类调用；`selfExecReadRun`（`off` / `audit` / `enforce`，默认 `enforce`）只管 run 动作。
+- **读免费**：只读工具（`read`、`read_files`、`grep`、`glob`、`ops_read_*`、`ops_stat`、`list_*`）不计数、不清零、不拦。
+- **变更类记账**：写工具、带 `file_path` / `path` 或 `write` 参数的调用、shell 里的明显写盘命令（重定向、`tee`、`sed -i`、`dd of=`、git 写子命令、PowerShell 写 cmdlet），以及 `run_code` / `code` / `python` 里调用 fs 写盘 API 的代码（`fs.writeFile`、`writeFileSync`、`appendFile`、`rename`、`copyFile`、`unlink`、`mkdir`、`createWriteStream`、Python `open(..., 'w')`、`write_text`、`shutil.copy`、`os.remove`）。按「不同路径」在会话内累计，同一文件反复改只算 1 条；嵌套 `edits[]` 与补丁正文（`+++` 文件头、`*** Update File:`、`diff --git`）按每个文件计，Windows 路径折叠大小写；解析不出路径的变更类调用按「一次调用 = 一条未知路径」折算。
+- **run 记账**：`shell` / `pwsh` / `ops_bash` / `terminal_send` / 未判 mutation 的 `run_code` 各计 1 次，落在 `selfExecRunWindowMinutes`（默认 10 分钟）滑动窗口里。没有命令白名单：`npm test` 与 `git status` 一样计数。被拒调用不计数，窗口过期自愈。
+- **触线**：第 2 条不同变更路径，或窗口内第 3 次 run 动作（`selfExecRunThreshold`，默认 3）。
 - **结果**：`audit` 往 `audit.jsonl` 记一条 `self-execution` 事件后放行；`enforce` 拒绝这一次调用——被拒的调用不算已执行，工具仍可见、参数不改，重试仍会被拒。派活本身不受这条检测影响，不会把会话卡死。
-- **关闭方式**：设置页不渲染这个开关（它不是日常选项）；直接写运行期配置层 `$DSH_HOME/dsh-leader/config.json` 的 `{"selfExecCheck":"off"}` 或 `{"selfExecReadRun":"enforce"}`，删掉该键回到默认档。
+- **关闭方式**：设置页不渲染这个开关（它不是日常选项）；直接写运行期配置层 `$DSH_HOME/dsh-leader/config.json` 的 `{"selfExecCheck":"off"}` 或 `{"selfExecReadRun":"enforce"}`，删掉该键回到默认档；`/leader reset` 清空本会话计数与豁免状态。
 
 ## 设置页与 HTTP API
 
-设置页注册在宿主 `settings.section`，标题「Leader 合同」，文案随 DSH 界面语言中英自适应。页面是**只读状态卡**，只报告插件接管了什么：合同注入（开关 / 文本来源 / 行数）、自我执行门禁（变更调用、连读调用）、派活门禁（路由门禁、模型/等级核对）、归档（自动、复用窗口）、运行计数（活跃子代理、审计事件），宿主提供版本号时显示版本。刻意不放任何可操作控件：需要人选的项不下放，合同文本只在文件层，配置走 `$DSH_HOME/dsh-leader/config.json` 与 HTTP API。
+设置页注册在宿主 `settings.section`，标题「Leader 合同」，文案随 DSH 界面语言中英自适应。页面是**只读状态卡**，只报告插件接管了什么：合同注入（开关 / 文本来源 / 行数）、自我执行门禁（变更调用、窗口内 run 调用）、派活门禁（路由门禁、模型/等级核对）、归档（自动、复用窗口）、运行计数（活跃子代理、审计事件），宿主提供版本号时显示版本。刻意不放任何可操作控件：需要人选的项不下放，合同文本只在文件层，配置走 `$DSH_HOME/dsh-leader/config.json` 与 HTTP API。
 
 宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）：
 
@@ -90,7 +91,9 @@
 | `routeGate` | `audit` | `off` / `audit` / `enforce`：只校验 prompt 头存在与切片冲突 |
 | `routeModelCheck` | `audit` | `off` / `audit` / `enforce`：核对 `[ROUTE]` 的 `model=` / `effort=` 声明与实际派发参数 |
 | `selfExecCheck` | `enforce` | `off` / `audit` / `enforce`：主代理派活前自己的变更类调用（第 2 个不同路径在 enforce 下直接拒） |
-| `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`：连续读/跑调用（阈值 3）；默认 audit，因为 leader 验收必须能读 |
+| `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`：滑动窗口内的 run 动作（第 `selfExecRunThreshold` 次被拒）；只读工具免费 |
+| `selfExecRunThreshold` | `3` | 正整数：窗口内第几次 run 动作触线 |
+| `selfExecRunWindowMinutes` | `10` | 正数：run 滑动窗口的分钟数 |
 | `parallelFirst` | `false` | 已归一与暴露；合同文本未按此插值，当前实现无行为接线 |
 | `sliceGroupSize` | `5` | 每组切片数（容量计算） |
 | `maxActiveSubagents` | `8` | 宿主硬上限镜像，用于容量展示 |

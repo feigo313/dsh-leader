@@ -39,7 +39,7 @@ import {
   dispatchDeclarationIssues,
   resolveDispatchDefaults,
 } from './lib/dispatch-defaults.js'
-import { SELF_EXEC_EVENT, createSelfExecTracker } from './lib/self-exec.js'
+import { DISPATCH_TOOLS, SELF_EXEC_EVENT, createSelfExecTracker } from './lib/self-exec.js'
 import {
   appendTeamNotice,
   isTeamToolName,
@@ -56,8 +56,11 @@ export const SECTION_NAME = 'dsh-leader:protocol'
 /** /leader 命令名（宿主要求小写，不带斜杠）。 */
 export const COMMAND_NAME = 'leader'
 
-/** 三个派活工具：只有它们的 prompt 参数参与 [ROUTE] 门禁（PLAN §4.3）。 */
-export const DISPATCH_TOOLS = Object.freeze(['subagent', 'subagent_fork', 'subagent_omp'])
+/**
+ * 三个派活工具：只有它们的 prompt 参数参与 [ROUTE] 门禁（PLAN §4.3）。
+ * 定义在 lib/self-exec.js（分类器也用它），这里再导出，保持单一事实来源。
+ */
+export { DISPATCH_TOOLS }
 
 /** 工具签名里带 provider/model/reasoning_effort 的派活工具（实际参数只能核对这些）。 */
 export const MODEL_ARG_TOOLS = Object.freeze(['subagent'])
@@ -272,17 +275,24 @@ function selfExecMutationDenyReason(mutation) {
   return 'leader 驳回：主代理不得自己改 ≥2 个文件，请先派子代理（[ROUTE] 头）再改' + sample
     + '。本会话已尝试 ' + (mutation?.distinctPathsAfter ?? 2) + ' 个不同路径'
     + '（selfExecCheck=enforce，合同 protocol.default.md 十一 / ' + ROUTE_CONTRACT_REF + '）；'
+    + '也可运行 /leader reset 清空本会话计数后重试；'
     + SELF_EXEC_SWITCH_HINT
     + '本插件只做调用级软拒：不改写参数、不摘工具，也不冒充物理限制。'
 }
 
-function selfExecSequenceDenyReason(info) {
-  const tools = Array.isArray(info?.streakTools) && info.streakTools.length > 0
-    ? info.streakTools.join(' → ')
-    : (info?.tool ?? '工具')
-  return 'leader 驳回：主代理不得连续自己读+跑命令 ≥3 次（本次第 ' + (info?.streakAfter ?? 3)
-    + ' 次：' + tools + '）。请先派子代理（[ROUTE] 头）再接活'
+function selfExecRunDenyReason(info) {
+  const run = info?.run ?? {}
+  const tools = Array.isArray(run.tools) && run.tools.length > 0
+    ? run.tools.join(' → ')
+    : (info?.tool ?? '命令')
+  const minutes = Math.round(((run.windowMs ?? 600000) / 60_000) * 10) / 10
+  const threshold = run.threshold ?? 3
+  return 'leader 驳回：主代理不得在 ' + minutes + ' 分钟窗口内自己跑 ≥' + threshold
+    + ' 个 run 动作（本次第 ' + (run.countAfter ?? threshold) + ' 次：' + tools + '）。'
+    + '读文件不计次；被拒的调用不计数，窗口过期自动恢复。'
+    + '请先派子代理（[ROUTE] 头）再接活'
     + '（selfExecReadRun=enforce，合同 protocol.default.md 十一 / ' + ROUTE_CONTRACT_REF + '）；'
+    + '也可运行 /leader reset 清空本会话计数后重试；'
     + SELF_EXEC_READ_RUN_SWITCH_HINT
     + '本插件只做调用级软拒：不改写参数、不摘工具，也不冒充物理限制。'
 }
@@ -402,7 +412,8 @@ export function createLeaderRuntime(options = {}) {
     }
   }
   const registry = createScopeRegistry({ now: clock })
-  const selfExec = createSelfExecTracker()
+  // 注入运行期时钟：滑窗与派活宽限都用同一个 now（测试可注入假时钟）。
+  const selfExec = createSelfExecTracker({ now: clock })
   const state = {
     globalEnabled: cfg().enabled,
     globalTouched: false,
@@ -987,7 +998,16 @@ export function createLeaderRuntime(options = {}) {
           if (run.persisted && run.id === childSessionId) state.runs.delete(key)
         }
       }
-      markDispatched(asString(info.parentSessionId))
+      // v2.1：只有宿主真实的 subagent/start 才置豁免位（parentSessionId 匹配本会话）。
+      // pre-execute 里「派活调用被放行」只进审计计数，空转派活不再解除门禁。
+      try {
+        selfExec.beginDispatch(asString(info.parentSessionId), {
+          id: asString(info.id),
+          runId: asString(info.runId),
+        })
+      } catch (error) {
+        degrade('self-exec-subagent-start', error)
+      }
       state.activeCount += 1
       state.runs.set(runId, {
         runId,
@@ -1030,6 +1050,12 @@ export function createLeaderRuntime(options = {}) {
       const abnormal = stopReason !== 'completed'
       if (abnormal) state.abnormalEnds += 1
       const childId = asString(info.id) ?? run?.id ?? null
+      // v2.1：最后一个子代理结束后给 10 分钟宽限，之后恢复 run 计数。
+      try {
+        selfExec.endDispatch({ id: childId, runId })
+      } catch (error) {
+        degrade('self-exec-subagent-end', error)
+      }
       if (run) {
         run.endedAt = clock()
         run.stopReason = stopReason
@@ -1291,28 +1317,42 @@ export function createLeaderRuntime(options = {}) {
   }
 
   /**
-   * 主代理自我执行检测（selfExecCheck）。
+   * 主代理自我执行检测（v2.1：分类互斥，mutation > run > read）。
    *
-   * 只对根会话、未派过活、合同开启的会话生效；一切异常只降级，绝不阻断工具。
-   * audit 只记账；enforce 在触线调用上拒绝，且不落账（被拒的调用不算已执行）。
-   * 派活工具在本函数之前分流，因此检测不会拦住派活本身（无死锁）。
+   * 只对根会话、合同开启、未处于派活豁免期的会话生效；一切异常只降级，绝不阻断工具。
+   * - mutation（selfExecCheck）：2 个不同路径触线，enforce 拒该次调用；
+   * - run（selfExecReadRun）：窗口内第 selfExecRunThreshold 次 run 动作触线，enforce 拒；
+   * - read：不计数、不清零、不拦；
+   * - 豁免只认宿主 subagent/start（parentSessionId 匹配本会话）：活跃期间 + 最后一个 end 后 10 分钟。
+   * 派活工具在 pre-execute 更早分流，永远不计数、不拦；拒绝后仍可派活（无死锁）。
+   * audit 只记账：mutation 触线后每新增一个不同路径记 1 条；run 每个窗口只记首条。
    */
   function selfExecGate(exec, tool, sessionId) {
     try {
-      const mutationMode = cfg().selfExecCheck
-      const readRunMode = cfg().selfExecReadRun
-      if (mutationMode === 'off' && readRunMode === 'off') return null
+      const live = cfg()
+      const mutationMode = live.selfExecCheck
+      const runMode = live.selfExecReadRun
+      if (mutationMode === 'off' && runMode === 'off') return null
       if (!sessionId) return null
       if (!isRootSessionContext(exec)) return null
-      if (selfExec.dispatchedCount(sessionId) > 0) return null
       if (!effectiveEnabled(sessionId)) return null
 
-      const info = selfExec.inspect(sessionId, tool, exec?.arguments)
+      // 豁免只认真实派活（subagent/start）；pre-execute 的派活调用只记账、不置位。
+      if (selfExec.exemption(sessionId).exempt) return null
+
+      const info = selfExec.inspect(sessionId, tool, exec?.arguments, {
+        runThreshold: live.selfExecRunThreshold,
+        runWindowMs: Math.round(live.selfExecRunWindowMinutes * 60_000),
+      })
       if (!info) return null
 
-      const mutationCrossed = Boolean(info.mutation)
+      const mutationCrossed = info.classification === 'mutation'
+        && info.mutation !== null
         && info.mutation.distinctPathsAfter >= selfExec.threshold
-      const sequenceCrossed = info.readRun === true && info.sequenceCrossed === true
+      const runCrossed = info.classification === 'run'
+        && info.run !== null
+        && info.run.crossed
+      const dispatched = selfExec.dispatchedCount(sessionId)
 
       // ① 变更类路径触线优先拒绝（理由最具体，也是 Boss 要求的口径）。
       if (mutationMode === 'enforce' && mutationCrossed) {
@@ -1330,31 +1370,34 @@ export function createLeaderRuntime(options = {}) {
           paths: info.mutation.pathsSample,
           tools: info.toolsAfter,
           recentTools: info.toolsAfter,
-          dispatched: 0,
+          dispatched,
         })
         return { kind: 'deny', reason: selfExecMutationDenyReason(info.mutation) }
       }
 
-      // ② 连续读/跑命令触线：只有 selfExecReadRun=enforce 才拒；selfExecCheck 不再管这条。
-      if (readRunMode === 'enforce' && sequenceCrossed) {
+      // ② run 触线：只有 selfExecReadRun=enforce 才拒；与 selfExecCheck 互不影响。
+      if (runMode === 'enforce' && runCrossed) {
         state.deniedCount += 1
         record({
           event: SELF_EXEC_EVENT,
-          kind: 'read-run',
+          kind: 'run',
           gate: 'enforce',
           tool,
           session: sessionId,
           ok: false,
           denied: true,
-          count: info.streakAfter,
-          tools: info.streakTools,
+          count: info.run.countAfter,
+          threshold: info.run.threshold,
+          windowMs: info.run.windowMs,
+          windowStart: info.run.windowStart,
+          tools: info.run.tools,
           recentTools: info.toolsAfter,
-          dispatched: 0,
+          dispatched,
         })
-        return { kind: 'deny', reason: selfExecSequenceDenyReason(info) }
+        return { kind: 'deny', reason: selfExecRunDenyReason(info) }
       }
 
-      // ③ 放行并落账；audit 在触线时每条判定线各记一次（同一次调用同时触线时只记 mutation）。
+      // ③ 放行并落账；分类互斥，所以同一调用只可能落一条线。
       selfExec.commit(sessionId, info)
       if (mutationMode === 'audit' && mutationCrossed
         && info.mutation.distinctPathsAfter > selfExec.recordedPaths(sessionId)) {
@@ -1372,21 +1415,25 @@ export function createLeaderRuntime(options = {}) {
           paths: info.mutation.pathsSample,
           tools: info.toolsAfter,
           recentTools: info.toolsAfter,
-          dispatched: 0,
+          dispatched,
         })
-      } else if (readRunMode === 'audit' && sequenceCrossed) {
+      } else if (runMode === 'audit' && runCrossed && info.run.flagged !== true) {
+        selfExec.markRunFlagged(sessionId)
         record({
           event: SELF_EXEC_EVENT,
-          kind: 'read-run',
+          kind: 'run',
           gate: 'audit',
           tool,
           session: sessionId,
           ok: true,
           denied: false,
-          count: info.streakAfter,
-          tools: info.streakTools,
+          count: info.run.countAfter,
+          threshold: info.run.threshold,
+          windowMs: info.run.windowMs,
+          windowStart: info.run.windowStart,
+          tools: info.run.tools,
           recentTools: info.toolsAfter,
-          dispatched: 0,
+          dispatched,
         })
       }
       return null
@@ -1396,11 +1443,14 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
-  /** 记录「本会话已派出过子代理」；派活被 routeGate 拒绝时不算。 */
-  function markDispatched(sessionId) {
+  /**
+   * 记一次「派活调用被放行」的审计计数（v2.1：只记账，不置豁免位）。
+   * 豁免只由宿主的 subagent/start（parentSessionId 匹配本会话）置位。
+   */
+  function noteDispatchAttempt(sessionId) {
     if (typeof sessionId !== 'string' || sessionId.length === 0) return
     try {
-      selfExec.markDispatched(sessionId)
+      selfExec.noteDispatchAttempt(sessionId)
     } catch (error) {
       degrade('self-exec-dispatch', error)
     }
@@ -1431,7 +1481,7 @@ export function createLeaderRuntime(options = {}) {
         : 'off'
       // routeGate 与默认模型接管都关：零解析、零记账（与原版行为逐字一致）。
       if (gate === 'off' && defaultsMode === 'off') {
-        markDispatched(sessionId)
+        noteDispatchAttempt(sessionId)
         return await passThrough()
       }
 
@@ -1477,8 +1527,8 @@ export function createLeaderRuntime(options = {}) {
           })
           if (denied) return { kind: 'deny', reason: dispatchEnforcementReason(missing, liveCfg) }
         }
-        // F5：只要派活被放行（哪怕 [ROUTE] 没解析成功），都算「已派活」，解除 self-exec 判定。
-        markDispatched(sessionId)
+        // v2.1：派活被放行只记审计计数；豁免等宿主的 subagent/start（空转派活不再解除判定）。
+        noteDispatchAttempt(sessionId)
         return await passThrough()
       }
 
@@ -1546,7 +1596,7 @@ export function createLeaderRuntime(options = {}) {
             dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues),
           })
         }
-        markDispatched(sessionId)
+        noteDispatchAttempt(sessionId)
         return await passThrough()
       }
 
@@ -1575,7 +1625,7 @@ export function createLeaderRuntime(options = {}) {
             ? { dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues) }
             : {}),
         })
-        markDispatched(sessionId)
+        noteDispatchAttempt(sessionId)
         return await passThrough()
       }
 
@@ -1622,7 +1672,7 @@ export function createLeaderRuntime(options = {}) {
           ? { dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues) }
           : {}),
       })
-      markDispatched(sessionId)
+      noteDispatchAttempt(sessionId)
       return await passThrough()
     } catch (error) {
       degrade('pre-execute', error)
@@ -2079,7 +2129,17 @@ export function createLeaderRuntime(options = {}) {
     getSessionId,
     stats,
     readAudit,
-    selfExecStats: (sessionId) => selfExec.snapshot(sessionId),
+    selfExecStats: (sessionId) => {
+      try {
+        const live = cfg()
+        return selfExec.snapshot(sessionId, {
+          runThreshold: live.selfExecRunThreshold,
+          runWindowMs: Math.round(live.selfExecRunWindowMinutes * 60_000),
+        })
+      } catch {
+        return selfExec.snapshot(sessionId)
+      }
+    },
     degrade,
     dispose,
     paths: {
@@ -2139,6 +2199,13 @@ function createFallbackRuntime(config) {
       distinctPaths: 0,
       dispatched: 0,
       recordedPaths: 0,
+      runHits: 0,
+      runInWindow: 0,
+      runThreshold: 3,
+      runWindowMs: 600000,
+      activeChildren: 0,
+      graceUntil: 0,
+      exempt: false,
       streak: 0,
       sequenceFlagged: false,
     }),

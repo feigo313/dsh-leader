@@ -69,9 +69,12 @@ No multi-model racing, no writing the same task several ways, no version cherry-
 
 11. Self-execution checks (selfExecCheck / selfExecReadRun)
 Hard rule: before you change your second file yourself, dispatch a subagent first — this one is enforced and the call is rejected.
-- selfExecCheck (default enforce) counts mutation calls that touch 2+ distinct paths; audit records, enforce rejects that call.
-- selfExecReadRun (default enforce) counts 3+ consecutive read / run-command calls; audit records, enforce rejects that call. selfExecCheck no longer governs this line. If verification really needs repeated reads, dispatch a verifier first or switch this line to audit/off explicitly.
-- Static visibility: writes inside run_code / code tools are detected by regex over the code string (a hit counts one path; an unparseable target counts as one unknown path); shell-internal scripts, build artifacts and terminal_send typing remain blind spots. This is a soft rejection, not a sandbox.
-- Neither check applies to subagents, nested sessions, or a session that has already dispatched; all three dispatch tools are exempt.
+- Classification is exclusive (mutation > run > read): one call counts on at most one line, never two.
+- selfExecCheck (default enforce) counts mutation calls that touch 2+ distinct paths (one file rewritten counts once; a multi-file patch counts every file); audit records, enforce rejects that call.
+- selfExecReadRun (default enforce) counts run actions in a sliding window of selfExecRunWindowMinutes (default 10): shell / pwsh / ops_bash / terminal_send / run_code count one each, and the selfExecRunThreshold-th call (default 3) is rejected. There is no command whitelist — every command counts, including npm test and git status. Read-only tools (read, grep, glob, ops_read_*, list_*) are free: they never count, never reset, and are never rejected.
+- Denied calls are not counted. The window self-heals when it expires; reading files and dispatching still work while rejected.
+- Exemption comes only from a real dispatch: the host's subagent/start with this session's parentSessionId exempts the session while that subagent is alive, plus 10 minutes after the last subagent/end. A [ROUTE] dispatch call itself is never counted or blocked, but it no longer grants exemption on its own (an empty dispatch is not a bypass).
+- Static visibility: writes inside run_code / code tools are detected by regex over the code string (a hit counts one path; an unparseable target counts as one unknown path); shell-internal scripts, build artifacts and terminal_send typing remain blind spots. Non-file writers (mnemon_*, univer_*, mcp_*, schedule_*) are not counted, and the read-only prefix fallback (read_ / get_ / list_ / search_ / find_) can misclassify a third-party writer as read-only — known blind spots. This is a soft rejection, not a sandbox.
+- Neither check applies to subagents or nested sessions; the three dispatch tools are exempt.
 
 12. Never bypass this contract with "do the work first, summarize afterwards"; for complex work, present the plan and dispatch first.

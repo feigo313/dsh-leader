@@ -4,6 +4,20 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.2.12 (2026-11-27)
+
+### Changed
+
+- 自我执行门禁 v2.1。分类互斥（`mutation > run > read`）：一次调用只落一条线。只读工具（`read` / `grep` / `glob` / `ops_read_*` / `list_*`）免费——不计数、不清零、不拦。
+- run 动作（`shell` / `pwsh` / `ops_bash` / `terminal_send` / 未判 mutation 的 `run_code`）改按 10 分钟滑动窗口计数，第 `selfExecRunThreshold` 次（默认 3）触线即拒。没有命令白名单：`npm test` 与 `git status` 一样计数。
+- 豁免只认真实派活：宿主 `subagent/start`（`parentSessionId` 匹配本会话）在子代理活跃期间豁免，最后一个 `subagent/end` 之后再给 10 分钟宽限。放行一次 `[ROUTE]` 派活调用不再授予豁免，空转派活不是免费绕过。
+- 多文件补丁与 `edits[]` 收集每个路径（`apply_patch` 改 3 个文件计 3 条）；解析补丁文件头（`+++`、`*** Update File:`、`diff --git`），Windows 路径折叠大小写。
+- 被拒调用不计数，窗口过期自愈；两条拒绝理由都补上 `/leader reset` 出口。
+
+### Added
+
+- 新增配置 `selfExecRunThreshold`（默认 3）与 `selfExecRunWindowMinutes`（默认 10），进运行期配置白名单与 `GET /dsh-leader/api/state`。
+
 ## 0.2.11 (2026-11-27)
 
 ### Changed

@@ -15,6 +15,8 @@ test('默认值与 PLAN §4.1 表格一致', () => {
     routeModelCheck: 'audit',
     selfExecCheck: 'enforce',
     selfExecReadRun: 'enforce',
+    selfExecRunThreshold: 3,
+    selfExecRunWindowMinutes: 10,
     dispatchModel: null,
     dispatchEffort: null,
     dispatchModelRequired: 'off',
@@ -40,6 +42,8 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     routeModelCheck: 'enforce',
     selfExecCheck: 'enforce',
     selfExecReadRun: 'enforce',
+    selfExecRunThreshold: 5,
+    selfExecRunWindowMinutes: 2.5,
     dispatchModel: 'openai/gpt-4o',
     dispatchEffort: 'high',
     dispatchModelRequired: 'enforce',
@@ -60,6 +64,8 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     routeModelCheck: 'enforce',
     selfExecCheck: 'enforce',
     selfExecReadRun: 'enforce',
+    selfExecRunThreshold: 5,
+    selfExecRunWindowMinutes: 2.5,
     dispatchModel: 'openai/gpt-4o',
     dispatchEffort: 'high',
     dispatchModelRequired: 'enforce',
@@ -78,6 +84,19 @@ test('合法值原样保留（含小数与 0 边界）', () => {
   const frac = normalizeConfig({ reuseWindowMinutes: 2.5, auditLogMaxMB: 1.5 })
   assert.equal(frac.reuseWindowMinutes, 2.5)
   assert.equal(frac.auditLogMaxMB, 1.5)
+})
+
+test('selfExecRunThreshold / selfExecRunWindowMinutes：默认值与非法回落', () => {
+  assert.equal(normalizeConfig({}).selfExecRunThreshold, 3)
+  assert.equal(normalizeConfig({}).selfExecRunWindowMinutes, 10)
+  assert.equal(normalizeConfig({ selfExecRunThreshold: 7 }).selfExecRunThreshold, 7)
+  assert.equal(normalizeConfig({ selfExecRunWindowMinutes: 2.5 }).selfExecRunWindowMinutes, 2.5)
+  for (const bad of [0, -1, 2.5, '5', NaN, Infinity, null, true, {}]) {
+    assert.equal(normalizeConfig({ selfExecRunThreshold: bad }).selfExecRunThreshold, 3, String(bad))
+  }
+  for (const bad of [0, -1, '10', NaN, Infinity, null, true, {}]) {
+    assert.equal(normalizeConfig({ selfExecRunWindowMinutes: bad }).selfExecRunWindowMinutes, 10, String(bad))
+  }
 })
 
 test('routeGate 只接受 off/audit/enforce，其它回落 audit', () => {

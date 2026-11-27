@@ -4,9 +4,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
-import { apply } from '../index.js'
+import { apply, createLeaderRuntime } from '../index.js'
 import { DEFAULT_CONFIG, normalizeConfig } from '../lib/config.js'
-import { classifyMutation } from '../lib/self-exec.js'
+import {
+  classifyMutation,
+  classifySelfExec,
+  collectPatchTextPaths,
+} from '../lib/self-exec.js'
 
 /** 每个用例独立 $DSH_HOME，避免 audit / 会话状态 / 配置串档。 */
 function tempHome(t) {
@@ -55,6 +59,26 @@ const allowNext = async () => ({ kind: 'allow' })
 
 const gate = (h) => h.handlers.get('tools/pre-execute')
 
+/** 可控时钟：滑窗与宽限的过期用假时间推进，不真等。 */
+function clockAt(start = 1_000_000) {
+  let value = start
+  return {
+    now: () => value,
+    advance: (minutes) => {
+      value += minutes * 60_000
+    },
+  }
+}
+
+/** 直接建运行期（可注入 now），用于窗口/宽限过期用例。 */
+function clockRuntime(t, config = {}) {
+  tempHome(t)
+  const clock = clockAt()
+  const runtime = createLeaderRuntime({ now: clock.now, config })
+  t.after(() => runtime.dispose())
+  return { runtime, clock, gate: (exec, next = allowNext) => runtime.preExecute(exec, next) }
+}
+
 /** 根会话工具调用（agent.id 即可识别 session）。 */
 const rootExec = (name, args = {}, id = 'root-1') => ({ name, arguments: args, agent: { id } })
 
@@ -87,9 +111,9 @@ test('classifyMutation：写工具 / file_path / shell 写盘 / 只读豁免', (
   assert.equal(probe.mutating, true)
   assert.equal(probe.paths.length, 0)
 
-  // 路径等价归一：反斜杠、大小写、./ 前缀都收敛到 normalizeScope 口径
-  const win = classifyMutation('write', { file_path: 'C:\\repo\\src\\a.js' })
-  assert.deepEqual(win.paths, ['C:/repo/src/a.js'])
+  // 路径等价归一：反斜杠、./ 前缀收敛；Windows 路径折叠大小写（v2.1）
+  const win = classifyMutation('write', { file_path: 'C:\\repo\\src\\A.JS' })
+  assert.deepEqual(win.paths, ['c:/repo/src/a.js'])
   const dot = classifyMutation('write', { file_path: './src/a.js' })
   assert.deepEqual(dot.paths, ['src/a.js'])
   const dotDot = classifyMutation('write', { file_path: 'src/./b/../a.js' })
@@ -257,6 +281,7 @@ test('enforce：第 2 个不同路径的变更被拒，同路径重写仍放行'
   assert.match(denied.reason, /PATCH \/dsh-leader\/api\/config/)
   assert.match(denied.reason, /设置页控件随下个版本提供/)
   assert.match(denied.reason, /selfExecCheck/)
+  assert.match(denied.reason, /\/leader reset/)
   assert.equal(h.runtime.stats().deniedCount, 1)
 
   const rows = selfEvents(h)
@@ -272,117 +297,171 @@ test('enforce：第 2 个不同路径的变更被拒，同路径重写仍放行'
   assert.equal(selfEvents(h).length, 2)
 })
 
-test('selfExecCheck=enforce 不再管连续读/跑；显式 selfExecReadRun=audit 只记账', async (t) => {
+test('read 免费：连续读不计数、不拦；run 单独按窗口计（audit 只记首条）', async (t) => {
   const h = harness(t, { selfExecCheck: 'enforce', selfExecReadRun: 'audit' })
   const g = gate(h)
 
-  for (const name of ['a.js', 'b.js', 'c.js']) {
+  // read 线：连续读 5 次全部放行，一条事件都不记、run 窗口不动
+  for (const name of ['a.js', 'b.js', 'c.js', 'd.js', 'e.js']) {
     assert.deepEqual(await g(readExec(name), allowNext), { kind: 'allow' })
   }
   assert.equal(h.runtime.stats().deniedCount, 0)
+  assert.equal(selfEvents(h).length, 0)
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 0)
+
+  // run 线：窗口内第 3 次触线；audit 同一窗口只记首条
+  await g(bashExec('npm test'), allowNext)
+  await g(bashExec('npm run lint'), allowNext)
+  assert.equal(selfEvents(h).length, 0)
+  await g(bashExec('npm run build'), allowNext)
+  assert.equal(h.runtime.stats().deniedCount, 0)
   const audited = selfEvents(h)
   assert.equal(audited.length, 1)
-  assert.equal(audited[0].kind, 'read-run')
+  assert.equal(audited[0].kind, 'run')
   assert.equal(audited[0].denied, false)
+  assert.equal(audited[0].count, 3)
+  assert.equal(audited[0].threshold, 3)
+  assert.equal(audited[0].windowMs, 600000)
+  assert.deepEqual(audited[0].tools, ['ops_bash', 'ops_bash', 'ops_bash'])
+
+  // 同一窗口第 4 次仍在窗口内，不重复记
+  await g(bashExec('npm run docs'), allowNext)
+  assert.equal(selfEvents(h).length, 1)
 })
 
-test('selfExecReadRun=enforce：连续第 3 次读/跑命令被拒', async (t) => {
+test('selfExecReadRun=enforce：窗口内第 3 次 run 被拒，读不占额度', async (t) => {
   const h = harness(t, { selfExecCheck: 'off', selfExecReadRun: 'enforce' })
   const g = gate(h)
 
-  assert.deepEqual(await g(readExec('a.js'), allowNext), { kind: 'allow' })
-  assert.deepEqual(await g(readExec('b.js'), allowNext), { kind: 'allow' })
+  // 连续读 5 次不进 run 窗口
+  for (const name of ['a.js', 'b.js', 'c.js', 'd.js', 'e.js']) {
+    assert.deepEqual(await g(readExec(name), allowNext), { kind: 'allow' })
+  }
+  assert.deepEqual(await g(bashExec('git status'), allowNext), { kind: 'allow' })
+  assert.deepEqual(await g(bashExec('npm test'), allowNext), { kind: 'allow' })
 
   let nextCalls = 0
-  const denied = await g(readExec('c.js'), async () => {
+  const denied = await g(bashExec('npm run build'), async () => {
     nextCalls += 1
     return { kind: 'allow' }
   })
   assert.equal(denied.kind, 'deny')
   assert.equal(nextCalls, 0)
-  assert.match(denied.reason, /连续自己读\+跑命令 ≥3 次/)
+  assert.match(denied.reason, /10 分钟窗口内自己跑 ≥3 个 run 动作/)
   assert.match(denied.reason, /selfExecReadRun=enforce/)
   assert.match(denied.reason, /\[ROUTE\]/)
-  assert.match(denied.reason, /read → read → read/)
+  assert.match(denied.reason, /读文件不计次/)
+  assert.match(denied.reason, /\/leader reset/)
+  assert.match(denied.reason, /ops_bash → ops_bash → ops_bash/)
 
   const rows = selfEvents(h)
   assert.equal(rows.length, 1)
-  assert.equal(rows[0].kind, 'read-run')
+  assert.equal(rows[0].kind, 'run')
   assert.equal(rows[0].denied, true)
   assert.equal(rows[0].count, 3)
+  assert.equal(rows[0].threshold, 3)
   assert.equal(rows[0].session, 'root-1')
-  assert.deepEqual(rows[0].tools, ['read', 'read', 'read'])
+  assert.deepEqual(rows[0].tools, ['ops_bash', 'ops_bash', 'ops_bash'])
 
-  // 重试仍拒（累积拒绝次数）
-  assert.equal((await g(readExec('c.js'), allowNext)).kind, 'deny')
+  // 重试仍拒（窗口里只有 2 次放行，被拒不计数）
+  assert.equal((await g(bashExec('npm run build'), allowNext)).kind, 'deny')
   assert.equal(h.runtime.stats().deniedCount, 2)
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
 })
 
-test('audit：连续 3 次读/跑命令记 read-run 事件，连击只记首条', async (t) => {
+test('audit：窗口内第 3 次 run 记 run 事件，同一窗口只记首条', async (t) => {
   const h = harness(t, { selfExecReadRun: 'audit' })
   const g = gate(h)
 
   await g(readExec('a.js'), allowNext)
-  await g(readExec('b.js'), allowNext)
-  assert.equal(selfEvents(h).length, 0)
   await g(bashExec('npm test'), allowNext)
+  await g(bashExec('npm run lint'), allowNext)
+  assert.equal(selfEvents(h).length, 0)
+  await g(bashExec('npm run build'), allowNext)
 
   const rows = selfEvents(h)
   assert.equal(rows.length, 1)
-  assert.equal(rows[0].kind, 'read-run')
+  assert.equal(rows[0].kind, 'run')
   assert.equal(rows[0].denied, false)
   assert.equal(rows[0].count, 3)
-  assert.deepEqual(rows[0].tools, ['read', 'read', 'ops_bash'])
+  assert.equal(rows[0].threshold, 3)
+  assert.deepEqual(rows[0].tools, ['ops_bash', 'ops_bash', 'ops_bash'])
   assert.equal(rows[0].session, 'root-1')
 
-  // 第 4 次仍在同一连击里，不重复记
+  // 第 4 次仍在同一窗口里，不重复记
   await g(readExec('d.js'), allowNext)
+  await g(bashExec('npm run docs'), allowNext)
   assert.equal(selfEvents(h).length, 1)
 })
 
-test('连续计数被其它工具打断后重新累计', async (t) => {
+test('其它工具/读调用不清零 run 窗口（v2.1：只有窗口过期才自愈）', async (t) => {
   const h = harness(t, { selfExecReadRun: 'audit' })
   const g = gate(h)
 
+  await g(bashExec('npm test'), allowNext)
   await g(readExec('a.js'), allowNext)
-  await g(readExec('b.js'), allowNext)
   await g(rootExec('todo_write', { todos: [] }), allowNext)
-  await g(readExec('c.js'), allowNext)
-  await g(readExec('d.js'), allowNext)
+  await g(bashExec('npm run lint'), allowNext)
+  await g(readExec('b.js'), allowNext)
   assert.equal(selfEvents(h).length, 0)
 
-  await g(readExec('e.js'), allowNext)
+  await g(bashExec('npm run build'), allowNext)
   const rows = selfEvents(h)
   assert.equal(rows.length, 1)
-  assert.equal(rows[0].kind, 'read-run')
-  assert.deepEqual(rows[0].tools, ['read', 'read', 'read'])
+  assert.equal(rows[0].kind, 'run')
+  assert.deepEqual(rows[0].tools, ['ops_bash', 'ops_bash', 'ops_bash'])
 })
 
-test('已派活 >0：两条判定线都不再拦截、不再记账', async (t) => {
+test('①空转 [ROUTE] 派活不豁免：派活本身不计数，后续第 3 条 run 仍拒', async (t) => {
   const h = harness(t, { selfExecCheck: 'enforce', routeGate: 'enforce' })
   const g = gate(h)
 
-  const prompt = '[ROUTE] 形态=subagent｜理由=自执行测试｜写入范围=src/｜验收=npm test'
-  const dispatched = await g(rootExec('subagent', { prompt }), allowNext)
-  assert.deepEqual(dispatched, { kind: 'allow' })
-  assert.equal(h.runtime.selfExecStats('root-1').dispatched > 0, true)
+  // 先打满两条 run
+  assert.deepEqual(await g(bashExec('npm test'), allowNext), { kind: 'allow' })
+  assert.deepEqual(await g(bashExec('npm run lint'), allowNext), { kind: 'allow' })
 
-  for (const exec of [writeExec('src/a.js'), writeExec('src/b.js'), readExec('c.js'), readExec('d.js'), readExec('e.js')]) {
+  // 派活调用本身不进 run 窗口、不被拦，只记派活次数
+  const prompt = '[ROUTE] 形态=subagent｜理由=自执行测试｜写入范围=src/｜验收=npm test'
+  assert.deepEqual(await g(rootExec('subagent', { prompt }), allowNext), { kind: 'allow' })
+  assert.equal(h.runtime.selfExecStats('root-1').dispatched > 0, true)
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
+
+  // 没有宿主的 subagent/start → 不豁免：第 3 条 run 仍拒
+  const denied = await g(bashExec('npm run build'), allowNext)
+  assert.equal(denied.kind, 'deny')
+  assert.match(denied.reason, /run 动作/)
+
+  // 拒绝后仍可派活（无死锁，派活不被计数/拦截）；换 scope 避免切片冲突干扰断言
+  const prompt2 = '[ROUTE] 形态=subagent｜理由=自执行测试｜写入范围=test/｜验收=npm test'
+  assert.deepEqual(await g(rootExec('subagent', { prompt: prompt2 }), allowNext), { kind: 'allow' })
+  assert.equal(h.runtime.stats().deniedCount, 1)
+})
+
+test('②真 subagent/start 后放行；活跃期间不计数（写/跑都不拦）', async (t) => {
+  const h = harness(t, { selfExecCheck: 'enforce', selfExecReadRun: 'enforce' })
+  const onStart = h.handlers.get('subagent/start')
+  const onEnd = h.handlers.get('subagent/end')
+  assert.equal(typeof onStart, 'function')
+  assert.equal(typeof onEnd, 'function')
+
+  const g = gate(h)
+  for (const exec of [bashExec('npm test'), bashExec('npm run lint')]) {
+    assert.deepEqual(await g(exec, allowNext), { kind: 'allow' })
+  }
+
+  onStart({ runId: 'run-1', id: 'child-1', parentSessionId: 'root-1' })
+  assert.equal(h.runtime.selfExecStats('root-1').exempt, true)
+  assert.equal(h.runtime.selfExecStats('root-1').activeChildren, 1)
+
+  // 子代理活跃期间：run/写都不计数、不拦
+  for (const exec of [
+    bashExec('npm run a'), bashExec('npm run b'), bashExec('npm run c'),
+    writeExec('src/a.js'), writeExec('src/b.js'),
+  ]) {
     assert.deepEqual(await g(exec, allowNext), { kind: 'allow' })
   }
   assert.equal(selfEvents(h).length, 0)
-})
-
-test('已派活也可由 subagent/start 的 parentSessionId 标记', async (t) => {
-  const h = harness(t, { selfExecCheck: 'enforce' })
-  const onStart = h.handlers.get('subagent/start')
-  assert.equal(typeof onStart, 'function')
-  onStart({ runId: 'run-1', id: 'child-1', parentSessionId: 'root-1' })
-
-  const g = gate(h)
-  assert.deepEqual(await g(writeExec('src/a.js'), allowNext), { kind: 'allow' })
-  assert.deepEqual(await g(writeExec('src/b.js'), allowNext), { kind: 'allow' })
-  assert.equal(selfEvents(h).length, 0)
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
 })
 
 test('off：不拦截也不记账', async (t) => {
@@ -467,7 +546,7 @@ test('无法静态解析路径的变更调用按次数折算（git checkout）',
   assert.ok(rows[0].paths.every((path) => path === '(未识别路径)'))
 })
 
-test('GET /dsh-leader/api/state 暴露 selfExecCheck / selfExecReadRun', async (t) => {
+test('GET /dsh-leader/api/state 暴露 selfExecCheck / selfExecReadRun / 窗口配置', async (t) => {
   const h = harness(t)
   assert.equal(h.routes.length, 1)
   const route = h.routes[0]
@@ -477,12 +556,21 @@ test('GET /dsh-leader/api/state 暴露 selfExecCheck / selfExecReadRun', async (
   assert.equal(first.statusCode, 200)
   assert.equal(JSON.parse(first.body).selfExecCheck, 'enforce')
   assert.equal(JSON.parse(first.body).selfExecReadRun, 'enforce')
+  assert.equal(JSON.parse(first.body).selfExecRunThreshold, 3)
+  assert.equal(JSON.parse(first.body).selfExecRunWindowMinutes, 10)
 
-  h.runtime.patchConfig({ selfExecCheck: 'off', selfExecReadRun: 'audit' })
+  h.runtime.patchConfig({
+    selfExecCheck: 'off',
+    selfExecReadRun: 'audit',
+    selfExecRunThreshold: 5,
+    selfExecRunWindowMinutes: 2.5,
+  })
   const second = makeResponse()
   await route.handler(makeRequest({ url: '/dsh-leader/api/state' }), second)
   assert.equal(JSON.parse(second.body).selfExecCheck, 'off')
   assert.equal(JSON.parse(second.body).selfExecReadRun, 'audit')
+  assert.equal(JSON.parse(second.body).selfExecRunThreshold, 5)
+  assert.equal(JSON.parse(second.body).selfExecRunWindowMinutes, 2.5)
 })
 
 test('classifyMutation：fs 的点号 / 方括号 / promises 写方法都命中（F2）', () => {
@@ -694,7 +782,7 @@ test('classifyMutation：注释 / 字符串 / 引号段不误报（F3）', () =>
   assert.deepEqual(staticPath.paths, ['notes/a.txt'])
 })
 
-test('normalizeMutationPath：保大小写 / 不猜 cwd / 不吞越界两点段（F4）', () => {
+test('normalizeMutationPath：Windows 折叠大小写 / 不猜 cwd / 不吞越界两点段（v2.1）', () => {
   const path = (value) => classifyMutation('write', { file_path: value }).paths[0]
   assert.equal(path('../x.js'), '../x.js')
   assert.equal(path('x.js'), 'x.js')
@@ -702,18 +790,19 @@ test('normalizeMutationPath：保大小写 / 不猜 cwd / 不吞越界两点段�
   assert.equal(path('src/../../x.js'), '../x.js')
 
   // 绝对路径与相对路径各算一条（取不到 cwd 时不猜）
-  assert.equal(path('G:/repo/src/a.js'), 'G:/repo/src/a.js')
+  assert.equal(path('G:/repo/src/a.js'), 'g:/repo/src/a.js')
   assert.equal(path('src/a.js'), 'src/a.js')
   assert.notEqual(path('G:/repo/src/a.js'), path('src/a.js'))
 
-  // 跨盘符、大小写都不合并
-  assert.equal(path('C:/a.js'), 'C:/a.js')
-  assert.equal(path('D:/a.js'), 'D:/a.js')
+  // 跨盘符不合并；Windows 路径折叠大小写（v2.1：A.js 与 a.js 是同一个文件）
+  assert.equal(path('C:/a.js'), 'c:/a.js')
+  assert.equal(path('D:/a.js'), 'd:/a.js')
   assert.notEqual(path('C:/a.js'), path('D:/a.js'))
-  assert.notEqual(path('A.js'), path('a.js'))
+  assert.equal(path('C:/Repo/A.js'), path('C:/repo/a.js'))
+  assert.equal(path('A.js'), path('a.js'))
 
   // 同一文件的不同写法仍然收敛
-  assert.equal(path('G:\\repo\\src\\a.js'), 'G:/repo/src/a.js')
+  assert.equal(path('G:\\repo\\src\\a.js'), 'g:/repo/src/a.js')
   assert.equal(path('./x.js'), 'x.js')
   assert.equal(path('src/./b/../a.js'), 'src/a.js')
 })
@@ -738,7 +827,8 @@ test('enforce：../x.js 与 x.js、绝对与相对按不同路径累计（F4）'
   const thirdGate = gate(third)
   assert.deepEqual(await thirdGate(writeExec('A.js'), allowNext), { kind: 'allow' })
   assert.deepEqual(await thirdGate(writeExec('a.js'), allowNext), { kind: 'allow' })
-  assert.equal(third.runtime.selfExecStats('root-1').distinctPaths, 2)
+  // v2.1：Windows 路径折叠大小写，A.js 与 a.js 归一为同一条
+  assert.equal(third.runtime.selfExecStats('root-1').distinctPaths, 1)
 })
 
 test('模板字符串路径：一次调用最多折算 1 条未知路径（F3）', async (t) => {
@@ -757,7 +847,8 @@ test('模板字符串路径：一次调用最多折算 1 条未知路径（F3）
 })
 
 test('enforce：注释 / 字符串里的 fs 调用不累计路径（F3）', async (t) => {
-  const h = harness(t, { selfExecCheck: 'enforce' })
+  // run_code 纯读也算 run，这里只验 mutation 线，关掉 run 线避免第 3 条被误拦。
+  const h = harness(t, { selfExecCheck: 'enforce', selfExecReadRun: 'off' })
   const g = gate(h)
   const benign = '// fs.writeFileSync("x", "y")\nconsole.log(1)'
   for (let i = 0; i < 3; i += 1) {
@@ -767,22 +858,227 @@ test('enforce：注释 / 字符串里的 fs 调用不累计路径（F3）', asyn
   assert.equal(selfEvents(h).length, 0)
 })
 
-test('默认 selfExecReadRun=enforce：第 3 次连续读/跑被拒，派活后放行（0.3 硬闸门不下放）', async (t) => {
+test('默认 selfExecReadRun=enforce：读不计数，第 3 次 run 被拒，拒绝后仍可派活', async (t) => {
   const h = harness(t)
   const g = gate(h)
   assert.equal(h.runtime.config.selfExecReadRun, 'enforce')
+  assert.equal(h.runtime.config.selfExecRunThreshold, 3)
+  assert.equal(h.runtime.config.selfExecRunWindowMinutes, 10)
 
-  assert.deepEqual(await g(readExec('a.js'), allowNext), { kind: 'allow' })
-  assert.deepEqual(await g(readExec('b.js'), allowNext), { kind: 'allow' })
-  const denied = await g(readExec('c.js'), allowNext)
+  // 连读 5 次不占 run 额度
+  for (const name of ['a.js', 'b.js', 'c.js', 'd.js', 'e.js']) {
+    assert.deepEqual(await g(readExec(name), allowNext), { kind: 'allow' })
+  }
+  assert.deepEqual(await g(bashExec('npm test'), allowNext), { kind: 'allow' })
+  assert.deepEqual(await g(bashExec('npm run lint'), allowNext), { kind: 'allow' })
+  const denied = await g(bashExec('npm run build'), allowNext)
   assert.equal(denied.kind, 'deny')
-  assert.match(denied.reason, /连续自己读\+跑命令 ≥3 次/)
+  assert.match(denied.reason, /10 分钟窗口内自己跑 ≥3 个 run 动作/)
+  assert.match(denied.reason, /读文件不计次/)
   assert.equal(h.runtime.stats().deniedCount, 1)
 
-  // 派活后解除：同一根会话再读不再拦
-  const onStart = h.handlers.get('subagent/start')
-  onStart({ runId: 'run-1', id: 'child-1', parentSessionId: 'root-1' })
-  assert.deepEqual(await g(readExec('d.js'), allowNext), { kind: 'allow' })
-  assert.deepEqual(await g(readExec('e.js'), allowNext), { kind: 'allow' })
-  assert.equal(h.runtime.stats().deniedCount, 1)
+  // 拒绝后仍可派活；但空转派活不解除门禁（豁免只认 subagent/start）
+  const prompt = '[ROUTE] 形态=subagent｜理由=自执行测试｜写入范围=src/｜验收=npm test'
+  assert.deepEqual(await g(rootExec('subagent', { prompt }), allowNext), { kind: 'allow' })
+  assert.equal((await g(bashExec('npm run build'), allowNext)).kind, 'deny')
+  assert.equal(h.runtime.stats().deniedCount, 2)
+})
+
+/* ------------------------------------------------------------------ *
+ * v2.1：分类互斥 / 滑动窗口 / 真实派活豁免 / 多路径收集
+ * ------------------------------------------------------------------ */
+
+const terminalSendExec = (text, id = 'root-1') => rootExec('terminal_send', {
+  sessionId: 'term-1',
+  text,
+  submit: true,
+}, id)
+
+test('分类互斥：一次调用只属于 read / run / mutation / dispatch / other 之一', () => {
+  assert.equal(classifySelfExec('read', { file_path: 'a.js' }).classification, 'read')
+  assert.equal(classifySelfExec('ops_read_files', { files: [{ path: 'a.js' }] }).classification, 'read')
+  assert.equal(classifySelfExec('subagent', { prompt: 'x' }).classification, 'dispatch')
+  assert.equal(classifySelfExec('subagent_fork', { prompt: 'x' }).classification, 'dispatch')
+  assert.equal(classifySelfExec('ops_bash', { command: 'echo hi > a.txt' }).classification, 'mutation')
+  assert.equal(classifySelfExec('ops_bash', { command: 'npm test' }).classification, 'run')
+  assert.equal(classifySelfExec('ops_bash', { command: 'cat f' }).classification, 'run')
+  assert.equal(classifySelfExec('terminal_send', { text: 'rm x' }).classification, 'run')
+  assert.equal(classifySelfExec('run_code', { code: 'fs.writeFileSync("a", 1)' }).classification, 'mutation')
+  assert.equal(classifySelfExec('run_code', { code: '1 + 1' }).classification, 'run')
+  assert.equal(classifySelfExec('todo_write', { todos: [] }).classification, 'other')
+})
+
+test('④apply_patch / multi_edit：edits[]、hunks 与补丁正文的文件头都收', async (t) => {
+  const patch = [
+    '*** Begin Patch',
+    '*** Update File: src/a.js',
+    '@@ -1 +1 @@',
+    '-a',
+    '+b',
+    '*** Update File: src/b.js',
+    '*** Add File: src/C.js',
+    '*** End Patch',
+  ].join('\n')
+  assert.deepEqual(classifyMutation('apply_patch', { input: patch }).paths, [
+    'src/a.js', 'src/b.js', 'src/c.js',
+  ])
+
+  // git 风格补丁：成对的 ---/+++ 才认，单独出现的 +++ 可能是正文新增行
+  const diff = '--- a/src/a.js\n+++ b/src/a.js\n@@ -1 +1 @@\n-x\n+y\n--- a/src/b.js\n+++ b/src/b.js\n'
+  assert.deepEqual(collectPatchTextPaths(diff), ['src/a.js', 'src/b.js'])
+  assert.deepEqual(collectPatchTextPaths('+ +++ not-a-header\n'), [])
+
+  // multi_edit.edits[]
+  const edits = classifyMutation('multi_edit', {
+    edits: [{ file_path: 'src/a.js' }, { file_path: 'src/b.js' }, { file_path: 'src/c.js' }],
+  })
+  assert.deepEqual(edits.paths, ['src/a.js', 'src/b.js', 'src/c.js'])
+
+  // enforce：3 条路径一次调用即触线（≥2），拒绝且不落账
+  const h = harness(t, { selfExecCheck: 'enforce', selfExecReadRun: 'off' })
+  const denied = await gate(h)(rootExec('apply_patch', { input: patch }), allowNext)
+  assert.equal(denied.kind, 'deny')
+  const rows = selfEvents(h)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].kind, 'mutation')
+  assert.equal(rows[0].distinctPaths, 3)
+  assert.deepEqual(rows[0].paths, ['src/a.js', 'src/b.js', 'src/c.js'])
+  assert.equal(h.runtime.selfExecStats('root-1').distinctPaths, 0)
+})
+
+test('⑤同一调用 mutation 与 run 互斥：写盘命令不占 run 窗口', async (t) => {
+  const h = harness(t, { selfExecCheck: 'enforce', selfExecReadRun: 'enforce' })
+  const g = gate(h)
+
+  assert.deepEqual(await g(bashExec('echo hi > notes/a.txt'), allowNext), { kind: 'allow' })
+  assert.equal(h.runtime.selfExecStats('root-1').distinctPaths, 1)
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 0)
+
+  assert.deepEqual(await g(bashExec('npm test'), allowNext), { kind: 'allow' })
+  assert.deepEqual(await g(bashExec('npm run lint'), allowNext), { kind: 'allow' })
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
+  // 窗口里只有 2 次 run → 第 3 条才拒；写盘那次没有偷占额度
+  assert.equal((await g(bashExec('npm run build'), allowNext)).kind, 'deny')
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
+  assert.equal(h.runtime.selfExecStats('root-1').distinctPaths, 1)
+})
+
+test('⑥terminal_send 计 1 次 run，第 3 次拒', async (t) => {
+  const h = harness(t, { selfExecCheck: 'off', selfExecReadRun: 'enforce' })
+  const g = gate(h)
+
+  assert.deepEqual(await g(terminalSendExec('npm test'), allowNext), { kind: 'allow' })
+  assert.deepEqual(await g(terminalSendExec('npm run lint'), allowNext), { kind: 'allow' })
+  const denied = await g(terminalSendExec('npm run build'), allowNext)
+  assert.equal(denied.kind, 'deny')
+  const rows = selfEvents(h)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].kind, 'run')
+  assert.deepEqual(rows[0].tools, ['terminal_send', 'terminal_send', 'terminal_send'])
+})
+
+test('⑦无命令白名单：git status 也计数，第 3 次 npm test 照样被拒', async (t) => {
+  const h = harness(t, { selfExecCheck: 'off', selfExecReadRun: 'enforce' })
+  const g = gate(h)
+
+  // 看起来「只读」的 git status 也占额度
+  assert.deepEqual(await g(bashExec('git status'), allowNext), { kind: 'allow' })
+  assert.deepEqual(await g(bashExec('npm test'), allowNext), { kind: 'allow' })
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
+
+  const denied = await g(bashExec('npm test'), allowNext)
+  assert.equal(denied.kind, 'deny')
+  assert.match(denied.reason, /10 分钟窗口内自己跑 ≥3 个 run 动作/)
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
+})
+
+test('⑧被拒的 run 不计数：重试仍拒，窗口计数停在阈值-1', async (t) => {
+  const h = harness(t, { selfExecCheck: 'off', selfExecReadRun: 'enforce' })
+  const g = gate(h)
+
+  await g(bashExec('npm test'), allowNext)
+  await g(bashExec('npm run lint'), allowNext)
+  for (let i = 0; i < 3; i += 1) {
+    assert.equal((await g(bashExec('npm run build'), allowNext)).kind, 'deny')
+  }
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
+  assert.equal(h.runtime.stats().deniedCount, 3)
+  assert.equal(selfEvents(h).length, 3)
+
+  // 读调用依然免费放行，不占额度也不清零
+  assert.deepEqual(await g(readExec('a.js'), allowNext), { kind: 'allow' })
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
+})
+
+test('③窗口过期自愈：10 分钟后重新计数', async (t) => {
+  const { runtime, clock, gate: g } = clockRuntime(t, {
+    selfExecCheck: 'off',
+    selfExecReadRun: 'enforce',
+  })
+
+  await g(bashExec('npm test'))
+  await g(bashExec('npm run lint'))
+  assert.equal((await g(bashExec('npm run build'))).kind, 'deny')
+  assert.equal(runtime.selfExecStats('root-1').runInWindow, 2)
+
+  // 窗口未过期：仍拒，且拒绝不推进计数
+  clock.advance(9)
+  assert.equal((await g(bashExec('npm run e2e'))).kind, 'deny')
+  assert.equal(runtime.selfExecStats('root-1').runInWindow, 2)
+
+  // 10 分钟边界过后：窗口清空，恢复计数
+  clock.advance(1)
+  assert.equal(runtime.selfExecStats('root-1').runInWindow, 0)
+  assert.deepEqual(await g(bashExec('npm run e2e')), { kind: 'allow' })
+  assert.deepEqual(await g(bashExec('npm run docs')), { kind: 'allow' })
+  assert.equal((await g(bashExec('npm run build'))).kind, 'deny')
+})
+
+test('②豁免宽限：start 活跃期放行，end 后 10 分钟内仍放行，超过后恢复计数', async (t) => {
+  const { runtime, clock, gate: g } = clockRuntime(t, {
+    selfExecCheck: 'enforce',
+    selfExecReadRun: 'enforce',
+  })
+
+  await g(bashExec('npm test'))
+  await g(bashExec('npm run lint'))
+  assert.equal(runtime.selfExecStats('root-1').runInWindow, 2)
+
+  runtime.onSubagentStart({ runId: 'run-1', id: 'child-1', parentSessionId: 'root-1' })
+  assert.equal(runtime.selfExecStats('root-1').exempt, true)
+  clock.advance(9)
+  for (const command of ['npm run a', 'npm run b', 'npm run c']) {
+    assert.deepEqual(await g(bashExec(command)), { kind: 'allow' })
+  }
+  // 活跃期间不计数：窗口仍是 start 前的 2 次（此刻仍在 10 分钟窗内）
+  assert.equal(runtime.selfExecStats('root-1').runInWindow, 2)
+
+  runtime.onSubagentEnd({ runId: 'run-1', id: 'child-1', stopReason: 'completed' })
+  assert.equal(runtime.selfExecStats('root-1').activeChildren, 0)
+  clock.advance(9)
+  assert.equal(runtime.selfExecStats('root-1').exempt, true)
+  assert.deepEqual(await g(bashExec('npm run d')), { kind: 'allow' })
+
+  // t0+20：宽限到期，且 t0 的两次 hit 已出窗 → 从 0 重新累计
+  clock.advance(2)
+  assert.equal(runtime.selfExecStats('root-1').exempt, false)
+  assert.equal(runtime.selfExecStats('root-1').runInWindow, 0)
+  assert.deepEqual(await g(bashExec('npm run e')), { kind: 'allow' })
+  assert.deepEqual(await g(bashExec('npm run f')), { kind: 'allow' })
+  assert.equal((await g(bashExec('npm run h'))).kind, 'deny')
+})
+
+test('②末：没有对应 start 的 end 不产生宽限（只有真实派活才算）', async (t) => {
+  const { runtime, clock, gate: g } = clockRuntime(t, {
+    selfExecCheck: 'off',
+    selfExecReadRun: 'enforce',
+  })
+  await g(bashExec('npm test'))
+  await g(bashExec('npm run lint'))
+
+  runtime.onSubagentEnd({ runId: 'ghost-run', id: 'ghost-child', stopReason: 'completed' })
+  assert.equal(runtime.selfExecStats('root-1').exempt, false)
+  assert.equal(runtime.selfExecStats('root-1').graceUntil, 0)
+  clock.advance(1)
+  assert.equal((await g(bashExec('npm run build'))).kind, 'deny')
 })

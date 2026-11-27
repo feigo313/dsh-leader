@@ -267,7 +267,7 @@ test('F1：subagent_omp 签名没有 model 参数 → 跳过实际核对（只�
   )
 })
 
-test('F5：[ROUTE] 解析失败但被放行也算已派活（routeGate=audit / gate=off 两路）', async (t) => {
+test('F5：[ROUTE] 解析失败但被放行只记派活次数，不再置豁免位（v2.1）', async (t) => {
   const configs = [
     { routeGate: 'audit' },
     { routeGate: 'off', dispatchModel: 'gpt-4o', dispatchModelRequired: 'audit' },
@@ -276,10 +276,12 @@ test('F5：[ROUTE] 解析失败但被放行也算已派活（routeGate=audit / g
     const h = harness(t, config)
     const g = gate(h)
     assert.deepEqual(await g(rootExec('subagent', { prompt: '没有 ROUTE 头的派活' }), allowNext), { kind: 'allow' })
+    // 审计计数照记，但豁免只认宿主的 subagent/start
     assert.equal(h.runtime.selfExecStats('root-1').dispatched > 0, true)
     assert.deepEqual(await g(rootExec('write', { file_path: 'src/a.js', content: 'x' }), allowNext), { kind: 'allow' })
-    assert.deepEqual(await g(rootExec('write', { file_path: 'src/b.js', content: 'x' }), allowNext), { kind: 'allow' })
-    assert.equal(h.runtime.readAudit().filter((row) => row.event === 'self-execution').length, 0)
+    const denied = await g(rootExec('write', { file_path: 'src/b.js', content: 'x' }), allowNext)
+    assert.equal(denied.kind, 'deny')
+    assert.equal(h.runtime.readAudit().filter((row) => row.event === 'self-execution').length, 1)
   }
 })
 

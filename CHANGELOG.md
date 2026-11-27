@@ -4,6 +4,20 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.2.12 (2026-11-27)
+
+### Changed
+
+- Self-execution gate v2.1. Classifications are exclusive (`mutation > run > read`): one call counts on one line only. Read-only tools (`read`, `grep`, `glob`, `ops_read_*`, `list_*`) are free — they never count, never reset, never reject.
+- Run actions (`shell` / `pwsh` / `ops_bash` / `terminal_send` / non-mutating `run_code`) count in a 10-minute sliding window, and the `selfExecRunThreshold`-th call (default 3) is rejected. There is no command whitelist: `npm test` and `git status` count the same.
+- Exemption now comes only from a real dispatch: the host's `subagent/start` with this session's `parentSessionId` exempts while that subagent is live and for 10 minutes after the last `subagent/end`. Allowing a `[ROUTE]` dispatch no longer grants exemption, so an empty dispatch is not a bypass.
+- Multi-file patches and `edits[]` collect every path (`apply_patch` touching three files counts three); patch headers (`+++`, `*** Update File:`, `diff --git`) are parsed and Windows paths fold case.
+- Denied calls are not counted and the window self-heals when it expires; both deny reasons now point at `/leader reset`.
+
+### Added
+
+- `selfExecRunThreshold` (default 3) and `selfExecRunWindowMinutes` (default 10) in the config, the runtime-config allow-list and `GET /dsh-leader/api/state`.
+
 ## 0.2.11 (2026-11-27)
 
 ### Changed

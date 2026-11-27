@@ -45,19 +45,20 @@ Channel 3 is a call-level soft deny. The tool stays visible and the arguments pa
 
 ## Self-execution check
 
-The same `pre-execute` hook watches for the main agent doing implementation work itself instead of dispatching.
+The same `pre-execute` hook watches for the main agent doing implementation work itself instead of dispatching. Every call belongs to exactly one class: `mutation > run > read`.
 
-- **Scope.** Root session only, contract enabled, and only until that session dispatches its first subagent. After a dispatch, the check stands down for that session.
-- **Modes.** Two independent keys: `selfExecCheck` (`off` / `audit` / `enforce`, default `enforce`) covers mutating calls; `selfExecReadRun` (`off` / `audit` / `enforce`, default `enforce`) covers the consecutive read/run streak.
-- **Mutation accounting.** Write tools, arguments that carry `file_path` / `path` or `write`, shell commands that write (redirection, `tee`, `sed -i`, `dd of=`, git write subcommands, PowerShell write cmdlets), and `run_code` / `code` / `python` payloads that call fs write APIs (`fs.writeFile`, `writeFileSync`, `appendFile`, `rename`, `copyFile`, `unlink`, `mkdir`, `createWriteStream`, Python `open(..., 'w')`, `write_text`, `shutil.copy`, `os.remove`). Distinct paths accumulate per session, so editing the same file again counts once. A mutating call whose path cannot be resolved counts as one unknown path.
-- **Sequence accounting.** Consecutive local read/run calls — reading files or running commands — form a streak; any other tool call resets it.
-- **Thresholds.** The second distinct path, or the third consecutive read/run call.
+- **Scope and exemption.** Root session only and contract enabled. Exemption comes only from a real dispatch: the host's `subagent/start` whose `parentSessionId` is this session exempts it while that subagent is live plus 10 minutes after the last `subagent/end`. Allowing a `[ROUTE]` dispatch does not grant exemption — an empty dispatch is not a bypass.
+- **Modes.** Two independent keys: `selfExecCheck` (`off` / `audit` / `enforce`, default `enforce`) covers mutation calls; `selfExecReadRun` (`off` / `audit` / `enforce`, default `enforce`) covers run actions.
+- **Reads are free.** Read-only tools (`read`, `read_files`, `grep`, `glob`, `ops_read_*`, `ops_stat`, `list_*`) never count, never reset and are never rejected.
+- **Mutation accounting.** Write tools, arguments that carry `file_path` / `path` or `write`, shell commands that write (redirection, `tee`, `sed -i`, `dd of=`, git write subcommands, PowerShell write cmdlets), and `run_code` / `code` / `python` payloads that call fs write APIs (`fs.writeFile`, `writeFileSync`, `appendFile`, `rename`, `copyFile`, `unlink`, `mkdir`, `createWriteStream`, Python `open(..., 'w')`, `write_text`, `shutil.copy`, `os.remove`). Distinct paths accumulate per session, so editing the same file again counts once; nested `edits[]` and patch bodies (`+++` headers, `*** Update File:`, `diff --git`) contribute every file, and Windows paths fold case. A mutating call whose path cannot be resolved counts as one unknown path.
+- **Run accounting.** `shell` / `pwsh` / `ops_bash` / `terminal_send` / non-mutating `run_code` count one run action each in a sliding window of `selfExecRunWindowMinutes` (default 10). There is no command whitelist: `npm test` and `git status` count the same. Denied calls are not counted and the window self-heals when it expires.
+- **Thresholds.** The second distinct mutation path, or the third run action inside the window (`selfExecRunThreshold`, default 3).
 - **Outcome.** `audit` writes a `self-execution` event to `audit.jsonl` and lets the call through. `enforce` denies that call: it is not counted as executed, the tool stays visible, and a retry is denied again. Dispatching a subagent is never blocked by this check, so it cannot deadlock the session.
-- **Switch.** Not rendered on the settings page (it is not a per-use choice). Write `$DSH_HOME/dsh-leader/config.json` with `{"selfExecCheck":"off"}` or `{"selfExecReadRun":"enforce"}`, or remove the key to return to the default.
+- **Switch.** Not rendered on the settings page (it is not a per-use choice). Write `$DSH_HOME/dsh-leader/config.json` with `{"selfExecCheck":"off"}` or `{"selfExecReadRun":"enforce"}`, or remove the key to return to the default. `/leader reset` clears this session's counters and exemption state.
 
 ## Settings page and HTTP API
 
-The settings page registers under the host's `settings.section`, titled "Leader Contract / Leader 合同". It is a read-only status card that reports what the plugin has taken over: contract injection (on/off, text source, line count), self-execution gates (mutating calls, read/run calls), dispatch gates (route gate, model/effort check), archiving (automatic, reuse window), runtime counters (active subagents, audit events), and the version when the host exposes it. There are no controls on purpose: nothing a user would have to choose per use is exposed, the contract text lives only in the file layer, and settings live in `$DSH_HOME/dsh-leader/config.json` plus the HTTP API. The page follows the DSH GUI locale.
+The settings page registers under the host's `settings.section`, titled "Leader Contract / Leader 合同". It is a read-only status card that reports what the plugin has taken over: contract injection (on/off, text source, line count), self-execution gates (mutating calls, run-window calls), dispatch gates (route gate, model/effort check), archiving (automatic, reuse window), runtime counters (active subagents, audit events), and the version when the host exposes it. There are no controls on purpose: nothing a user would have to choose per use is exposed, the contract text lives only in the file layer, and settings live in `$DSH_HOME/dsh-leader/config.json` plus the HTTP API. The page follows the DSH GUI locale.
 
 Host routes, loopback only, method allowlist, request body up to 64 KB, JSON errors throughout:
 
@@ -95,7 +96,9 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 | `routeGate` | `audit` | `off` / `audit` / `enforce`: checks that the prompt header exists and that slices do not conflict |
 | `routeModelCheck` | `audit` | `off` / `audit` / `enforce`: compares the `model=` / `effort=` declared in `[ROUTE]` with the actual dispatch arguments |
 | `selfExecCheck` | `enforce` | `off` / `audit` / `enforce`: the main agent's own mutating calls before it dispatches (second distinct path is denied under enforce) |
-| `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`: the main agent's consecutive local read/run calls (threshold 3); audit by default because the leader must be able to verify |
+| `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`: the main agent's run actions in a sliding window (`selfExecRunThreshold`-th call is denied); read-only tools are free |
+| `selfExecRunThreshold` | `3` | Positive integer: how many run actions inside the window trigger the run gate |
+| `selfExecRunWindowMinutes` | `10` | Positive number of minutes for the sliding run window |
 | `parallelFirst` | `false` | Normalized and exposed; the contract text is not interpolated from it, so nothing is wired to it yet |
 | `sliceGroupSize` | `5` | Slices per group (capacity math) |
 | `maxActiveSubagents` | `8` | Mirror of the host's hard limit, used for capacity display |

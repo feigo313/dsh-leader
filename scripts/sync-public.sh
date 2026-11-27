@@ -5,7 +5,7 @@ set -euo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 DST="${PUBLIC_TREE:-G:/dsh-leader-public}"
 MSG="${1:-sync: release tree}"
-FILES=(README.md README.zh.md LICENSE CHANGELOG.md package.json cordis.patch.yml protocol.default.md index.js client.js .gitignore)
+FILES=(README.md README.zh.md LICENSE CHANGELOG.md CHANGELOG.zh.md package.json cordis.patch.yml protocol.default.md protocol.zh.md index.js client.js .gitignore)
 DIRS=(lib assets test)
 mkdir -p "$DST"
 for f in "${FILES[@]}"; do [ -e "$SRC/$f" ] && cp "$SRC/$f" "$DST/$f"; done
