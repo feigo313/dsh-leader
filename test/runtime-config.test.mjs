@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -226,6 +227,80 @@ test('reset：删除补丁层，回到 cordis 配置', (t) => {
   const again = store.reset()
   assert.equal(again.ok, true)
   assert.equal(again.removed, false)
+})
+
+test('unset：删单键回到 cordis 配置，其余补丁键保留', (t) => {
+  const file = tempConfigFile(t)
+  writeLayer(file, { order: 1234, parallelFirst: true })
+  const store = createRuntimeConfig({ baseConfig: { order: 9000 }, filePath: file })
+  assert.equal(store.get().order, 1234)
+
+  const result = store.unset(['order'])
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.errors, [])
+  assert.deepEqual(result.removed, ['order'])
+  assert.equal(result.fileRemoved, false)
+  assert.equal(store.get().order, 9000) // 回到 cordis 配置
+  assert.equal(store.get().parallelFirst, true) // 没删的键还在
+  assert.equal(store.overridden(), true)
+
+  const parsed = JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual(parsed.config, { parallelFirst: true })
+})
+
+test('unset：删多键删到空层 → 连文件一起删（fileRemoved）', (t) => {
+  const file = tempConfigFile(t)
+  writeLayer(file, { order: 1234, parallelFirst: true })
+  const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
+
+  const result = store.unset(['order', 'parallelFirst'])
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.removed, ['order', 'parallelFirst'])
+  assert.equal(result.fileRemoved, true)
+  assert.equal(existsSync(file), false)
+  assert.equal(store.overridden(), false)
+  assert.equal(store.get().order, DEFAULT_CONFIG.order)
+})
+
+test('unset：键不存在也算成功（幂等），不写盘', (t) => {
+  const file = tempConfigFile(t)
+  writeLayer(file, { order: 1234 })
+  const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
+  const result = store.unset(['dispatchEffort'])
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.removed, [])
+  assert.equal(result.fileRemoved, false)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).config, { order: 1234 })
+})
+
+test('unset：未知键 / 非数组 / 空键整次不写盘', (t) => {
+  const file = tempConfigFile(t)
+  writeLayer(file, { order: 1234 })
+  const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
+
+  const unknown = store.unset(['order', 'bogusKey'])
+  assert.equal(unknown.ok, false)
+  assert.equal(unknown.removed.length, 0)
+  assert.ok(unknown.errors.some((message) => message.includes('bogusKey')))
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).config, { order: 1234 }, '一个都不删')
+
+  const notArray = store.unset('order')
+  assert.equal(notArray.ok, false)
+  assert.equal(notArray.errors.length, 1)
+
+  const emptyKey = store.unset([''])
+  assert.equal(emptyKey.ok, false)
+  assert.ok(emptyKey.errors.some((message) => message.includes('空键')))
+})
+
+test('unset：订阅者收到删除后的配置', (t) => {
+  const file = tempConfigFile(t)
+  writeLayer(file, { order: 1234 })
+  const store = createRuntimeConfig({ baseConfig: { order: 9000 }, filePath: file })
+  const seen = []
+  store.subscribe((cfg) => seen.push(cfg.order))
+  store.unset(['order'])
+  assert.deepEqual(seen, [9000])
 })
 
 test('subscribe：patch/reset 通知，取消后不再通知', (t) => {

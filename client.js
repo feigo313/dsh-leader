@@ -1,18 +1,18 @@
 /**
  * dsh-leader — Client half.
  *
- * One settings page ("Leader 合同" / "Leader Contract") for the beta2 host HTTP
- * API under /dsh-leader/api: state and runtime config. The contract text is
- * file-only ($DSH_HOME/dsh-leader/protocol.md, else the bundled
- * protocol.default.md) and is never rendered here. Every write goes through the
- * host API; no JSX, no imports, no build, inline styles only.
+ * One surface: the plugin detail section (plugins.detail.section). It holds
+ * the read-only status card with its single manual refresh, then Subagent
+ * Model, Governance Strength, Archive and Concurrency.
+ *
+ * Every write goes through the host HTTP API under /dsh-leader/api; no JSX, no
+ * imports, no build. Styling is inline on the host's --dsw-alias-* tokens plus
+ * one scoped <style> block for the states inline styles cannot express
+ * (:hover / :focus-visible). The whole block is scoped to
+ * [data-dsh-leader-settings] and never touches :root.
  *
  * Language follows the DSH GUI locale (ctx.locale snapshot "active"): zh* shows
- * Chinese, every other locale shows English. No dictionary registration is
- * needed because the copy lives in this bundle.
- *
- * The same card is also contributed to the Plugins page detail sections
- * (plugins.detail.section), so the controls are reachable from "插件" as well.
+ * Chinese, every other locale shows English. No copy is mixed in one screen.
  */
 window.__ModuleLoader__.load({
   id: "dsh-leader",
@@ -23,19 +23,52 @@ window.__ModuleLoader__.load({
 
     const API_BASE = "/dsh-leader/api"
 
-    /* The status card reads itself once when it mounts. The corner refresh
-       button is the only way to ask for another read-only GET, and it is the
-       only control on the card: no poll, no timer and no global listener. */
-
-    /* All user-visible copy. zh follows the DSH locale when it starts with "zh";
-       every other active locale uses en. */
-    const m = (zh, en) => ({ zh: zh, en: en })
+    /* The five gate keys behind the single Governance Strength knob. */
+    const GATE_KEYS = ["routeGate", "routeModelCheck", "selfExecCheck", "selfExecReadRun", "dispatchCapMode"]
+    const TIER_ORDER = ["loose", "standard", "strict"]
+    /* Loose / Strict write the five keys in one PATCH; Standard deletes the
+       five overrides (POST /config/reset) so the factory defaults apply again. */
+    const TIER_VALUES = {
+      loose: {
+        routeGate: "audit",
+        routeModelCheck: "audit",
+        selfExecCheck: "audit",
+        selfExecReadRun: "audit",
+        dispatchCapMode: "audit",
+      },
+      standard: {
+        routeGate: "audit",
+        routeModelCheck: "audit",
+        selfExecCheck: "enforce",
+        selfExecReadRun: "enforce",
+        dispatchCapMode: "enforce",
+      },
+      strict: {
+        routeGate: "enforce",
+        routeModelCheck: "enforce",
+        selfExecCheck: "enforce",
+        selfExecReadRun: "enforce",
+        dispatchCapMode: "enforce",
+      },
+    }
+    const GATE_LABELS = {
+      routeGate: "gate.routeGate",
+      routeModelCheck: "gate.routeModelCheck",
+      selfExecCheck: "gate.selfExecCheck",
+      selfExecReadRun: "gate.selfExecReadRun",
+      dispatchCapMode: "gate.dispatchCapMode",
+    }
+    const DEFAULT_REUSE_MINUTES = 15
+    const MIN_REUSE_MINUTES = 1
+    const MAX_REUSE_MINUTES = 120
     const MODES = ["off", "audit", "enforce"]
+
+    const m = (zh, en) => ({ zh: zh, en: en })
     const MESSAGES = {
       "nav.label": m("Leader 合同", "Leader Contract"),
       "page.desc": m(
-        "只读状态：本插件这一轮接管了什么、各道门禁在哪一档。数据来自 GET /dsh-leader/api/state；下方「子代理模型」卡片可改两个默认值。",
-        "Read-only status: what this plugin takes over this turn and where each gate sits, from GET /dsh-leader/api/state. The Subagent model card below holds the two writable defaults."),
+        "只读状态：本插件这一轮接管了什么、各道门禁在哪一档，数据来自 GET /state。下方四张卡通过本地 API 写入。",
+        "Read-only status: what this plugin takes over this turn and where each gate sits, from GET /state. The four cards below write through the local API."),
       "section.loading": m("读取中…", "Loading…"),
       "summary.on": m("生效中", "Active"),
       "summary.off": m("已关闭", "Off"),
@@ -44,7 +77,6 @@ window.__ModuleLoader__.load({
       "group.selfExec": m("自我执行门禁", "Self-execution gate"),
       "group.dispatch": m("派活门禁", "Dispatch gate"),
       "group.runtime": m("运行", "Runtime"),
-      "group.version": m("版本", "Version"),
       "stat.source": m("文本来源", "Text source"),
       "stat.lines": m("协议行数", "Protocol lines"),
       "stat.selfExecWrite": m("变更调用", "Mutating calls"),
@@ -69,14 +101,86 @@ window.__ModuleLoader__.load({
       "err.unknown": m("未知错误", "Unknown error"),
       "action.refresh": m("刷新", "Refresh"),
       "action.refreshing": m("刷新中", "Refreshing"),
-      "group.subagent": m("子代理模型", "Subagent model"),
-      "group.subagent.desc": m("默认跟随主模型：子代理沿用主模型与其默认思考等级。", "By default subagents follow the main model and its default reasoning effort."),
-      "field.dispatchModel": m("默认模型", "Default model"),
-      "field.dispatchEffort": m("思考等级", "Reasoning effort"),
-      "option.followMain": m("跟随主模型", "Follow main model"),
-      "models.none": m("宿主没有可用子代理模型：请到官方设置「允许 Agent 为子智能体选择模型」里添加。", "No subagent models are available: add them in the official setting “Allow the agent to choose models for subagents”."),
-      "plugin.title": m("Leader 合同", "Leader Contract"),
-      "plugin.note": m("完整页面在「设置 → Leader 合同」；只读状态，改配置走配置文件与 HTTP API。", "The full page lives in Settings → Leader Contract; it shows read-only status, and configuration changes go through the config file and HTTP API."),
+
+      /* Card 1 — Subagent Model. */
+      "model.title": m("子代理模型", "Subagent Model"),
+      "model.tag": m("默认继承", "Inherited by default"),
+      "model.tip.lead": m(
+        "并行子代理提速的同时，token／额度也在同样快地消耗。划算的配法：",
+        "Parallel subagents finish faster — and burn tokens and credits just as fast. The split that pays: "),
+      "model.tip.leader": m("贵模型留给规划与验收的 Leader", "expensive model for the leader"),
+      "model.tip.mid": m("，", " who plans and verifies, "),
+      "model.tip.sub": m("便宜模型给干活的子代理", "cheap model for the subagents"),
+      "model.tip.tail": m("，下方两行即可配置。", " who type. Set both below."),
+      "model.field.model": m("默认模型", "Default model"),
+      "model.field.effort": m("思考等级", "Reasoning effort"),
+      "model.inheritLeader": m("继承主模型", "Inherit leader"),
+      "model.inheritEffort": m("继承主模型等级", "Inherit leader effort"),
+      "model.followLeader": m("跟随主模型当前等级", "Follow the leader's current effort level"),
+      "model.storedUnverified": m("已存值（随主模型生效）", "stored (applies to the leader's model)"),
+      "model.storedNote": m(
+        "已存等级 “%s” 不在所选模型的声明内：按实显示，不会自动清掉。",
+        "Stored effort “%s” is not declared by the selected model: it is shown as-is and never cleared silently."),
+      "models.none": m(
+        "宿主没有可用子代理模型：请到官方设置「允许 Agent 为子智能体选择模型」里添加。",
+        "No subagent models are available: add them in the official setting “Allow the agent to choose models for subagents”."),
+      "models.other": m("其它", "Other"),
+      "model.note": m(
+        "选项（以及宿主提供时的成本倍率）同源自宿主模型列表；allow-list（“允许 Agent 为子智能体选择模型”）为空或关闭时此行隐藏，不渲染死控件。思考等级按所选模型自己的声明渲染，未声明则隐藏等级行，不写死枚举。每次选择只写一个键（dispatchModel / dispatchEffort），走 PATCH /config。",
+        "Options — and cost multipliers when the host supplies them — mirror the host model list; when the allow-list (“Allow the agent to choose models for subagents”) is empty or off, this row hides instead of rendering a dead control. Effort levels render from the selected model's own declaration — models without one hide the effort row; nothing is hard-coded. Each choice writes exactly one key (dispatchModel / dispatchEffort) via PATCH /config."),
+
+      /* Card 2 — Governance Strength. */
+      "gov.title": m("治理强度", "Governance Strength"),
+      "gov.desc": m(
+        "一个旋钮控制五个门禁键：选档后下方映射随之变化。",
+        "One knob, five gate keys. Pick a strength tier and the mapping below follows."),
+      "gov.loose": m("宽松", "Loose"),
+      "gov.standard": m("标准", "Standard"),
+      "gov.strict": m("严格", "Strict"),
+      "gov.loose.desc": m("只记账少拦", "Record only, block rarely"),
+      "gov.standard.desc": m("出厂默认 audit 起步", "Factory defaults, audit first"),
+      "gov.strict.desc": m("全 enforce 按合同执法", "Every gate enforces the contract"),
+      "gov.custom": m("自定义组合：选一档统一五个键。", "Custom mix: pick a tier to normalize all five keys."),
+      "gov.mapped": m("映射的门禁键", "Mapped gate keys"),
+      "gov.note": m(
+        "高级阈值（selfExecRunThreshold / selfExecRunWindowMinutes 等）在 config.json，此处不给控件；并发限额与宿主硬容量见「并发」卡。",
+        "Fine-grained overrides (selfExecRunThreshold, selfExecRunWindowMinutes, …) live in config.json — no controls here. The concurrency limit and the host's hard capacity live in the Concurrency card."),
+      "gate.routeGate": m("路由门禁", "Route gate"),
+      "gate.routeModelCheck": m("模型/等级核对", "Model & effort check"),
+      "gate.selfExecCheck": m("自行变更门禁", "Self-change gate"),
+      "gate.selfExecReadRun": m("连读运行门禁", "Read & run gate"),
+      "gate.dispatchCapMode": m("派活上限模式", "Dispatch cap mode"),
+
+      /* Card 3 — Archive. */
+      "archive.title": m("归档", "Archive"),
+      "archive.desc": m(
+        "已完成的子代理保留 %s 分钟后自动归档，归档前可复用。",
+        "Keeps completed subagents for %s min before auto-archive; still reusable until then."),
+      "archive.toggle": m("完成即归档", "Archive on complete"),
+      "archive.window": m("复用窗口", "Reuse window"),
+      "archive.windowAria": m("复用窗口，1–120 分钟", "Reuse window, 1 to 120 minutes"),
+      "archive.unit": m("分钟", "min"),
+      "archive.on": m("开", "On"),
+      "archive.off": m("关", "Off"),
+      "archive.offHint": m(
+        "重新打开「完成即归档」后此窗口才生效。",
+        "Turn Archive on complete back on to apply this window."),
+
+      /* Card 4 — Concurrency. */
+      "conc.title": m("并发", "Concurrency"),
+      "conc.desc": m(
+        "同时开启的 agent 数量。插件限额不会超过宿主上限，宿主设置才是硬容量。",
+        "How many subagents may run at once. The plugin limit never exceeds the host cap; the host setting is the hard capacity."),
+      "conc.label": m("同时开启的 agent", "Simultaneous agents"),
+      "conc.aria": m("同时开启的 agent 数量，1 到宿主上限", "Simultaneous agents, 1 to the host cap"),
+      "conc.readout": m("生效 %s / 宿主上限 %s", "Effective %s / host cap %s"),
+      "conc.followHost": m("跟随宿主上限", "Follow host"),
+      "conc.note": m(
+        "插件限额不会超过宿主上限，宿主设置才是硬容量；选「跟随宿主上限」即删除插件限额。",
+        "The plugin limit never exceeds the host cap; the host setting is the hard capacity. “Follow host” removes the plugin limit."),
+      "conc.unavailable": m(
+        "宿主上限不可用：/state 未给出 hostMaxActiveSubagents，暂不显示并发滑块。",
+        "Host cap unavailable: /state does not report hostMaxActiveSubagents, so the concurrency slider stays hidden."),
     }
 
     const isZh = (snapshot) => {
@@ -88,63 +192,98 @@ window.__ModuleLoader__.load({
       if (!entry) return key
       return lang === "zh" ? entry.zh : entry.en
     }
+    const fillCopy = (template, value) => {
+      const marker = template.indexOf("%s")
+      return marker < 0 ? template + " " + String(value) : template.slice(0, marker) + String(value) + template.slice(marker + 2)
+    }
+    const fillAll = (template, values) => {
+      let out = template
+      for (const value of values) {
+        const marker = out.indexOf("%s")
+        if (marker < 0) break
+        out = out.slice(0, marker) + String(value) + out.slice(marker + 2)
+      }
+      return out
+    }
 
-    /* 子代理默认值的思考等级：与 lib/config.js 的 DISPATCH_EFFORTS 同一口径。
-       客户端包在浏览器里跑，不能 import lib，改动必须两边同步。 */
-    const DISPATCH_EFFORTS = ["low", "medium", "high", "xhigh", "none"]
-
+    const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
     const textOrNull = (value) => {
       if (typeof value !== "string") return null
       const text = value.trim()
       return text.length > 0 ? text : null
     }
-
-    const effortOrNull = (value) => {
-      const text = textOrNull(value)
-      if (text === null) return null
-      const effort = text.toLowerCase()
-      return DISPATCH_EFFORTS.includes(effort) ? effort : null
+    const numberOrNull = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null)
+    const positiveIntOrNull = (value) => {
+      const number = numberOrNull(value)
+      if (number === null) return null
+      const integer = Math.floor(number)
+      return integer >= 1 ? integer : null
     }
 
-    /* 一个 /models 条目 → { value, label }。字符串按 provider/model 原样；
-       对象优先 provider + model/id 组成 id，显示名优先 name/label。 */
-    function modelOptionOf(item) {
+    /* One /models entry -> one dropdown row. The contract is
+       { provider, model, id, efforts?, declared?, multiplier? }; plain
+       provider/model strings stay accepted for older hosts. */
+    function modelEntryOf(item) {
       if (typeof item === "string") {
         const text = item.trim()
-        return text.length > 0 ? { value: text, label: text } : null
+        if (text.length === 0) return null
+        return { value: text, label: text, provider: null, efforts: [], declared: false, multiplier: null }
       }
-      if (item === null || typeof item !== "object" || Array.isArray(item)) return null
+      if (!isPlainObject(item)) return null
       const provider = textOrNull(item.provider)
-      const bare = textOrNull(item.id) ?? textOrNull(item.model) ?? textOrNull(item.value)
+      const model = textOrNull(item.model)
+      const bare = textOrNull(item.id) || model || textOrNull(item.value) || textOrNull(item.name)
       let value = bare
-      if (provider !== null && value !== null && !value.startsWith(provider + "/")) value = provider + "/" + value
-      value = value ?? textOrNull(item.name)
       if (value === null) return null
-      const label = textOrNull(item.name) ?? textOrNull(item.label) ?? value
-      return { value, label }
+      if (provider !== null && value.indexOf(provider + "/") !== 0) value = provider + "/" + value
+      const label = model || textOrNull(item.name) || textOrNull(item.label) || value
+      const efforts = []
+      if (Array.isArray(item.efforts)) {
+        for (const effort of item.efforts) {
+          const name = textOrNull(effort)
+          if (name === null || efforts.indexOf(name) >= 0) continue
+          efforts.push(name)
+        }
+      }
+      return {
+        value: value,
+        label: label,
+        provider: provider,
+        efforts: efforts,
+        declared: typeof item.declared === "boolean" ? item.declared : undefined,
+        multiplier: numberOrNull(item.multiplier),
+      }
     }
 
-    /* /models 的选项：宿主给 models（官方设置「允许 Agent 为子智能体选择模型」
-       勾选结果的归一列表），也接受 allowedModels 别名；enabled === false（或
-       selectionDisabled === true）表示官方开关关着，等同没有可选模型。enabled
-       为 null（env 兜底，不是官方状态）时按列表本身放行。重复值只留第一条。 */
-    function modelOptionsOf(info) {
-      if (info === null || typeof info !== "object") return []
-      /* enabled/selectionDisabled 是宿主官方开关：关掉时列表只作参考展示，
-         子代理不能选，这里一律按「没有可选模型」处理。 */
+    /* /models is authoritative only while the official switch is on:
+       enabled === false or selectionDisabled === true means "no selectable
+       models", so the whole row hides instead of rendering a dead control.
+       enabled === null (env fallback, not the official switch) lets the list
+       through. allowedModels stays accepted as an alias. */
+    function modelListOf(info) {
+      if (!isPlainObject(info)) return []
       if (info.enabled === false || info.selectionDisabled === true) return []
-      const list = Array.isArray(info.allowedModels)
-        ? info.allowedModels
-        : (Array.isArray(info.models) ? info.models : [])
+      const list = Array.isArray(info.models)
+        ? info.models
+        : (Array.isArray(info.allowedModels) ? info.allowedModels : [])
       const options = []
       for (const item of list) {
-        const option = modelOptionOf(item)
-        if (option === null) continue
-        if (options.some((row) => row.value === option.value)) continue
-        options.push(option)
+        const entry = modelEntryOf(item)
+        if (entry === null) continue
+        if (options.some((row) => row.value === entry.value)) continue
+        options.push(entry)
       }
       return options
     }
+
+    const unknownModelOption = (value) => ({
+      value: value,
+      label: value,
+      provider: null,
+      efforts: [],
+      declared: false,
+      multiplier: null,
+    })
 
     /* Host theme tokens with neutral fallbacks; every style stays inline. */
     const C = {
@@ -153,15 +292,18 @@ window.__ModuleLoader__.load({
       faint: "var(--dsw-alias-label-tertiary, rgba(127,127,127,0.8))",
       border: "var(--dsw-alias-border-l2, rgba(127,127,127,0.35))",
       panel: "var(--dsw-alias-bg-layer-2, rgba(127,127,127,0.06))",
+      layer1: "var(--dsw-alias-bg-layer-1, rgba(127,127,127,0.12))",
+      surface: "var(--dsw-alias-bg-layer-3, rgba(127,127,127,0.16))",
+      knob: "var(--dsw-alias-label-primary, rgba(255,255,255,0.92))",
       accent: "#2F62F0",
+      accentSoft: "rgba(47,98,240,0.08)",
+      accentFill: "rgba(47,98,240,0.10)",
       danger: "var(--dsw-alias-state-error-primary, #C0392B)",
       success: "var(--dsw-alias-state-success-primary, #2EA043)",
     }
+    const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
 
-    /* The single control on the card: a read-only refresh. It asks for one more
-       GET /state and never writes, so the card stays read-only. marginLeft:auto
-       parks it at the top-right corner of the title line, and minWidth keeps
-       the label swap from resizing it. */
+    /* The status card still owns exactly one control: a read-only refresh. */
     const REFRESH_BASE = {
       display: "inline-flex",
       alignItems: "center",
@@ -183,40 +325,30 @@ window.__ModuleLoader__.load({
       whiteSpace: "nowrap",
     }
 
-    /* 子代理默认值卡：一行一个标签 + 原生下拉，行高与只读卡的状态行同档。
-       下拉自己吃掉剩余宽度，窄屏也不会把标签挤到换行。 */
-    const DISPATCH_ROW = { display: "flex", flexDirection: "row", alignItems: "center", gap: 12, minHeight: 32, padding: "4px 0", boxSizing: "border-box", width: "100%", minWidth: 0 }
-    /* 原生下拉自己带一层底色：透明底在深色主题里会让展开列表与文字撞色，
-       用宿主的 layer-1，取不到时退回半透明灰。 */
-    const SELECT_BASE = { flex: "1 1 auto", minWidth: 0, boxSizing: "border-box", height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: "var(--dsw-alias-bg-layer-1, rgba(127,127,127,0.12))", color: C.text, fontFamily: "inherit", fontSize: 12.5, lineHeight: "20px", cursor: "pointer" }
-
-    /* One stat row is the same box either way; the divider variant only adds
-       its hairline, so rows stay 28-30px tall and never shift between groups. */
-    const STAT_ROW = { display: "flex", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 28, padding: "4px 0", boxSizing: "border-box", fontSize: 12.5, lineHeight: 1.5, minWidth: 0 }
+    const STAT_ROW = {
+      display: "flex",
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+      minHeight: 28,
+      padding: "4px 0",
+      boxSizing: "border-box",
+      fontSize: 12.5,
+      lineHeight: 1.5,
+      minWidth: 0,
+    }
 
     const S = {
-      /* The page keeps only the card; 16px separates it from the blocks the
-         host renders around this section, and no divider of ours sits outside
-         the card. The card owns its width instead of trusting the host axis:
-         width:100% + minWidth:0 fills either slot, and there is no max-width,
-         align-self, height:100% or flex-grow to shrink or stretch it. */
       page: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 16, width: "100%", minWidth: 0, flex: "0 0 auto", padding: "0 0 16px", color: C.text, fontSize: 13, lineHeight: 1.55 },
-      /* One bordered card holds the heading, the summary badge, the rule and
-         the four groups; the header rule and the row rules are the only
-         hairlines on the page. */
       card: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 0, width: "100%", minWidth: 0, flex: "0 0 auto", padding: 16, border: "1px solid " + C.border, borderRadius: 10, background: C.panel },
       headerRule: { height: 1, background: C.border, margin: "12px 0", flex: "0 0 auto" },
-      /* Fixed rhythm inside the card: title 0, description 4px below the title,
-         badge 8px below the description, then the rule and the grid. Every
-         block is flex:0 0 auto so a stretching host cannot pull them apart. */
       headerBlock: { display: "flex", flexDirection: "column", gap: 0, width: "100%", minWidth: 0, flex: "0 0 auto" },
       title: { margin: 0, fontSize: 16, fontWeight: 600, lineHeight: 1.4 },
+      cardTitle: { margin: 0, fontSize: 15, fontWeight: 600, lineHeight: 1.4 },
       heading: { margin: 0, fontSize: 13, fontWeight: 600, lineHeight: 1.5 },
-      /* Running copy (not the card) keeps a readable measure on wide pages. */
       desc: { margin: "4px 0 0", fontSize: 12, lineHeight: 1.55, color: C.sub, maxWidth: 760 },
-      /* Title line: the heading and the summary badge share one row; the copy
-         follows underneath. Nothing here grows, so the card stays content-sized. */
-      titleRow: { display: "flex", flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "nowrap", minWidth: 0, flex: "0 0 auto" },
+      titleRow: { display: "flex", flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0, flex: "0 0 auto" },
       error: { margin: 0, padding: "8px 10px", border: "1px solid " + C.danger, borderRadius: 6, color: C.danger, background: "rgba(192,57,43,0.08)", fontSize: 12, lineHeight: 1.55, whiteSpace: "pre-wrap" },
       muted: { margin: 0, fontSize: 12, color: C.faint },
       summary: { display: "flex", alignItems: "center", gap: 8, flexWrap: "nowrap", minWidth: 0, flex: "0 0 auto", fontSize: 13, lineHeight: 1.5 },
@@ -225,7 +357,7 @@ window.__ModuleLoader__.load({
       tagOn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.success, background: "rgba(46,160,67,0.10)", color: C.success, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagOff: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.border, background: "transparent", color: C.faint, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagWarn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.danger, background: "rgba(192,57,43,0.08)", color: C.danger, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
-      tagInfo: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.accent, background: "rgba(47,98,240,0.08)", color: C.accent, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
+      tagInfo: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.accent, background: C.accentSoft, color: C.accent, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       refresh: REFRESH_BASE,
       refreshBusy: Object.assign({}, REFRESH_BASE, { color: C.faint, cursor: "default", opacity: 0.65 }),
       groupList: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 16, width: "100%", minWidth: 0, flex: "0 0 auto", alignItems: "start" },
@@ -236,17 +368,50 @@ window.__ModuleLoader__.load({
       statLabel: { flex: "0 0 auto", color: C.sub, whiteSpace: "nowrap" },
       statValue: { flex: "1 1 auto", minWidth: 0, color: C.text, fontVariantNumeric: "tabular-nums", textAlign: "right", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
       pluginSection: { boxSizing: "border-box", display: "flex", flexDirection: "column", width: "100%", minWidth: 0 },
-      cardDesc: { margin: "4px 0 0", fontSize: 12, lineHeight: 1.55, color: C.sub },
-      note: { margin: 0, fontSize: 12, lineHeight: 1.55, color: C.faint },
-      dispatchBody: { display: "flex", flexDirection: "column", width: "100%", minWidth: 0, flex: "0 0 auto" },
-      dispatchRow: DISPATCH_ROW,
-      dispatchRowDivider: Object.assign({}, DISPATCH_ROW, { borderTop: "1px solid " + C.border }),
-      dispatchLabel: { flex: "0 0 auto", minWidth: 96, color: C.sub, fontSize: 12.5, whiteSpace: "nowrap" },
-      select: SELECT_BASE,
-      selectBusy: Object.assign({}, SELECT_BASE, { color: C.faint, cursor: "default", opacity: 0.65 }),
+      cardDesc: { margin: "4px 0 0", fontSize: 12, lineHeight: 1.55, color: C.sub, maxWidth: 760 },
+      note: { margin: 0, fontSize: 12, lineHeight: 1.55, color: C.faint, maxWidth: 760 },
+      noteSpaced: { margin: "8px 0 0", fontSize: 12, lineHeight: 1.55, color: C.faint, maxWidth: 760 },
+      cardBody: { display: "flex", flexDirection: "column", width: "100%", minWidth: 0, flex: "0 0 auto" },
+      tip: { display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 10, boxSizing: "border-box", margin: "12px 0 0", padding: "10px 12px", border: "1px solid " + C.accent, borderLeft: "3px solid " + C.accent, borderRadius: 6, background: C.accentSoft, color: C.text, fontSize: 12.5, lineHeight: 1.6, maxWidth: 760 },
+      tipIcon: { flex: "0 0 auto", lineHeight: "20px" },
+      controlRow: { display: "flex", flexDirection: "row", alignItems: "center", gap: 12, boxSizing: "border-box", minHeight: 32, padding: "4px 0", width: "100%", minWidth: 0, flexWrap: "wrap" },
+      controlRowDivider: { display: "flex", flexDirection: "row", alignItems: "center", gap: 12, boxSizing: "border-box", minHeight: 32, padding: "4px 0", width: "100%", minWidth: 0, flexWrap: "wrap", borderTop: "1px solid " + C.border },
+      controlLabel: { flex: "0 0 auto", minWidth: 132, color: C.sub, fontSize: 12.5, whiteSpace: "nowrap" },
+      controlValue: { flex: "1 1 auto", minWidth: 0, color: C.text, fontSize: 12.5 },
+      select: { flex: "1 1 220px", minWidth: 160, boxSizing: "border-box", height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.text, fontFamily: "inherit", fontSize: 12.5, lineHeight: "20px", cursor: "pointer" },
+      selectBusy: { flex: "1 1 220px", minWidth: 160, boxSizing: "border-box", height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.faint, fontFamily: "inherit", fontSize: 12.5, lineHeight: "20px", cursor: "default", opacity: 0.65 },
+      seg: { display: "inline-flex", alignItems: "stretch", flexWrap: "wrap", gap: 2, padding: 2, border: "1px solid " + C.border, borderRadius: 8, background: C.layer1, maxWidth: "100%", flex: "1 1 auto", minWidth: 0, boxSizing: "border-box" },
+      segRow: { display: "flex", flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap", width: "100%", minWidth: 0 },
+      segItem: { position: "relative", display: "inline-flex", alignItems: "center", gap: 6, boxSizing: "border-box", minHeight: 26, padding: "3px 12px", borderRadius: 6, border: "1px solid transparent", background: "transparent", color: C.sub, fontSize: 12.5, lineHeight: 1.5, cursor: "pointer", whiteSpace: "nowrap" },
+      segItemActive: { position: "relative", display: "inline-flex", alignItems: "center", gap: 6, boxSizing: "border-box", minHeight: 26, padding: "3px 12px", borderRadius: 6, border: "1px solid " + C.accent, background: C.accentFill, color: C.text, fontSize: 12.5, fontWeight: 600, lineHeight: 1.5, cursor: "pointer", whiteSpace: "nowrap" },
+      segItemDisabled: { position: "relative", display: "inline-flex", alignItems: "center", gap: 6, boxSizing: "border-box", minHeight: 26, padding: "3px 12px", borderRadius: 6, border: "1px solid transparent", background: "transparent", color: C.faint, fontSize: 12.5, lineHeight: 1.5, cursor: "default", whiteSpace: "nowrap", opacity: 0.65 },
+      segInput: { position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, margin: 0, cursor: "inherit" },
+      govDesc: { margin: "8px 0 0", fontSize: 12.5, lineHeight: 1.55, color: C.sub },
+      mapHead: { margin: "12px 0 2px", fontSize: 13, fontWeight: 600, lineHeight: 1.5 },
+      gateList: { display: "flex", flexDirection: "column", width: "100%", minWidth: 0 },
+      gateRow: { display: "flex", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 30, padding: "4px 0", boxSizing: "border-box", fontSize: 12.5, lineHeight: 1.5, minWidth: 0 },
+      gateRowDivider: { display: "flex", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 30, padding: "4px 0", boxSizing: "border-box", fontSize: 12.5, lineHeight: 1.5, minWidth: 0, borderTop: "1px solid " + C.border },
+      gateKey: { display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" },
+      code: { fontFamily: MONO, fontSize: 12, background: C.layer1, borderRadius: 4, padding: "1px 6px", color: C.text },
+      gateGloss: { fontSize: 12, color: C.faint },
+      rowDim: { opacity: 0.5 },
+      switch: { position: "relative", display: "inline-flex", width: 40, height: 24, flex: "0 0 auto", boxSizing: "border-box" },
+      switchInput: { position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, margin: 0, cursor: "pointer", zIndex: 1 },
+      switchTrack: { position: "absolute", inset: 0, boxSizing: "border-box", borderRadius: 999, background: C.layer1, border: "1px solid " + C.border, pointerEvents: "none", transition: "background .15s, border-color .15s" },
+      switchTrackOn: { position: "absolute", inset: 0, boxSizing: "border-box", borderRadius: 999, background: C.accent, border: "1px solid " + C.accent, pointerEvents: "none", transition: "background .15s, border-color .15s" },
+      switchKnob: { position: "absolute", top: 2, left: 2, width: 18, height: 18, boxSizing: "border-box", borderRadius: 999, background: C.knob, border: "1px solid " + C.border, pointerEvents: "none", transition: "transform .15s, border-color .15s" },
+      switchKnobOn: { position: "absolute", top: 2, left: 2, width: 18, height: 18, boxSizing: "border-box", borderRadius: 999, background: C.knob, border: "1px solid " + C.accent, pointerEvents: "none", transform: "translateX(16px)", transition: "transform .15s, border-color .15s" },
+      numInput: { width: 76, height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.text, fontFamily: "inherit", fontSize: 12.5, fontVariantNumeric: "tabular-nums", boxSizing: "border-box" },
+      numInputDisabled: { width: 76, height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.faint, fontFamily: "inherit", fontSize: 12.5, fontVariantNumeric: "tabular-nums", boxSizing: "border-box", cursor: "not-allowed", opacity: 0.65 },
+      unit: { fontSize: 12, color: C.faint },
+      range: { flex: "1 1 200px", minWidth: 120, height: 24, margin: 0, accentColor: C.accent, cursor: "pointer" },
+      rangeDisabled: { flex: "1 1 200px", minWidth: 120, height: 24, margin: 0, accentColor: C.accent, cursor: "default", opacity: 0.65 },
+      valueBadge: { fontFamily: MONO, fontSize: 12.5, fontVariantNumeric: "tabular-nums", color: C.text, minWidth: 24, textAlign: "right" },
+      readout: { fontSize: 12.5, color: C.sub, fontVariantNumeric: "tabular-nums", lineHeight: 1.5 },
+      metaRow: { display: "flex", flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", width: "100%", minWidth: 0, margin: "8px 0 0" },
+      secondary: Object.assign({}, REFRESH_BASE, { marginLeft: 0, minWidth: 0, padding: "0 10px" }),
+      secondaryBusy: Object.assign({}, REFRESH_BASE, { marginLeft: 0, minWidth: 0, padding: "0 10px", color: C.faint, cursor: "default", opacity: 0.65 }),
     }
-
-    /* 保存失败的提示行：与只读卡的错误行同一套配色，只补一点与说明文案的间距。 */
     S.cardAlert = Object.assign({}, S.error, { margin: "8px 0 0" })
 
     const messageOf = (error, t) => (error instanceof Error && error.message ? error.message : t("err.unknown"))
@@ -280,11 +445,9 @@ window.__ModuleLoader__.load({
       return body
     }
 
-    /* Read-only renderers: a badge, a gate-mode badge, and one label/value row.
-       Nothing here takes an event handler. */
-    function Tag({ tone, children }) {
+    function Tag({ tone, title, children }) {
       const style = tone === "on" ? S.tagOn : tone === "warn" ? S.tagWarn : tone === "info" ? S.tagInfo : S.tagOff
-      return h("span", { style: style }, children)
+      return h("span", { style: style, title: typeof title === "string" ? title : undefined }, children)
     }
 
     function ModeTag({ mode, t }) {
@@ -294,8 +457,6 @@ window.__ModuleLoader__.load({
     }
 
     function Stat({ label, children, divider }) {
-      /* Values stay on the label line; anything too long is ellipsized, and the
-         spans carry the full text in title so the cut copy stays reachable. */
       const full = typeof children === "string" || typeof children === "number" ? String(children) : undefined
       return h("div", { style: divider ? S.statRowDivider : S.statRow },
         h("span", { style: S.statLabel, title: typeof label === "string" ? label : undefined }, label),
@@ -303,7 +464,6 @@ window.__ModuleLoader__.load({
     }
 
     function StatGroup({ title, children }) {
-      /* Every row but the first carries a hairline; the last row never does. */
       const rows = (Array.isArray(children) ? children : [children])
         .filter((row) => row !== null && row !== undefined && row !== false)
       return h("div", { style: S.statGroup },
@@ -313,9 +473,10 @@ window.__ModuleLoader__.load({
         ))))
     }
 
-    function LeaderSettingsPage(props) {
+    const modeTone = (mode) => (mode === "enforce" ? "warn" : mode === "audit" ? "info" : "off")
+
+    function LeaderPluginPage(props) {
       const t = props.t
-      const embedded = props.embedded === true
       const [stateData, setStateData] = useState(null)
       const [stateError, setStateError] = useState("")
       const [stateLoading, setStateLoading] = useState(true)
@@ -323,25 +484,24 @@ window.__ModuleLoader__.load({
       const stateSeq = useRef(0)
       const hasData = useRef(false)
       const busy = stateLoading || refreshing
-      /* 第二张卡（子代理默认值）：models 来自 GET /models，两个下拉的当前值来自
-         GET /state 的 dispatchModel / dispatchEffort。saving 既是「哪个字段正在
-         PATCH」，也是「两个下拉此刻都置灰」的依据。 */
+
+      /* /models feeds the model row; /state feeds every current value. The
+         four writable cards keep optimistic picks in form/archive/window/
+         concurrency and reconcile them from the PATCH response. */
       const [modelsInfo, setModelsInfo] = useState(undefined)
       const [form, setForm] = useState({ model: null, effort: null })
+      const [archiveOn, setArchiveOn] = useState(null)
+      const [windowMinutes, setWindowMinutes] = useState(DEFAULT_REUSE_MINUTES)
+      const [windowDraft, setWindowDraft] = useState(String(DEFAULT_REUSE_MINUTES))
+      const [concurrencyLimit, setConcurrencyLimit] = useState(null)
+      const [concurrencyDraft, setConcurrencyDraft] = useState("")
+      const [effectiveMax, setEffectiveMax] = useState(null)
       const [saving, setSaving] = useState(null)
       const [saveError, setSaveError] = useState(null)
       const modelsSeq = useRef(0)
       const savingRef = useRef(null)
-      const saveSeq = useRef({ model: 0, effort: 0 })
+      const saveSeq = useRef({ model: 0, effort: 0, governance: 0, archive: 0, window: 0, concurrency: 0 })
 
-      /* The status card is read-only: one GET /state on mount, and one more
-         whenever the corner refresh button is pressed. It never sends a write;
-         the only writable controls on the page live in the second card.
-
-         The manual refresh is a silent read: a failure there must not interrupt
-         the card, so the previous data stays on screen and the button simply
-         releases. Only the initial read owns the error row and the loading
-         copy; the manual refresh gets its own busy flag. */
       const loadState = useCallback(async (silent, manual) => {
         const seq = ++stateSeq.current
         if (!silent) setStateLoading(true)
@@ -352,96 +512,295 @@ window.__ModuleLoader__.load({
           hasData.current = true
           setStateError("")
           setStateData(data)
-          /* 回填两个下拉；正在保存的字段不回填，免得一次静默刷新把用户刚选的
-             值顶回服务端旧值（保存成功后自己会写回真实值）。 */
+          /* 回填可写值；正在保存的字段不回填，免得静默刷新把刚选的值顶回服务端旧值。 */
           setForm((previous) => ({
             model: savingRef.current === "model" ? previous.model : textOrNull(data.dispatchModel),
-            effort: savingRef.current === "effort" ? previous.effort : effortOrNull(data.dispatchEffort),
+            effort: savingRef.current === "effort" ? previous.effort : textOrNull(data.dispatchEffort),
           }))
+          if (savingRef.current !== "archive" && typeof data.archiveOnComplete === "boolean") {
+            setArchiveOn(data.archiveOnComplete)
+          }
+          if (savingRef.current !== "window") {
+            const minutes = typeof data.reuseWindowMinutes === "number" && Number.isFinite(data.reuseWindowMinutes)
+              ? data.reuseWindowMinutes
+              : DEFAULT_REUSE_MINUTES
+            setWindowMinutes(minutes)
+            setWindowDraft(String(minutes))
+          }
+          /* 并发：硬上限只认 hostMaxActiveSubagents；读不到就隐藏滑块，不拿
+             effectiveMaxActiveSubagents 冒充宿主上限。 */
+          if (savingRef.current !== "concurrency") {
+            const hostMax = positiveIntOrNull(data.hostMaxActiveSubagents)
+            const limit = positiveIntOrNull(data.concurrencyLimit)
+            setConcurrencyLimit(limit)
+            setEffectiveMax(numberOrNull(data.effectiveMaxActiveSubagents))
+            if (hostMax === null) {
+              setConcurrencyDraft("")
+            } else {
+              setConcurrencyDraft(String(limit === null ? hostMax : Math.min(limit, hostMax)))
+            }
+          }
         } catch (error) {
           if (seq !== stateSeq.current) return
           if (!silent || !hasData.current) setStateError(messageOf(error, t))
         } finally {
           if (seq === stateSeq.current && !silent) setStateLoading(false)
-          /* A manual read must always release its button, even when a newer
-             read has already superseded it. */
           if (manual) setRefreshing(false)
         }
       }, [t])
 
-      /* /models 是第二张卡的数据源：一次挂载读一次，读不到就按「没有允许列表」
-         处理（只留一行指向官方设置的说明）。失败不占错误行——状态卡的错误行
-         只属于 /state。 */
       const loadModels = useCallback(async () => {
         const seq = ++modelsSeq.current
         try {
           const info = await requestJson("/models", undefined, t)
           if (seq !== modelsSeq.current) return
-          setModelsInfo(info && typeof info === "object" ? info : {})
+          setModelsInfo(isPlainObject(info) ? info : {})
         } catch {
           if (seq !== modelsSeq.current) return
           setModelsInfo(null)
         }
       }, [t])
 
-      /* The only control on the card: it asks for one more read-only GET. It
-         never sends a write. */
       const onRefresh = useCallback(() => {
         if (busy) return
         loadState(true, true)
       }, [busy, loadState])
 
-      /* 选一下就写一次：一次 PATCH 只带一个键，值就是下拉当前值（空 = null，
-         即「跟随主模型」）。成功后按响应里的 config 回填真实值；失败留在原地，
-         把原因写进卡片里的错误行，选择不丢。两个下拉在写入期间一起置灰，
-         同一时刻只允许一个写。 */
-      const saveField = useCallback(async (field, rawValue) => {
-        const key = field === "model" ? "dispatchModel" : "dispatchEffort"
-        const value = field === "model" ? textOrNull(rawValue) : effortOrNull(rawValue)
-        const seq = (saveSeq.current[field] += 1)
-        savingRef.current = field
-        setForm((previous) => Object.assign({}, previous, field === "model" ? { model: value } : { effort: value }))
-        setSaving(field)
-        setSaveError(null)
-        try {
-          const body = await requestJson("/config", {
-            method: "PATCH",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ [key]: value }),
-          }, t)
-          if (seq !== saveSeq.current[field]) return
-          const config = body && typeof body.config === "object" && body.config !== null ? body.config : null
-          /* 响应里没有这个键时保持乐观值：不拿残缺回包把选择清掉。 */
-          if (config && Object.prototype.hasOwnProperty.call(config, key)) {
-            setForm((previous) => Object.assign({}, previous, field === "model"
-              ? { model: textOrNull(config.dispatchModel) }
-              : { effort: effortOrNull(config.dispatchEffort) }))
-          }
-        } catch (error) {
-          if (seq !== saveSeq.current[field]) return
-          setSaveError({ field, message: messageOf(error, t) })
-        } finally {
-          if (seq === saveSeq.current[field]) {
-            savingRef.current = null
-            setSaving((current) => (current === field ? null : current))
-          }
-        }
-      }, [t])
-
-      /* Mount only: one read. There is no poll, no timer and no listener; the
-         refresh button is the only way to read again. The cleanup invalidates a
-         read still in flight so an unmounted card never updates state. */
       useEffect(() => {
         loadState(false)
         return () => { stateSeq.current += 1 }
       }, [loadState])
 
-      /* The model list is its own read: one GET when the card mounts, and no
-         retry timer. The cleanup invalidates a read still in flight. */
       useEffect(() => {
         loadModels()
         return () => { modelsSeq.current += 1 }
       }, [loadModels])
+
+      const beginSave = (field) => {
+        const seq = (saveSeq.current[field] += 1)
+        savingRef.current = field
+        setSaving(field)
+        setSaveError(null)
+        return seq
+      }
+      const endSave = (field, seq) => {
+        if (seq === saveSeq.current[field]) {
+          savingRef.current = null
+          setSaving((current) => (current === field ? null : current))
+        }
+      }
+      const configOf = (body) => (body && isPlainObject(body.config) ? body.config : null)
+
+      /* Card 1: one PATCH = one key. */
+      const saveModel = async (value) => {
+        const field = "model"
+        const seq = beginSave(field)
+        const next = textOrNull(value)
+        setForm((previous) => Object.assign({}, previous, { model: next }))
+        try {
+          const body = await requestJson("/config", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ dispatchModel: next }),
+          }, t)
+          if (seq !== saveSeq.current[field]) return
+          const config = configOf(body)
+          if (config !== null && Object.prototype.hasOwnProperty.call(config, "dispatchModel")) {
+            setForm((previous) => Object.assign({}, previous, { model: textOrNull(config.dispatchModel) }))
+          }
+        } catch (error) {
+          if (seq === saveSeq.current[field]) setSaveError({ field: field, message: messageOf(error, t) })
+        } finally {
+          endSave(field, seq)
+        }
+      }
+
+      const saveEffort = async (value) => {
+        const field = "effort"
+        const seq = beginSave(field)
+        const next = textOrNull(value)
+        setForm((previous) => Object.assign({}, previous, { effort: next }))
+        try {
+          const body = await requestJson("/config", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ dispatchEffort: next }),
+          }, t)
+          if (seq !== saveSeq.current[field]) return
+          const config = configOf(body)
+          if (config !== null && Object.prototype.hasOwnProperty.call(config, "dispatchEffort")) {
+            setForm((previous) => Object.assign({}, previous, { effort: textOrNull(config.dispatchEffort) }))
+          }
+        } catch (error) {
+          if (seq === saveSeq.current[field]) setSaveError({ field: field, message: messageOf(error, t) })
+        } finally {
+          endSave(field, seq)
+        }
+      }
+
+      /* Card 2: one tier = one write. Loose/Strict PATCH five keys at once;
+         Standard POSTs /config/reset with the five keys. */
+      const saveTier = async (tier) => {
+        const preset = TIER_VALUES[tier]
+        if (!preset) return
+        const field = "governance"
+        const seq = beginSave(field)
+        try {
+          const body = tier === "standard"
+            ? await requestJson("/config/reset", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ keys: GATE_KEYS.slice() }),
+            }, t)
+            : await requestJson("/config", {
+              method: "PATCH",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(preset),
+            }, t)
+          if (seq !== saveSeq.current[field]) return
+          const config = configOf(body)
+          const resolved = {}
+          for (const key of GATE_KEYS) {
+            resolved[key] = config !== null && typeof config[key] === "string" ? config[key] : preset[key]
+          }
+          setStateData((previous) => {
+            if (previous === null) return previous
+            return Object.assign({}, previous, resolved)
+          })
+        } catch (error) {
+          if (seq === saveSeq.current[field]) setSaveError({ field: field, message: messageOf(error, t) })
+        } finally {
+          endSave(field, seq)
+        }
+      }
+
+      /* Card 3: the switch and the window write their own key. */
+      const saveArchiveToggle = async () => {
+        if (archiveOn === null) return
+        const field = "archive"
+        const seq = beginSave(field)
+        const previous = archiveOn
+        const next = !previous
+        setArchiveOn(next)
+        try {
+          const body = await requestJson("/config", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ archiveOnComplete: next }),
+          }, t)
+          if (seq !== saveSeq.current[field]) return
+          const config = configOf(body)
+          if (config !== null && typeof config.archiveOnComplete === "boolean") {
+            setArchiveOn(config.archiveOnComplete)
+          }
+        } catch (error) {
+          if (seq === saveSeq.current[field]) {
+            setArchiveOn(previous)
+            setSaveError({ field: field, message: messageOf(error, t) })
+          }
+        } finally {
+          endSave(field, seq)
+        }
+      }
+
+      const commitWindow = async (raw) => {
+        /* The window only applies while auto-archive is on: a disabled input
+           never writes, even if a stray blur event reaches the handler. */
+        if (archiveOn !== true) {
+          setWindowDraft(String(windowMinutes))
+          return
+        }
+        const parsed = Number.parseInt(String(raw), 10)
+        if (!Number.isFinite(parsed)) {
+          setWindowDraft(String(windowMinutes))
+          return
+        }
+        const clamped = Math.min(MAX_REUSE_MINUTES, Math.max(MIN_REUSE_MINUTES, parsed))
+        setWindowDraft(String(clamped))
+        if (clamped === windowMinutes) return
+        const field = "window"
+        const seq = beginSave(field)
+        try {
+          const body = await requestJson("/config", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ reuseWindowMinutes: clamped }),
+          }, t)
+          if (seq !== saveSeq.current[field]) return
+          const config = configOf(body)
+          const value = config !== null && typeof config.reuseWindowMinutes === "number" && Number.isFinite(config.reuseWindowMinutes)
+            ? config.reuseWindowMinutes
+            : clamped
+          setWindowMinutes(value)
+          setWindowDraft(String(value))
+        } catch (error) {
+          if (seq === saveSeq.current[field]) {
+            setWindowDraft(String(windowMinutes))
+            setSaveError({ field: field, message: messageOf(error, t) })
+          }
+        } finally {
+          endSave(field, seq)
+        }
+      }
+
+      /* Card 4: the slider max is the host cap, never a number of our own.
+         One PATCH writes concurrencyLimit; null means "follow the host". */
+      const saveConcurrency = async (raw) => {
+        if (savingRef.current !== null) return
+        const hostMax = positiveIntOrNull(stateData && stateData.hostMaxActiveSubagents)
+        if (hostMax === null) return
+        const parsed = Number.parseInt(String(raw), 10)
+        const fallback = concurrencyLimit === null ? hostMax : Math.min(concurrencyLimit, hostMax)
+        const clamped = Number.isFinite(parsed) ? Math.min(hostMax, Math.max(1, parsed)) : fallback
+        setConcurrencyDraft(String(clamped))
+        if (concurrencyLimit === null ? clamped === hostMax : clamped === concurrencyLimit) return
+        const field = "concurrency"
+        const seq = beginSave(field)
+        try {
+          const body = await requestJson("/config", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ concurrencyLimit: clamped }),
+          }, t)
+          if (seq !== saveSeq.current[field]) return
+          const config = configOf(body)
+          const value = config !== null ? positiveIntOrNull(config.concurrencyLimit) : null
+          const next = value === null ? clamped : Math.min(value, hostMax)
+          setConcurrencyLimit(next)
+          setConcurrencyDraft(String(next))
+          setEffectiveMax(next)
+        } catch (error) {
+          if (seq === saveSeq.current[field]) {
+            setConcurrencyDraft(String(fallback))
+            setSaveError({ field: field, message: messageOf(error, t) })
+          }
+        } finally {
+          endSave(field, seq)
+        }
+      }
+
+      const followHostCap = async () => {
+        if (savingRef.current !== null) return
+        const hostMax = positiveIntOrNull(stateData && stateData.hostMaxActiveSubagents)
+        if (hostMax === null || concurrencyLimit === null) return
+        const field = "concurrency"
+        const seq = beginSave(field)
+        try {
+          await requestJson("/config", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ concurrencyLimit: null }),
+          }, t)
+          if (seq !== saveSeq.current[field]) return
+          setConcurrencyLimit(null)
+          setConcurrencyDraft(String(hostMax))
+          setEffectiveMax(hostMax)
+        } catch (error) {
+          if (seq === saveSeq.current[field]) setSaveError({ field: field, message: messageOf(error, t) })
+        } finally {
+          endSave(field, seq)
+        }
+      }
 
       const data = stateData
       const DASH = "—"
@@ -454,9 +813,6 @@ window.__ModuleLoader__.load({
         return t(key)
       }
 
-      /* /state.enabled is the effective global switch; globalOverride only says
-         that value came from a runtime /leader on|off override, so it must never
-         flip the state shown here (F6, docs/VERIFY-0.2.3.md). */
       const status = data
         ? h("div", { style: S.summary },
           h("span", { style: data.enabled === true ? S.dotOn : S.dotOff, "aria-hidden": true }),
@@ -494,78 +850,347 @@ window.__ModuleLoader__.load({
 
       const stateAlert = stateError ? h("div", { role: "alert", style: S.error }, stateError) : null
 
-      /* The whole status area lives in one card: heading, copy and badge on
-         top, then the rule, then the four groups. */
-      /* Badge rides the title line; the description keeps its own row and the
-         alert (when there is one) follows below. */
-      const heading = embedded
-        ? h("div", { style: S.headerBlock },
-          h("div", { style: S.titleRow }, h("h3", { style: S.heading }, t("plugin.title")), status, refreshButton),
-          h("p", { style: S.desc }, t("plugin.note")),
-          stateAlert)
-        : h("div", { style: S.headerBlock },
+      const statusCard = h("div", { style: S.card, "data-dsh-leader-card": "card", "data-dsh-leader-status": "readonly" },
+        h("div", { style: S.headerBlock },
           h("div", { style: S.titleRow }, h("h2", { style: S.title }, t("nav.label")), status, refreshButton),
           h("p", { style: S.desc }, t("page.desc")),
-          stateAlert)
+          stateAlert),
+        h("div", { style: S.headerRule, role: "separator", "data-dsh-leader-rule": "header" }),
+        statusList)
 
-      /* 第二张卡：子代理默认值。只出现在设置页；插件详情页保持只读（那里的
-         plugin.note 承诺「只读状态」）。模型下拉只在宿主给出允许列表时渲染，
-         否则整组隐藏、只留一行指向官方设置的说明，不给死控件。 */
-      const hostModels = modelOptionsOf(modelsInfo)
+      /* ---------- Card 1: Subagent Model ---------- */
+      const controlsBusy = saving !== null
+      const hostModels = modelListOf(modelsInfo)
       const modelChoices = hostModels.length === 0
         ? []
         : (form.model !== null && !hostModels.some((option) => option.value === form.model)
-          /* /state 里配了但已不在允许列表里：仍把它作为一项显示，别让下拉
-             静默跳回「跟随主模型」而看不出真实配置。 */
-          ? [{ value: form.model, label: form.model }].concat(hostModels)
+          ? [unknownModelOption(form.model)].concat(hostModels)
           : hostModels)
-      const controlsBusy = saving !== null
-      const optionNode = (value, label) => h("option", { key: value === "" ? "follow-main" : value, value: value }, label)
+      let selectedModel = null
+      for (const option of modelChoices) {
+        if (option.value === form.model) { selectedModel = option; break }
+      }
+      const declaredEfforts = selectedModel !== null && selectedModel.declared !== false ? selectedModel.efforts : []
+      const showEffortRow = form.model === null || declaredEfforts.length > 0
+      const effortValues = declaredEfforts.length === 0 ? [] : [""].concat(declaredEfforts)
+      if (declaredEfforts.length > 0 && form.effort !== null && effortValues.indexOf(form.effort) < 0) {
+        effortValues.splice(1, 0, form.effort)
+      }
+      const effortUndeclared = form.model !== null && declaredEfforts.length > 0
+        && form.effort !== null && declaredEfforts.indexOf(form.effort) < 0
+
+      const modelGroups = []
+      for (const option of modelChoices) {
+        let group = null
+        for (const row of modelGroups) {
+          if (row.provider === option.provider) { group = row; break }
+        }
+        if (group === null) {
+          group = {
+            provider: option.provider,
+            label: option.provider === null ? t("models.other") : option.provider,
+            options: [],
+          }
+          modelGroups.push(group)
+        }
+        group.options.push(option)
+      }
+      const modelOptionLabel = (option) => option.multiplier === null
+        ? option.label
+        : option.label + " · " + option.multiplier + "×"
+
       const modelSelect = h("select", {
-        "data-dsh-leader-dispatch-model": "select",
-        "aria-label": t("field.dispatchModel"),
-        value: form.model ?? "",
+        "data-dsh-leader-model": "select",
+        "data-dsh-leader-ctl": "select",
+        "aria-label": t("model.field.model"),
+        value: form.model === null ? "" : form.model,
         disabled: controlsBusy,
         style: controlsBusy ? S.selectBusy : S.select,
-        onChange: (event) => saveField("model", event && event.target ? event.target.value : ""),
-      }, [optionNode("", t("option.followMain"))].concat(modelChoices.map((option) => optionNode(option.value, option.label))))
-      const effortSelect = h("select", {
-        "data-dsh-leader-dispatch-effort": "select",
-        "aria-label": t("field.dispatchEffort"),
-        value: form.effort ?? "",
-        disabled: controlsBusy,
-        style: controlsBusy ? S.selectBusy : S.select,
-        onChange: (event) => saveField("effort", event && event.target ? event.target.value : ""),
-      }, [optionNode("", t("option.followMain"))].concat(DISPATCH_EFFORTS.map((value) => optionNode(value, value))))
-      const modelRow = modelChoices.length === 0 ? null : h("div", { style: S.dispatchRow, "data-dsh-leader-row": "dispatch-model" },
-        h("span", { style: S.dispatchLabel }, t("field.dispatchModel")),
-        modelSelect)
-      const effortRow = h("div", { style: modelRow === null ? S.dispatchRow : S.dispatchRowDivider, "data-dsh-leader-row": "dispatch-effort" },
-        h("span", { style: S.dispatchLabel }, t("field.dispatchEffort")),
-        effortSelect)
-      const modelsNote = modelRow === null && modelsInfo !== undefined
-        ? h("p", { style: S.note, "data-dsh-leader-dispatch-note": "models" }, t("models.none"))
+        onChange: (event) => { saveModel(event && event.target ? event.target.value : "") },
+      }, [h("option", { key: "inherit", value: "" }, t("model.inheritLeader"))].concat(
+        modelGroups.map((group) => h("optgroup", { key: "group-" + (group.provider === null ? "other" : group.provider), label: group.label },
+          group.options.map((option) => h("option", { key: option.value, value: option.value }, modelOptionLabel(option)))))))
+
+      const effortNode = form.model === null
+        ? h("span", { style: S.controlValue, "data-dsh-leader-effort-state": "inherit" },
+          form.effort === null
+            ? t("model.followLeader")
+            : form.effort + " · " + t("model.storedUnverified"))
+        : h("div", { style: S.seg, role: "radiogroup", "aria-label": t("model.field.effort"), "data-dsh-leader-effort": "seg" },
+          effortValues.map((value) => {
+            const active = form.effort === (value === "" ? null : value)
+            return h("label", {
+              key: value === "" ? "inherit" : value,
+              "data-dsh-leader-effort-option": value === "" ? "inherit" : value,
+              style: controlsBusy ? S.segItemDisabled : active ? S.segItemActive : S.segItem,
+            },
+            h("input", {
+              type: "radio",
+              name: "dsh-leader-effort",
+              value: value,
+              checked: active,
+              disabled: controlsBusy,
+              style: S.segInput,
+              onChange: () => { saveEffort(value) },
+            }),
+            value === "" ? t("model.inheritEffort") : value)
+          }))
+
+      const modelsNote = modelChoices.length === 0 && modelsInfo !== undefined
+        ? h("p", { style: S.note, "data-dsh-leader-model-note": "models" }, t("models.none"))
         : null
-      const saveAlert = saveError === null
-        ? null
-        : h("div", { role: "alert", style: S.cardAlert, "data-dsh-leader-save-error": saveError.field }, saveError.message)
-      const dispatchCard = embedded ? null : h("div", { style: S.card, "data-dsh-leader-card": "dispatch" },
+      const modelRow = modelChoices.length === 0 ? null : h("div", { style: S.controlRow, "data-dsh-leader-row": "model" },
+        h("span", { style: S.controlLabel, title: t("model.field.model") }, t("model.field.model")),
+        modelSelect)
+      const effortRow = showEffortRow ? h("div", { style: modelRow === null ? S.controlRow : S.controlRowDivider, "data-dsh-leader-row": "effort" },
+        h("span", { style: S.controlLabel, title: t("model.field.effort") }, t("model.field.effort")),
+        effortNode) : null
+      const effortNote = effortUndeclared
+        ? h("p", { style: S.noteSpaced, "data-dsh-leader-effort-note": "stored" }, fillCopy(t("model.storedNote"), form.effort))
+        : null
+      const modelAlert = saveError !== null && (saveError.field === "model" || saveError.field === "effort")
+        ? h("div", { role: "alert", style: S.cardAlert, "data-dsh-leader-save-error": saveError.field }, saveError.message)
+        : null
+      const modelTip = h("div", { style: S.tip, "data-dsh-leader-tip": "model" },
+        h("span", { style: S.tipIcon, "aria-hidden": "true" }, "💡"),
+        h("span", null,
+          t("model.tip.lead"),
+          h("strong", { key: "leader" }, t("model.tip.leader")),
+          t("model.tip.mid"),
+          h("strong", { key: "sub" }, t("model.tip.sub")),
+          t("model.tip.tail")))
+
+      const modelCard = h("div", { style: S.card, "data-dsh-leader-card": "model" },
         h("div", { style: S.headerBlock },
-          h("h3", { style: S.heading }, t("group.subagent")),
-          h("p", { style: S.cardDesc }, t("group.subagent.desc")),
-          saveAlert),
-        h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "dispatch" }),
-        h("div", { style: S.dispatchBody, "aria-busy": controlsBusy ? "true" : undefined },
+          h("div", { style: S.titleRow },
+            h("h3", { style: S.cardTitle }, t("model.title")),
+            h(Tag, { tone: "info" }, t("model.tag"))),
+          modelTip,
+          modelAlert),
+        h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "model" }),
+        h("div", { style: S.cardBody, "aria-busy": controlsBusy ? "true" : undefined },
           modelsNote,
           modelRow,
-          effortRow))
+          effortRow,
+          effortNote,
+          h("p", { style: S.noteSpaced }, t("model.note"))))
 
-      return h("section", { style: S.page, "data-dsh-leader-page": embedded ? "plugins-detail" : "settings" },
-        h("div", { style: S.card, "data-dsh-leader-card": "card", "data-dsh-leader-status": "readonly" },
-          heading,
-          h("div", { style: S.headerRule, role: "separator", "data-dsh-leader-rule": "header" }),
-          statusList),
-        dispatchCard)
+      /* ---------- Card 2: Governance Strength ---------- */
+      let currentTier = null
+      if (data !== null) {
+        for (const tier of TIER_ORDER) {
+          let same = true
+          for (const key of GATE_KEYS) {
+            if (data[key] !== TIER_VALUES[tier][key]) { same = false; break }
+          }
+          if (same) { currentTier = tier; break }
+        }
+      }
+      const tierDescription = currentTier === null ? t("gov.custom") : t("gov." + currentTier + ".desc")
+      const tierControl = h("div", {
+        style: S.seg,
+        role: "radiogroup",
+        "aria-label": t("gov.title"),
+        "data-dsh-leader-seg": "tiers",
+      }, TIER_ORDER.map((tier) => {
+        const active = currentTier === tier
+        const disabled = controlsBusy || data === null
+        return h("label", {
+          key: tier,
+          "data-dsh-leader-tier": tier,
+          style: disabled ? S.segItemDisabled : active ? S.segItemActive : S.segItem,
+        },
+        h("input", {
+          type: "radio",
+          name: "dsh-leader-gov-tier",
+          value: tier,
+          checked: active,
+          disabled: disabled,
+          style: S.segInput,
+          onChange: () => { saveTier(tier) },
+        }),
+        t("gov." + tier))
+      }))
+
+      const gateRows = GATE_KEYS.map((key, index) => {
+        const value = data !== null && typeof data[key] === "string" ? data[key] : ""
+        const title = MODES.includes(value) ? t("mode." + value) : undefined
+        return h("div", {
+          key: key,
+          style: index === 0 ? S.gateRow : S.gateRowDivider,
+          "data-dsh-leader-gate": key,
+        },
+        h("span", { style: S.gateKey },
+          h("code", { style: S.code }, key),
+          h("span", { style: S.gateGloss }, t(GATE_LABELS[key]))),
+        value === "" ? h(Tag, { tone: "off" }, DASH) : h(Tag, { tone: modeTone(value), title: title }, value))
+      })
+      const govAlert = saveError !== null && saveError.field === "governance"
+        ? h("div", { role: "alert", style: S.cardAlert, "data-dsh-leader-save-error": "governance" }, saveError.message)
+        : null
+
+      const govCard = h("div", { style: S.card, "data-dsh-leader-card": "governance" },
+        h("div", { style: S.headerBlock },
+          h("h3", { style: S.cardTitle }, t("gov.title")),
+          h("p", { style: S.cardDesc }, t("gov.desc")),
+          govAlert),
+        h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "governance" }),
+        h("div", { style: S.cardBody, "aria-busy": controlsBusy ? "true" : undefined },
+          h("div", { style: S.segRow }, tierControl),
+          h("p", { style: S.govDesc, "data-dsh-leader-tier-desc": "current" }, tierDescription),
+          h("h4", { style: S.mapHead }, t("gov.mapped")),
+          h("div", { style: S.gateList, "data-dsh-leader-gates": "list" }, gateRows),
+          h("p", { style: S.noteSpaced }, t("gov.note"))))
+
+      /* ---------- Card 3: Archive ---------- */
+      const archiveKnown = archiveOn !== null
+      const archiveEnabled = archiveOn === true
+      const draftNumber = Number.parseInt(String(windowDraft), 10)
+      const displayWindow = Number.isFinite(draftNumber) ? draftNumber : windowMinutes
+      const archiveTemplate = t("archive.desc")
+      const archiveParts = archiveTemplate.split("%s")
+      const archiveDescription = h("p", { style: S.cardDesc, "data-dsh-leader-archive-desc": "desc" },
+        archiveParts[0] || "",
+        h("strong", { key: "minutes" }, String(displayWindow)),
+        archiveParts.length > 1 ? archiveParts[1] : "")
+
+      const archiveSwitch = h("span", { style: S.switch, "data-dsh-leader-archive": "switch" },
+        h("input", {
+          type: "checkbox",
+          role: "switch",
+          checked: archiveEnabled,
+          disabled: controlsBusy || !archiveKnown,
+          "aria-label": t("archive.toggle"),
+          style: S.switchInput,
+          onChange: () => { saveArchiveToggle() },
+        }),
+        h("span", { style: archiveEnabled ? S.switchTrackOn : S.switchTrack, "aria-hidden": "true", "data-dsh-leader-switch-track": "track" }),
+        h("span", { style: archiveEnabled ? S.switchKnobOn : S.switchKnob, "aria-hidden": "true" }))
+
+      const archiveTag = archiveKnown
+        ? h(Tag, { tone: archiveEnabled ? "on" : "off" }, archiveEnabled ? t("archive.on") : t("archive.off"))
+        : h(Tag, { tone: "off" }, DASH)
+
+      const windowDisabled = controlsBusy || !archiveEnabled
+      const windowRow = h("div", {
+        style: archiveEnabled ? S.controlRowDivider : Object.assign({}, S.controlRowDivider, S.rowDim),
+        "data-dsh-leader-row": "reuse",
+        "data-dsh-leader-reuse-disabled": archiveEnabled ? undefined : "true",
+      },
+      h("span", { style: S.controlLabel }, t("archive.window")),
+      h("input", {
+        type: "number",
+        min: MIN_REUSE_MINUTES,
+        max: MAX_REUSE_MINUTES,
+        step: 1,
+        value: windowDraft,
+        disabled: windowDisabled,
+        "aria-label": t("archive.windowAria"),
+        "data-dsh-leader-window": "input",
+        "data-dsh-leader-ctl": "number",
+        style: windowDisabled ? S.numInputDisabled : S.numInput,
+        onChange: (event) => { setWindowDraft(event && event.target ? String(event.target.value) : "") },
+        onBlur: () => { commitWindow(windowDraft) },
+        onKeyDown: (event) => {
+          if (event && event.key === "Enter") {
+            event.preventDefault()
+            commitWindow(windowDraft)
+          }
+        },
+      }),
+      h("span", { style: S.unit }, t("archive.unit")))
+
+      const archiveHint = archiveKnown && !archiveEnabled
+        ? h("p", { style: S.noteSpaced, "data-dsh-leader-archive-hint": "off" }, t("archive.offHint"))
+        : null
+      const archiveAlert = saveError !== null && (saveError.field === "archive" || saveError.field === "window")
+        ? h("div", { role: "alert", style: S.cardAlert, "data-dsh-leader-save-error": saveError.field }, saveError.message)
+        : null
+
+      const archiveCard = h("div", { style: S.card, "data-dsh-leader-card": "archive" },
+        h("div", { style: S.headerBlock },
+          h("h3", { style: S.cardTitle }, t("archive.title")),
+          archiveDescription,
+          archiveAlert),
+        h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "archive" }),
+        h("div", { style: S.cardBody, "aria-busy": controlsBusy ? "true" : undefined },
+          h("div", { style: S.controlRow, "data-dsh-leader-row": "archive" },
+            h("span", { style: S.controlLabel }, t("archive.toggle")),
+            archiveSwitch,
+            archiveTag),
+          windowRow,
+          archiveHint))
+
+      /* ---------- Card 4: Concurrency ---------- */
+      const hostMax = positiveIntOrNull(data && data.hostMaxActiveSubagents)
+      const shownLimit = hostMax === null ? null : (concurrencyLimit === null ? hostMax : Math.min(concurrencyLimit, hostMax))
+      const fallbackLimit = shownLimit === null ? "" : String(shownLimit)
+      const effectiveValue = numberOrNull(effectiveMax)
+        ?? (hostMax === null ? null : (concurrencyLimit === null ? hostMax : Math.min(concurrencyLimit, hostMax)))
+      const followDisabled = controlsBusy || concurrencyLimit === null
+      const concurrencyAlert = saveError !== null && saveError.field === "concurrency"
+        ? h("div", { role: "alert", style: S.cardAlert, "data-dsh-leader-save-error": "concurrency" }, saveError.message)
+        : null
+      const concurrencyControl = hostMax === null
+        ? h("p", { style: S.note, "data-dsh-leader-concurrency-note": "unavailable" }, t("conc.unavailable"))
+        : h("div", { style: S.controlRow, "data-dsh-leader-row": "concurrency" },
+          h("span", { style: S.controlLabel }, t("conc.label")),
+          h("input", {
+            type: "range",
+            min: 1,
+            max: hostMax,
+            step: 1,
+            value: concurrencyDraft === "" ? String(hostMax) : concurrencyDraft,
+            disabled: controlsBusy,
+            "aria-label": t("conc.aria"),
+            "data-dsh-leader-concurrency": "range",
+            "data-dsh-leader-ctl": "range",
+            style: controlsBusy ? S.rangeDisabled : S.range,
+            onChange: (event) => {
+              const raw = Number.parseInt(String(event && event.target ? event.target.value : ""), 10)
+              if (!Number.isFinite(raw)) return
+              setConcurrencyDraft(String(Math.min(hostMax, Math.max(1, raw))))
+            },
+            onPointerUp: () => { saveConcurrency(concurrencyDraft) },
+            onKeyUp: () => { saveConcurrency(concurrencyDraft) },
+            onBlur: () => { saveConcurrency(concurrencyDraft) },
+          }),
+          h("span", { style: S.valueBadge, "data-dsh-leader-concurrency-value": "value" },
+            concurrencyDraft === "" ? String(hostMax) : concurrencyDraft))
+      const concurrencyMeta = hostMax === null
+        ? null
+        : h("div", { style: S.metaRow },
+          h("span", { style: S.readout, "data-dsh-leader-concurrency-readout": "readout" },
+            fillAll(t("conc.readout"), [effectiveValue === null ? fallbackLimit : effectiveValue, hostMax])),
+          h("button", {
+            type: "button",
+            "data-dsh-leader-concurrency": "follow",
+            disabled: followDisabled,
+            style: followDisabled ? S.secondaryBusy : S.secondary,
+            onClick: () => { followHostCap() },
+          }, t("conc.followHost")))
+
+      const concurrencyCard = h("div", { style: S.card, "data-dsh-leader-card": "concurrency" },
+        h("div", { style: S.headerBlock },
+          h("h3", { style: S.cardTitle }, t("conc.title")),
+          h("p", { style: S.cardDesc }, t("conc.desc")),
+          concurrencyAlert),
+        h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "concurrency" }),
+        h("div", { style: S.cardBody, "aria-busy": controlsBusy ? "true" : undefined },
+          concurrencyControl,
+          concurrencyMeta,
+          h("p", { style: S.noteSpaced }, t("conc.note"))))
+
+      return h("section", {
+        style: S.page,
+        "data-dsh-leader-page": "plugins-detail",
+        "data-dsh-leader-settings": "settings",
+      },
+      statusCard,
+      modelCard,
+      govCard,
+      archiveCard,
+      concurrencyCard)
     }
 
     function isLeaderSubject(subject) {
@@ -580,39 +1205,36 @@ window.__ModuleLoader__.load({
     function LeaderPluginSection(props) {
       if (!isLeaderSubject(props.subject)) return null
       return h("section", { style: S.pluginSection, "data-dsh-leader-section": "plugin" },
-        h(LeaderSettingsPage, Object.assign({}, props, { embedded: true })))
+        h(LeaderPluginPage, props))
     }
 
-    /* Wide layout lives in the inline style so the grid is correct even before
-       this sheet lands; the media block narrows it below 760px and 420px, and
-       !important is what lets a sheet rule beat the inline declaration. */
-    const GRID_STYLE_ID = "dsh-leader-status-grid"
-    const GRID_CSS = [
-      '@media (max-width: 759.98px) { [data-dsh-leader-groups="grid"] { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }',
-      '@media (max-width: 419.98px) { [data-dsh-leader-groups="grid"] { grid-template-columns: minmax(0, 1fr) !important; } }',
+    /* One scoped sheet for what inline styles cannot express: hover and
+       focus-visible states, plus the status grid's two breakpoints. Every
+       selector is prefixed with [data-dsh-leader-settings]; no :root and no
+       global element selectors. Selected states are React-driven inline. */
+    const STYLE_ID = "dsh-leader-styles"
+    const STYLE_CSS = [
+      '[data-dsh-leader-settings] [data-dsh-leader-ctl]:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--dsw-alias-bg-layer-3, rgba(127,127,127,0.16)); }',
+      '[data-dsh-leader-settings] [data-dsh-leader-ctl]:focus-visible { outline: 2px solid ' + C.accent + '; outline-offset: 1px; }',
+      '[data-dsh-leader-settings] [data-dsh-leader-seg] label:focus-within { outline: 2px solid ' + C.accent + '; outline-offset: 1px; }',
+      '[data-dsh-leader-settings] [data-dsh-leader-archive="switch"]:focus-within [data-dsh-leader-switch-track="track"] { outline: 2px solid ' + C.accent + '; outline-offset: 2px; }',
+      '@media (max-width: 759.98px) { [data-dsh-leader-settings] [data-dsh-leader-groups="grid"] { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }',
+      '@media (max-width: 419.98px) { [data-dsh-leader-settings] [data-dsh-leader-groups="grid"] { grid-template-columns: minmax(0, 1fr) !important; } }',
     ].join("\n")
 
-    function ensureGridStyles(doc) {
+    function ensureStyles(doc) {
       if (!doc || !doc.head || typeof doc.createElement !== "function") return
-      if (doc.getElementById(GRID_STYLE_ID)) return
+      if (doc.getElementById(STYLE_ID)) return
       const style = doc.createElement("style")
-      style.id = GRID_STYLE_ID
-      style.textContent = GRID_CSS
+      style.id = STYLE_ID
+      style.textContent = STYLE_CSS
       doc.head.appendChild(style)
-    }
-
-    function LeaderIcon({ size }) {
-      const edge = typeof size === "number" && size > 0 ? size : 16
-      return h("svg", { viewBox: "0 0 16 16", width: edge, height: edge, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 1.3, strokeLinecap: "round", strokeLinejoin: "round" },
-        h("path", { d: "M3.6 1.9h5.1l3.7 3.7v8.5H3.6z" }),
-        h("path", { d: "M8.7 2v3.6h3.7" }),
-        h("path", { d: "M5.9 8.4h4.2M5.9 10.7h4.2" }))
     }
 
     return {
       inject: ["slots", "locale"],
       apply(ctx) {
-        if (typeof document !== "undefined") ensureGridStyles(document)
+        if (typeof document !== "undefined") ensureStyles(document)
         const readLocale = () => {
           try {
             const snapshot = ctx.locale.getSnapshot()
@@ -622,8 +1244,6 @@ window.__ModuleLoader__.load({
           }
         }
         const currentLang = () => (isZh(readLocale()) ? "zh" : "en")
-        const navLabel = () => message(currentLang(), "nav.label")
-
 
         function LocaleBound(Component, extra) {
           return function LocaleBoundComponent(props) {
@@ -641,21 +1261,7 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const BoundSettingsPage = LocaleBound(LeaderSettingsPage)
         const BoundPluginSection = LocaleBound(LeaderPluginSection)
-
-        ctx.slots.inject("settings.section", () => ctx.slots.register({
-          name: "settings.section",
-          id: "dsh-leader",
-          order: 5,
-          label: navLabel,
-        }, BoundSettingsPage))
-
-        ctx.slots.inject("settings.section.icon", () => ctx.slots.register({
-          name: "settings.section.icon",
-          id: "dsh-leader",
-          order: 5,
-        }, LeaderIcon))
 
         ctx.slots.inject("plugins.detail.section", () => ctx.slots.register({
           name: "plugins.detail.section",

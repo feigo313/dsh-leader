@@ -403,9 +403,22 @@ test('GET /models 态二（允许）：官方 allowedModels 原样给出 provide
   assert.equal(json.enabled, true)
   assert.equal(json.selectionDisabled, false)
   assert.equal(json.degraded, false)
+  // W1：模型列表多带 efforts / declared；宿主 llm 读不到时是空声明（不伪造可选档位）。
   assert.deepEqual(json.models, [
-    { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash', id: 'dsh-opencode-go/deepseek-v4.1-flash' },
-    { provider: 'openai', model: 'gpt-4o', id: 'openai/gpt-4o' },
+    {
+      provider: 'dsh-opencode-go',
+      model: 'deepseek-v4.1-flash',
+      id: 'dsh-opencode-go/deepseek-v4.1-flash',
+      efforts: [],
+      declared: false,
+    },
+    {
+      provider: 'openai',
+      model: 'gpt-4o',
+      id: 'openai/gpt-4o',
+      efforts: [],
+      declared: false,
+    },
   ])
   assert.equal(json.defaultModel, 'dsh-opencode-go/deepseek-v4.1-flash')
   assert.equal(json.note, null)

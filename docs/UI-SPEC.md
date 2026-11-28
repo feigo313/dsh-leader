@@ -139,7 +139,9 @@ render(32, ROOT / "assets" / "icon-32.png")
 | 子代理模型卡 | 仅设置页（插件详情页无此卡）：「默认模型」下拉 + 「思考等级」下拉，都留空＝跟随主模型 | 选项：`GET /models`；当前值：`/state` 的 `dispatchModel` / `dispatchEffort` |
 
 - 模型下拉只在官方「允许 Agent 为子智能体选择模型」给出允许列表时渲染；列表为空 / 开关关闭 / 读不到时整行隐藏，只留一行指向官方设置的说明（不渲染死控件）。已配置但不在列表里的值仍作为一项显示，避免下拉静默跳回默认。
-- 思考等级固定五档 `low` / `medium` / `high` / `xhigh` / `none`，另有「跟随主模型」空项。
+- 思考等级优先按选中模型在 `GET /models` 里的 `efforts` 渲染（`declared:false` 时才回退到静态词表
+  `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `none`），另有「跟随主模型」空项；
+  不在声明内的历史值原样显示、不静默清空，并在行内提示它不属于该模型。
 - 每次选择只 PATCH 一个键（`dispatchModel` 或 `dispatchEffort`），写入期间两个下拉一起置灰；保存失败时保留下拉里刚才的选择并在卡内报错（不静默回退）。
 - 插件详情页复用同一状态卡（`embedded`）：刷新按钮同样可用（仍只读），但没有「子代理模型」卡。
 - §4.1–4.3 的七区骨架（总开关、三态分段、并行优先、归档、审计数值、合同编辑器、兜底命令）**未按控件落地**：这些项现在只出现在状态卡的只读统计或文件 / HTTP 层，页面刻意不提供对应控件。
@@ -232,7 +234,8 @@ render(32, ROOT / "assets" / "icon-32.png")
 | `routeHeaderRequired` | 开关 | `true` | 开 / 关 | 关掉后合同不再要求 `[ROUTE]` 头，门禁退化为只记冲突 |
 | `parallelFirst` | 开关 | `false` | 开 / 关 | 关时 3 区其余控件仍可见但置灰（0 成本预览） |
 | `sliceGroupSize` | 数值（步进器） | `5` | 1–10 整数 | 非正整数回落 5；改值要同步重算容量行 |
-| `maxActiveSubagents` | 数值 + 只读注解 | `8` | ≥1 整数 | **镜像宿主上限**，改大不会让宿主多放行；容量行按 `w+ceil(w/g)+reserve ≤ N` 现算 |
+| `maxActiveSubagents` | 数值 + 只读注解 | `8` | ≥1 整数 | 宿主读不到时的**镜像回退值**；宿主设置可读时以宿主为准，改它不会让宿主多放行；容量行按 `w+ceil(w/g)+reserve ≤ N` 现算 |
+| `concurrencyLimit` | 滑块（1..宿主上限） | `null` | 1–4096 或 `null` | 插件侧同时开启的 agent 数，**只能调低**：生效值 = min(宿主上限, 限额)；滑块最大值取 `/state.hostMaxActiveSubagents`，不写死 32 |
 | `archiveOnComplete` | 开关 | `false` | 开 / 关 | **关时 `reuseWindowMinutes` 整行置灰**并注明「需上方打开」 |
 | `reuseWindowMinutes` | 数值 | `15` | ≥0（分钟） | 仅在自动归档开启时生效 |
 | `teamArchiveOnRetire` | 开关 | `false` | 开 / 关 | 与上两项独立 |

@@ -13,6 +13,10 @@
  *    在合同末尾追加接管段，dispatchModelRequired 决定 [ROUTE] 缺声明/写错时记账还是拒。
  *    另有「活跃子代理上限」（0.3，docs/DISPATCH-CAP.md）：dispatchCapMode 决定本会话活跃子代理
  *    达到 maxActiveSubagents 时，新建派活是记账放行（audit）还是直接拒（enforce）。
+ *    W3：上限不再永久缓存——宿主 settings.describe() 每次都读实时配置，门禁/状态读按 5s TTL 重探；
+ *    读不到宿主值时回退 config 镜像值并如实标注来源（capSource）。
+ *    W1：模型声明了思考档位（宿主 llm.resolveModelInfo → reasoning.efforts）时，[ROUTE]/实际参数的
+ *    effort 必须落在声明内；读不到声明就按未声明处理，绝不编造可选档位。
  * 4. 宿主 HTTP API（beta2）：/dsh-leader/api/* 提供状态、运行期配置、协议文本、会话开关；
  *    webServer 缺失时只跳过并记 degraded，不影响其余通道。
  * 5. 团队开关提醒（docs/TEAM-FALLBACK.md）：systemPrompt 注入时用 agentTeams.isEnabled(agent)
@@ -31,6 +35,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { normalizeConfig } from './lib/config.js'
+import { createEffortCatalog } from './lib/effort-catalog.js'
 import { createModelsSource, normalizeModelList } from './lib/models-source.js'
 import { auditLogPath, createAuditLog } from './lib/audit.js'
 import { createRuntimeConfig } from './lib/runtime-config.js'
@@ -85,6 +90,30 @@ export const TEAM_RETIRE_TOOL = 'agent_teams_remove_member'
 /** 宿主 settings 里「活跃子代理上限」的命名空间与字段（D2 核实：ctx.get('settings').describe()）。 */
 export const HOST_CAP_NAMESPACE = 'subagent'
 export const HOST_CAP_FIELD = 'maxActiveSubagents'
+
+/**
+ * 宿主上限重探间隔（W3）：settings.describe() 每次调用都按实时配置重建描述符
+ * （dsh-settings/src/index.ts:302），所以重探能看到运行期改动；5s 内复用上一次结果，避免每次门禁都扫全量表单。
+ */
+export const HOST_CAP_TTL_MS = 5_000
+
+/**
+ * 把 dispatchModel / [ROUTE] model 切成 { provider, model }：
+ * 'provider/model' → 两段；裸 'model' → provider=null。与 official 设置里
+ * allowedModels 的写法同口径（第一段是 provider）。
+ * @param {unknown} raw
+ * @returns {{ provider: string|null, model: string|null }}
+ */
+export function splitModelRoute(raw) {
+  if (typeof raw !== 'string') return { provider: null, model: null }
+  const text = raw.trim()
+  if (text.length === 0) return { provider: null, model: null }
+  const slash = text.indexOf('/')
+  if (slash > 0 && slash < text.length - 1) {
+    return { provider: text.slice(0, slash).trim(), model: text.slice(slash + 1).trim() }
+  }
+  return { provider: null, model: text }
+}
 
 /**
  * 从宿主 settings 服务读活跃子代理上限（D2）。
@@ -451,14 +480,24 @@ export function reconcileRouteModel(route, args) {
   return { declared, actual, mismatches }
 }
 
-function routeModelDenyReason(reconciliation) {
-  const detail = reconciliation.mismatches.map((item) => {
-    const label = item.field === 'model' ? 'model' : 'effort'
-    return label + ' 声明 ' + clipText(item.declared) + '，实际 ' + clipText(item.actual)
-  }).join('；')
+function routeModelDenyReason(reconciliation, effortCheck) {
+  const parts = []
+  const mismatches = Array.isArray(reconciliation?.mismatches) ? reconciliation.mismatches : []
+  if (mismatches.length > 0) {
+    parts.push(mismatches.map((item) => {
+      const label = item.field === 'model' ? 'model' : 'effort'
+      return label + ' 声明 ' + clipText(item.declared) + '，实际 ' + clipText(item.actual)
+    }).join('；'))
+  }
+  const issues = Array.isArray(effortCheck?.issues) ? effortCheck.issues : []
+  if (issues.length > 0) {
+    parts.push(issues.map((issue) => 'effort「' + clipText(issue.effort, 24) + '」不在目标模型 '
+      + clipText(issue.model, 64) + ' 的声明档位内（可选：' + issue.allowed.join(' / ') + '）').join('；'))
+  }
   return 'leader 驳回：派活 [ROUTE] 的 model/effort 声明与实际派发参数不一致（routeModelCheck=enforce，合同 '
-    + ROUTE_CONTRACT_REF + '）。' + detail
-    + '。请让 model= / effort= 与本次工具参数（provider + model、reasoning_effort）一致，或删除声明。'
+    + ROUTE_CONTRACT_REF + '）。' + parts.join('；')
+    + '。请让 model= / effort= 与本次工具参数（provider + model、reasoning_effort）一致，或删除声明；'
+    + 'effort 只能从目标模型声明过的档位里选（GET /dsh-leader/api/models 可查）。'
     + '本插件只做调用级软拒：不改写参数、不摘工具，也不冒充物理限制。'
 }
 
@@ -506,9 +545,8 @@ export function createLeaderRuntime(options = {}) {
     activeCount: 0,
     activeCountsByParent: new Map(),
     currentRootSessionId: null,
-    // D2：宿主 settings 读到的活跃子代理上限（启动/首次门禁各探一次，之后沿用缓存）。
-    hostCapValue: null,
-    hostCapAttempts: 0,
+    // D2/W3：宿主 settings 上限的探测结果（5s TTL，不永久缓存；每次门禁/状态读都可能重探）。
+    capProbe: { value: null, at: 0, probed: false, fallbackNotified: false },
     runGeneration: 0,
     dispatchCount: 0,
     deniedCount: 0,
@@ -541,28 +579,77 @@ export function createLeaderRuntime(options = {}) {
     startupScan: null,
   }
 
-  /** D2：探一次宿主 settings 的上限；最多两次（启动 + 首次用到），失败就用 config 值。 */
-  function probeHostCap() {
-    if (Number.isInteger(state.hostCapValue) || state.hostCapAttempts >= 2) return
-    state.hostCapAttempts += 1
-    const host = readHostSubagentCap(options.ctx)
-    if (host !== null) state.hostCapValue = host
+  /**
+   * D2/W3：探一次宿主 settings 的上限。宿主 settings.describe() 每次调用都按实时配置重建
+   * （dsh-settings/src/index.ts:302），所以重探能看到运行期改动；按 5s TTL 复用上一次结果。
+   * 读不到 → 返回 null，由 resolveDispatchCap 回退 config 镜像值；若此前读到过宿主值，
+   * 记一次 degraded（同一段「丢失」只记一次，恢复后重置）。
+   * @param {boolean} [force] 跳过 TTL 强制重探（测试/诊断用）。
+   */
+  function probeHostCap(force = false) {
+    const stamp = clock()
+    const age = state.capProbe.at === 0 ? Number.POSITIVE_INFINITY : stamp - state.capProbe.at
+    if (!force && state.capProbe.probed && age >= 0 && age < HOST_CAP_TTL_MS) {
+      return state.capProbe.value
+    }
+    const previous = state.capProbe.value
+    let value = null
+    try {
+      value = readHostSubagentCap(options.ctx)
+    } catch {
+      value = null
+    }
+    state.capProbe.at = stamp
+    state.capProbe.probed = true
+    state.capProbe.value = value
+    if (value !== null) {
+      state.capProbe.fallbackNotified = false
+      return value
+    }
+    if (previous !== null && state.capProbe.fallbackNotified !== true) {
+      state.capProbe.fallbackNotified = true
+      degrade(
+        'dispatch-cap-host',
+        new Error('宿主 settings 的 subagent.maxActiveSubagents 由可读变为读不到：回退 config.maxActiveSubagents 镜像值。'),
+      )
+    }
+    return null
   }
 
   /**
-   * 生效的活跃子代理上限（D2）：
-   * 1. 宿主 settings 可读且合法 → 用宿主值，source='host-settings'；
-   * 2. 读不到 / 非法 → 回退 config.maxActiveSubagents（默认 8），source='config'。
-   * 只读两次（启动 + 首次用到）；之后沿用缓存，运行期改宿主设置要重启插件才生效。
+   * 上限明细（D2/W3 + 插件并发限额）：
+   *   hostLimit   = 宿主 settings 值；读不到回退 config.maxActiveSubagents（宿主默认 8 的镜像）
+   *   pluginLimit = concurrencyLimit ?? null（null = 跟随宿主上限）
+   *   effective   = min(hostLimit, pluginLimit ?? hostLimit) —— 插件限额不得高于宿主上限
+   * @returns {{ effective: number, hostLimit: number, hostSource: 'host-settings'|'config',
+   *   configured: number, pluginLimit: number|null, clamped: boolean }}
+   */
+  function dispatchCapDetail() {
+    const hostValue = probeHostCap()
+    const configuredRaw = cfg().maxActiveSubagents
+    const configured = Number.isInteger(configuredRaw) && configuredRaw > 0 ? configuredRaw : 8
+    const hostKnown = Number.isInteger(hostValue) && hostValue > 0
+    const hostLimit = hostKnown ? hostValue : configured
+    const pluginRaw = cfg().concurrencyLimit
+    const pluginLimit = Number.isInteger(pluginRaw) && pluginRaw > 0 ? pluginRaw : null
+    const effective = pluginLimit === null ? hostLimit : Math.min(hostLimit, pluginLimit)
+    return {
+      effective,
+      hostLimit,
+      hostSource: hostKnown ? 'host-settings' : 'config',
+      configured,
+      pluginLimit,
+      clamped: pluginLimit !== null && pluginLimit > hostLimit,
+    }
+  }
+
+  /**
+   * 生效的活跃子代理上限（D2/W3）：宿主真值（读不到则 config 镜像）先被插件限额 clamp，
+   * 门禁与容量计算都用这个值；source 始终标宿主值来源（host-settings / config）。
    */
   function resolveDispatchCap() {
-    probeHostCap()
-    const configured = cfg().maxActiveSubagents
-    if (Number.isInteger(state.hostCapValue) && state.hostCapValue > 0) {
-      return { limit: state.hostCapValue, source: 'host-settings', configured }
-    }
-    const limit = Number.isInteger(configured) && configured > 0 ? configured : 8
-    return { limit, source: 'config', configured }
+    const detail = dispatchCapDetail()
+    return { limit: detail.effective, source: detail.hostSource, configured: detail.configured }
   }
 
   probeHostCap()
@@ -888,9 +975,10 @@ export function createLeaderRuntime(options = {}) {
   function capacityPlan(sliceCount, maxActiveOverride) {
     try {
       const config = cfg()
+      // 没显式传生效上限时也按 clamp 后的生效值算，别退回被限额压住的配置值。
       const maxActive = Number.isInteger(maxActiveOverride) && maxActiveOverride > 0
         ? maxActiveOverride
-        : config.maxActiveSubagents
+        : resolveDispatchCap().limit || config.maxActiveSubagents
       return planWaves({
         sliceCount,
         groupSize: config.sliceGroupSize,
@@ -933,7 +1021,9 @@ export function createLeaderRuntime(options = {}) {
       '  注入文本：' + json.lines + ' 行；order=' + json.order,
       '  活跃子代理：' + json.activeCount,
       '  派活上限：' + maxActive + '（' + (cfg().dispatchCapMode === 'audit' ? 'audit：只记账' : 'enforce：达上限拒新建')
-        + '；来源：' + capOrigin + '）',
+        + '；来源：' + capOrigin
+        + (Number.isInteger(cfg().concurrencyLimit) ? '；插件限额 ' + cfg().concurrencyLimit : '')
+        + '）',
       '  watchdog：告警 ' + state.watchdogAlerts + '；异常结束 ' + state.abnormalEnds,
       capacityLine,
       JSON.stringify(json),
@@ -1849,8 +1939,8 @@ export function createLeaderRuntime(options = {}) {
     try {
       if (typeof sessionId !== 'string' || sessionId.length === 0) return null
       const live = cfg()
-      const cap = resolveDispatchCap()
-      const limit = cap.limit
+      const cap = dispatchCapDetail()
+      const limit = cap.effective
       if (!Number.isInteger(limit) || limit <= 0) return null
       const active = activeCountForParent(sessionId)
       if (active < limit) return null
@@ -1866,26 +1956,33 @@ export function createLeaderRuntime(options = {}) {
         denied,
         active,
         limit,
-        capSource: cap.source,
+        capSource: cap.hostSource,
         configuredLimit: cap.configured,
+        hostLimit: cap.hostLimit,
+        pluginLimit: cap.pluginLimit,
         totalActive: state.activeCount,
       })
-      return denied ? { kind: 'deny', reason: dispatchCapDenyReason(active, limit, cap.source) } : null
+      return denied ? { kind: 'deny', reason: dispatchCapDenyReason(active, cap) } : null
     } catch (error) {
       degrade('dispatch-cap', error)
       return null
     }
   }
 
-  /** 达上限的拒绝理由：给可执行出路，并点明 /leader reset 不放宽此门。 */
-  function dispatchCapDenyReason(active, limit, source) {
-    // D1：写明 active/limit，便于一眼看出差多少（判定不变）；D2：写明上限来源。
-    const origin = source === 'host-settings' ? '宿主设置' : '配置文件'
-    return '活跃子代理已达上限 ' + limit + '（' + origin + '；本会话活跃 ' + active + '/' + limit + '）：不再新建。'
+  /** 达上限的拒绝理由：写明插件限额 / 宿主上限与 active，给可执行出路，并点明 /leader reset 不放宽此门。 */
+  function dispatchCapDenyReason(active, detail) {
+    const origin = detail.hostSource === 'host-settings' ? '宿主设置' : '配置文件'
+    const scope = detail.pluginLimit === null
+      ? '宿主上限 ' + detail.hostLimit
+      : '插件限额 ' + detail.pluginLimit + ' / 宿主上限 ' + detail.hostLimit
+    return '活跃子代理已达上限 ' + detail.effective + '（' + scope + '；来源：' + origin
+      + '；本会话活跃 ' + active + '/' + detail.effective + '）：不再新建。'
       + '请 send_message 复用已有子代理，或 /leader close 关闭空闲的再派；'
-      + (source === 'host-settings'
-        ? '上限取自宿主设置（settings 里 subagent.maxActiveSubagents），改宿主设置后重启插件生效。'
-        : '确需扩容改 $DSH_HOME/dsh-leader/config.json 的 maxActiveSubagents（或 PATCH /dsh-leader/api/config）。')
+      + (detail.hostSource === 'host-settings'
+        ? '宿主设置（设置 → 子代理 → 最大活跃子代理数；settings 的 subagent.maxActiveSubagents）才是硬容量，'
+          + '插件限额不得高于它；宿主值 5 秒内跟随。'
+        : '确需扩容：宿主设置可读时以宿主为准；读不到时改 $DSH_HOME/dsh-leader/config.json 的 '
+          + 'maxActiveSubagents（或 PATCH /dsh-leader/api/config），它只是宿主默认值 8 的镜像。')
       + '/leader reset 不适用此门：它只重置会话开关，不释放名额、也不改上限。'
   }
 
@@ -1973,10 +2070,17 @@ export function createLeaderRuntime(options = {}) {
       // v0.2 P0：派活前对账 [ROUTE] 的 model/effort 声明与实际参数。
       // routeModelCheck=off 完全不检查；enforce 只拒这一次调用，不改参数、不摘工具。
       const modelCheck = cfg().routeModelCheck
+      if (modelCheck !== 'off') await ensureEffortCatalog()
       const reconciliation = modelCheck === 'off'
         ? null
         : reconcileRouteModel(parsed.route, args)
-      if (modelCheck === 'enforce' && reconciliation.mismatches.length > 0) {
+      // W1：目标模型声明了思考档位时，effort 必须落在声明内；读不到声明 = 不检查（不猜）。
+      const effortCheck = modelCheck === 'off'
+        ? null
+        : checkEffortDeclaration(parsed.route, args, liveCfg)
+      const effortIssues = Array.isArray(effortCheck?.issues) ? effortCheck.issues : []
+      const modelMismatches = Array.isArray(reconciliation?.mismatches) ? reconciliation.mismatches : []
+      if (modelCheck === 'enforce' && (modelMismatches.length > 0 || effortIssues.length > 0)) {
         noteDeny('model-check')
         record({
           event: 'dispatch',
@@ -1989,9 +2093,10 @@ export function createLeaderRuntime(options = {}) {
           form: parsed.route?.form ?? null,
           sliceCount: parsed.slices.length,
           scopes: declarationScopes(collectDeclarations(parsed, turn)),
-          ...reconciliation,
+          ...(reconciliation ?? {}),
+          ...(effortIssues.length > 0 ? { effortDeclaration: effortCheck.payload } : {}),
         })
-        return { kind: 'deny', reason: routeModelDenyReason(reconciliation) }
+        return { kind: 'deny', reason: routeModelDenyReason(reconciliation, effortCheck) }
       }
 
       // 0.3：默认模型接管对账——[ROUTE] 必须按 dispatchModel / dispatchEffort 写。
@@ -2059,6 +2164,7 @@ export function createLeaderRuntime(options = {}) {
           conflictCount: conflicts.length,
           conflicts: conflicts.length > 0 ? conflicts.map(compactConflict) : undefined,
           ...(reconciliation ?? {}),
+          ...(effortIssues.length > 0 ? { effortDeclaration: effortCheck.payload } : {}),
           ...(defaultsIssues.length > 0
             ? { dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues) }
             : {}),
@@ -2106,6 +2212,7 @@ export function createLeaderRuntime(options = {}) {
         sliceCount: parsed.slices.length,
         scopes: declarationScopes(declarations),
         ...(reconciliation ?? {}),
+        ...(effortIssues.length > 0 ? { effortDeclaration: effortCheck.payload } : {}),
         ...(defaultsIssues.length > 0
           ? { dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues) }
           : {}),
@@ -2340,6 +2447,56 @@ export function createLeaderRuntime(options = {}) {
     return issues
   }
 
+  /**
+   * W1：effort 是否落在目标模型的声明档位内。
+   * 目标模型优先级：[ROUTE] model > dispatchModel > 实际参数 provider/model。
+   * 只核对「宿主确有声明」的模型（declared=true）；读不到/空声明 → 返回 null，不检查也不猜。
+   * @returns {{ issues: object[], payload: object }|null}
+   */
+  function checkEffortDeclaration(route, args, config) {
+    const source = isPlainObject(args) ? args : {}
+    const declaredModel = textOrNull(route?.model)
+    const configuredModel = textOrNull(config?.dispatchModel)
+    const providerArg = textOrNull(source.provider)
+    const modelArg = textOrNull(source.model)
+    const actualModel = modelArg === null ? null : providerArg === null ? modelArg : providerArg + '/' + modelArg
+    const target = declaredModel ?? configuredModel ?? actualModel
+    if (target === null) return null
+    const effort = textOrNull(route?.effort) ?? textOrNull(source.reasoning_effort)
+    if (effort === null) return null
+    const parts = splitModelRoute(target)
+    let info = effortCatalog.lookup(parts.provider, parts.model)
+    // 声明写的是纯 model、实际参数带 provider：按实际 provider 再查一次。
+    if (info.declared !== true && parts.provider === null && providerArg !== null) {
+      const withProvider = effortCatalog.lookup(providerArg, parts.model)
+      if (withProvider.declared === true) info = withProvider
+    }
+    if (info.declared !== true) {
+      // 还没读到宿主真值：踢一次后台刷新（不阻塞本次派发），下一次门禁才有声明可对。
+      if (info.source !== 'host-llm') {
+        try {
+          Promise.resolve(effortCatalog.refresh()).catch(() => {})
+        } catch {
+          // 刷新失败不影响本次派发
+        }
+      }
+      return null
+    }
+    const allowed = info.efforts.filter((id) => typeof id === 'string' && id.length > 0)
+    const want = effort.toLowerCase()
+    if (allowed.some((id) => id.toLowerCase() === want)) return null
+    return {
+      issues: [{ field: 'effort', problem: 'undeclared', model: target, effort: want, allowed }],
+      payload: {
+        model: target,
+        effort: want,
+        allowed,
+        defaultEffort: typeof info.defaultEffort === 'string' ? info.defaultEffort : null,
+        source: info.source,
+      },
+    }
+  }
+
   /** enforce 理由：同时覆盖「[ROUTE] 声明」与「实际派发参数」两类不符。 */
   function dispatchEnforcementReason(issues, config) {
     const resolved = resolveDispatchDefaults(config)
@@ -2383,9 +2540,40 @@ export function createLeaderRuntime(options = {}) {
     return process.env.DSH_PROFILE ?? process.env.DSH_PROFILE_NAME ?? null
   }
 
+  /** 宿主 llm 服务（cordis 服务名 'llm'）：测试可用 options.llmService 注入。 */
+  function hostLlmService() {
+    if (options.llmService !== undefined) return options.llmService
+    try {
+      return typeof options.ctx?.get === 'function' ? options.ctx.get('llm') : null
+    } catch {
+      return null
+    }
+  }
+
+  /** W1：思考档位目录（宿主模型声明）——异步刷新、同步查；读不到按未声明处理。 */
+  const effortCatalog = options.effortCatalog !== undefined
+    && options.effortCatalog !== null
+    && typeof options.effortCatalog.lookup === 'function'
+    ? options.effortCatalog
+    : createEffortCatalog({
+      llm: hostLlmService,
+      now: clock,
+      onDegrade: (error) => degrade('effort-catalog', error),
+    })
+
+  // 启动时先读一次宿主档位目录（异步、不阻塞 apply、不写 degraded）；
+  // llm 服务没就绪就等第一次门禁 / GET /models 再如实记降级。
+  try {
+    Promise.resolve(effortCatalog.refresh(false, { silent: true })).catch(() => {})
+  } catch {
+    // 刷新失败不影响加载
+  }
+
   const modelsSource = createModelsSource({
     home: dshHome(),
     profile: activeProfileName(),
+    // W1：每个模型挂上宿主声明的思考档位；读不到就是空声明（declared:false），不伪造。
+    effortsFor: (provider, model) => effortCatalog.lookup(provider, model),
     hostService: () => {
       const injected = options.modelSelectionService
       if (injected) return injected
@@ -2430,21 +2618,114 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
+  /** 目录级 effort 元信息：读不到也不抛。 */
+  function effortMetaSafe() {
+    try {
+      const info = effortCatalog.meta()
+      return isPlainObject(info) ? info : { source: 'unavailable', refreshedAt: null }
+    } catch {
+      return { source: 'unavailable', refreshedAt: null }
+    }
+  }
+
+  /** 给模型目录挂上 effortSource（host-llm / unavailable / pending）与刷新时刻。 */
+  function withEffortMeta(catalog) {
+    const info = effortMetaSafe()
+    return {
+      ...catalog,
+      effortSource: typeof info.source === 'string' ? info.source : 'unavailable',
+      effortRefreshedAt: Number.isFinite(info.refreshedAt) ? new Date(info.refreshedAt).toISOString() : null,
+    }
+  }
+
   function modelCatalog() {
     try {
       if (typeof options.modelCatalog === 'function') {
         const injected = normalizeModelCatalog(options.modelCatalog(), 'host-service')
-        if (injected) return injected
+        if (injected) return withEffortMeta(injected)
       }
     } catch (error) {
       degrade('models-source', error)
     }
     try {
-      return modelsSource.read()
+      return withEffortMeta(modelsSource.read())
     } catch (error) {
       degrade('models-source', error)
-      return { ...EMPTY_MODEL_CATALOG }
+      return withEffortMeta({ ...EMPTY_MODEL_CATALOG })
     }
+  }
+
+  /**
+   * 首次门禁前确保档位目录读过一次（最多等 1s）。读不到就按未声明处理——
+   * routeModelCheck=enforce 也不会因为「还没读完」而误拒。
+   */
+  async function ensureEffortCatalog() {
+    try {
+      const info = effortMetaSafe()
+      if (info.loaded === true || info.source === 'host-llm') return
+      await effortCatalog.ensureFresh({ timeoutMs: 1_000 })
+    } catch {
+      // 读不到就按未声明处理
+    }
+  }
+
+  /** GET /models 用：先按 TTL 刷一次思考档位目录（最多等 1.5s），再返回带 efforts 的列表。 */
+  async function modelCatalogAsync() {
+    try {
+      await effortCatalog.ensureFresh({ timeoutMs: 1_500 })
+    } catch {
+      // 档位目录刷不到不影响模型列表本身
+    }
+    return modelCatalog()
+  }
+
+  /**
+   * W1：dispatchEffort 对「目标模型声明档位」的校验（格式校验仍由 runtime-config 的枚举负责）。
+   * 目标模型 = 本次补丁里的 dispatchModel（若有）否则当前生效值；模型未声明档位 → 不拦（不伪造）。
+   * @returns {{ error: string, allowed: string[] }|null}
+   */
+  function effortPatchIssue(partial) {
+    if (!isPlainObject(partial) || !Object.prototype.hasOwnProperty.call(partial, 'dispatchEffort')) return null
+    const effort = partial.dispatchEffort
+    if (typeof effort !== 'string') return null
+    const wanted = effort.trim().toLowerCase()
+    if (wanted.length === 0) return null
+    const targetRaw = Object.prototype.hasOwnProperty.call(partial, 'dispatchModel')
+      ? partial.dispatchModel
+      : cfg().dispatchModel
+    const target = textOrNull(targetRaw)
+    if (target === null) return null
+    const parts = splitModelRoute(target)
+    const info = effortCatalog.lookup(parts.provider, parts.model)
+    if (info.declared !== true) return null
+    const allowed = info.efforts.filter((id) => typeof id === 'string' && id.length > 0)
+    if (allowed.some((id) => id.toLowerCase() === wanted)) return null
+    return {
+      error: 'dispatchEffort: 目标模型 ' + target + ' 只声明了 ' + allowed.join(' / ')
+        + '，不接受「' + wanted + '」；可选档位：' + allowed.join(' / '),
+      allowed,
+    }
+  }
+
+  /**
+   * 异步 PATCH：先按需刷新宿主档位目录，再做「effort 必须在目标模型声明内」这一步；
+   * 通过后仍走同步 patchConfig（枚举/类型/未知键校验都在 runtime-config）。
+   */
+  async function patchConfigAsync(partial) {
+    let issue = null
+    try {
+      if (isPlainObject(partial) && Object.prototype.hasOwnProperty.call(partial, 'dispatchEffort')) {
+        await effortCatalog.ensureFresh({ timeoutMs: 1_200 })
+        issue = effortPatchIssue(partial)
+      }
+    } catch (error) {
+      degrade('config-patch-effort', error)
+      issue = null
+    }
+    if (issue !== null) {
+      return { ok: false, config: cfg(), errors: [issue.error], allowedEfforts: issue.allowed }
+    }
+    return patchConfig(partial)
   }
 
   function patchConfig(partial) {
@@ -2481,6 +2762,25 @@ export function createLeaderRuntime(options = {}) {
     } catch (error) {
       degrade('config-reset', error)
       return { ok: false, config: cfg(), errors: ['重置运行期配置失败：' + renderError(error)] }
+    }
+  }
+
+  /**
+   * W2：从 UI 补丁层删键（回到 cordis 配置/出厂默认）。
+   * 不能拿 PATCH null 冒充：dispatchModel / dispatchEffort 的 null 是「跟随主模型」这个合法值。
+   */
+  function unsetConfig(keys) {
+    try {
+      return runtimeConfig.unset(keys)
+    } catch (error) {
+      degrade('config-unset', error)
+      return {
+        ok: false,
+        config: cfg(),
+        errors: ['删除运行期配置失败：' + renderError(error)],
+        removed: [],
+        fileRemoved: false,
+      }
     }
   }
 
@@ -2530,7 +2830,9 @@ export function createLeaderRuntime(options = {}) {
     },
     runtimeConfig,
     patchConfig,
+    patchConfigAsync,
     resetConfig,
+    unsetConfig,
     subscribe,
     sessionEnabled,
     sessionOverridden,
@@ -2541,6 +2843,8 @@ export function createLeaderRuntime(options = {}) {
     teamAvailability: (context) => teamProbe(context),
     setTeamService,
     modelCatalog,
+    modelCatalogAsync,
+    effortCatalog: () => effortMetaSafe(),
     status: statusOf,
     runCommand,
     preExecute,
@@ -2555,6 +2859,7 @@ export function createLeaderRuntime(options = {}) {
       ?? Promise.resolve({ archived: 0, failed: 0, unresolved: 0 }),
     capacity: capacityPlan,
     dispatchCapInfo: () => resolveDispatchCap(),
+    dispatchCapDetail: () => dispatchCapDetail(),
     startWatchdog,
     setWorkspaceRegistry,
     getSessionId,
@@ -2599,7 +2904,18 @@ function createFallbackRuntime(config) {
       selectionDisabled: true,
       defaultModel: null,
       degraded: true,
+      effortSource: 'unavailable',
     }),
+    modelCatalogAsync: async () => ({
+      models: [],
+      source: 'unavailable',
+      enabled: false,
+      selectionDisabled: true,
+      defaultModel: null,
+      degraded: true,
+      effortSource: 'unavailable',
+    }),
+    effortCatalog: () => ({ source: 'unavailable' }),
     status: () => ({
       enabled: false,
       source: 'default',
@@ -2612,6 +2928,13 @@ function createFallbackRuntime(config) {
     runCommand: async () => ({
       kind: 'error',
       text: 'leader 运行期初始化失败，已降级为空操作；请检查 audit / 会话状态目录权限。',
+    }),
+    unsetConfig: () => ({
+      ok: false,
+      config: cfg,
+      errors: ['运行期初始化失败'],
+      removed: [],
+      fileRemoved: false,
     }),
     preExecute: async (_exec, next) => (typeof next === 'function' ? next() : { kind: 'allow' }),
     onSubagentStart: () => {},
@@ -2664,6 +2987,7 @@ function createFallbackRuntime(config) {
     }),
     readAudit: () => [],
     patchConfig: () => ({ ok: false, config: cfg, errors: ['运行期初始化失败'] }),
+    patchConfigAsync: async () => ({ ok: false, config: cfg, errors: ['运行期初始化失败'] }),
     resetConfig: () => ({ ok: false, config: cfg, errors: ['运行期初始化失败'] }),
     subscribe: () => () => {},
     sessionEnabled: () => false,

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { apply } from '../index.js'
+import { apply, createLeaderRuntime } from '../index.js'
 import { DEFAULT_CONFIG, normalizeConfig } from '../lib/config.js'
 
 const ROOT = 'root-1'
@@ -192,6 +192,143 @@ test('宿主未带 parentSessionId 的 start 不占任何会话名额（已知�
   }
   // 口径依赖宿主事件里的 parentSessionId；缺失时无法归属，门禁不会误拦。
   assert.deepEqual((await gate(h)).decision, { kind: 'allow' })
+})
+
+/** 直连运行期（可注入假时钟）：W3 的 5s 重探与 concurrencyLimit 的 clamp 都要可控时间。 */
+function runtimeHarness(t, { settings, config = {}, now } = {}) {
+  tempHome(t)
+  const ctx = { get: (name) => (name === 'settings' ? settings : undefined) }
+  const runtime = createLeaderRuntime({
+    ctx,
+    config: { routeGate: 'off', selfExecCheck: 'off', selfExecReadRun: 'off', archiveOnComplete: false, ...config },
+    now,
+  })
+  t.after(() => runtime.dispose())
+  return runtime
+}
+
+/** 直连 pre-execute 门禁。 */
+async function gateRuntime(runtime, args = { prompt: '干活' }) {
+  let nextCalls = 0
+  const decision = await runtime.preExecute(
+    { name: 'subagent', arguments: args, agent: { id: ROOT } },
+    async () => {
+      nextCalls += 1
+      return { kind: 'allow' }
+    },
+  )
+  return { decision, nextCalls }
+}
+
+test('W3：宿主上限 5 秒内复用、超过 5 秒重探并跟随新值', (t) => {
+  let stamp = 1_800_000_000_000
+  let value = 8
+  const settings = { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: value } }] }
+  const runtime = runtimeHarness(t, { settings, now: () => stamp })
+  assert.deepEqual(runtime.dispatchCapInfo(), { limit: 8, source: 'host-settings', configured: 8 })
+
+  value = 4
+  stamp += 4_000
+  assert.equal(runtime.dispatchCapInfo().limit, 8, '5s 内沿用上一次结果')
+  stamp += 1_500
+  assert.equal(runtime.dispatchCapInfo().limit, 4, '超过 5s 重探，跟随宿主新值')
+  assert.equal(runtime.dispatchCapInfo().source, 'host-settings')
+})
+
+test('W3：宿主值由可读变读不到 → 回退 config 镜像并只记一次 degraded', (t) => {
+  let stamp = 1_800_000_000_000
+  let readable = true
+  const settings = {
+    describe: () => {
+      if (!readable) throw new Error('gone')
+      return [{ ns: 'subagent', value: { maxActiveSubagents: 4 } }]
+    },
+  }
+  const runtime = runtimeHarness(t, { settings, now: () => stamp })
+  assert.equal(runtime.dispatchCapInfo().limit, 4)
+
+  readable = false
+  stamp += 6_000
+  assert.deepEqual(runtime.dispatchCapInfo(), { limit: 8, source: 'config', configured: 8 })
+  stamp += 6_000
+  assert.equal(runtime.dispatchCapInfo().source, 'config', '持续读不到就一直回退镜像值')
+
+  const rows = () => runtime.readAudit()
+    .filter((row) => row.event === 'degraded' && row.where === 'dispatch-cap-host')
+  assert.equal(rows().length, 1, '同一段「丢失」只记一次 degraded')
+
+  readable = true
+  stamp += 6_000
+  assert.equal(runtime.dispatchCapInfo().limit, 4, '恢复后重新采用宿主真值')
+  assert.equal(runtime.dispatchCapInfo().source, 'host-settings')
+})
+
+test('W3：宿主 settings 一直读不到不算降级（不刷 degraded）', (t) => {
+  const runtime = runtimeHarness(t, { settings: undefined, now: () => 1_800_000_000_000 })
+  assert.deepEqual(runtime.dispatchCapInfo(), { limit: 8, source: 'config', configured: 8 })
+  assert.equal(runtime.readAudit().filter((row) => row.where === 'dispatch-cap-host').length, 0,
+    '从未读到过就不是「降级」')
+})
+
+test('concurrencyLimit：生效上限 = min(宿主上限, 限额)，拒绝理由写明插件限额 / 宿主上限', async (t) => {
+  const settings = { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 8 } }] }
+  const runtime = runtimeHarness(t, { settings, config: { concurrencyLimit: 3 } })
+  assert.deepEqual(runtime.dispatchCapInfo(), { limit: 3, source: 'host-settings', configured: 8 })
+  assert.equal(runtime.dispatchCapDetail().pluginLimit, 3)
+  assert.equal(runtime.dispatchCapDetail().hostLimit, 8)
+
+  for (let n = 1; n <= 3; n += 1) {
+    runtime.onSubagentStart({ runId: 'run-' + n, id: 'child-' + n, parentSessionId: ROOT })
+  }
+  const { decision, nextCalls } = await gateRuntime(runtime)
+  assert.equal(decision.kind, 'deny')
+  assert.equal(nextCalls, 0)
+  assert.match(decision.reason, /已达上限 3/)
+  assert.match(decision.reason, /插件限额 3 \/ 宿主上限 8/)
+})
+
+test('concurrencyLimit：高于宿主上限时被 clamp（插件不能超过宿主容量）', async (t) => {
+  const settings = { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 4 } }] }
+  const runtime = runtimeHarness(t, { settings, config: { concurrencyLimit: 32 } })
+  const detail = runtime.dispatchCapDetail()
+  assert.equal(detail.hostLimit, 4)
+  assert.equal(detail.pluginLimit, 32)
+  assert.equal(detail.effective, 4, 'clamp 到宿主上限')
+  assert.equal(detail.clamped, true)
+  assert.deepEqual(runtime.dispatchCapInfo(), { limit: 4, source: 'host-settings', configured: 8 })
+
+  for (let n = 1; n <= 4; n += 1) {
+    runtime.onSubagentStart({ runId: 'run-' + n, id: 'child-' + n, parentSessionId: ROOT })
+  }
+  assert.match((await gateRuntime(runtime)).decision.reason, /插件限额 32 \/ 宿主上限 4/)
+})
+
+test('concurrencyLimit：宿主上限下调后生效值跟着 clamp', (t) => {
+  let stamp = 1_800_000_000_000
+  let value = 8
+  const settings = { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: value } }] }
+  const runtime = runtimeHarness(t, { settings, config: { concurrencyLimit: 3 }, now: () => stamp })
+  assert.equal(runtime.dispatchCapInfo().limit, 3)
+
+  value = 2
+  stamp += 6_000
+  assert.equal(runtime.dispatchCapInfo().limit, 2, '宿主降到 2 → 生效值跟到 2')
+  assert.equal(runtime.dispatchCapDetail().clamped, true)
+
+  value = 32
+  stamp += 6_000
+  assert.equal(runtime.dispatchCapInfo().limit, 3, '宿主调大 → 仍受插件限额 3 约束')
+  assert.equal(runtime.dispatchCapDetail().clamped, false)
+})
+
+test('concurrencyLimit：默认 null = 跟随宿主上限；非法值回落 null', () => {
+  assert.equal(DEFAULT_CONFIG.concurrencyLimit, null)
+  assert.equal(normalizeConfig({}).concurrencyLimit, null)
+  assert.equal(normalizeConfig({ concurrencyLimit: 6 }).concurrencyLimit, 6)
+  for (const bad of [0, -1, 1.5, '4', 4097, true]) {
+    assert.equal(normalizeConfig({ concurrencyLimit: bad }).concurrencyLimit, null, String(bad))
+  }
+  assert.equal(normalizeConfig({ concurrencyLimit: 4096 }).concurrencyLimit, 4096)
 })
 
 test('运行期配置热生效：PATCH 上限 2 + audit 记账，再切 enforce 即拒', async (t) => {

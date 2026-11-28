@@ -37,9 +37,9 @@
 - **注入**：只对根会话返回合同文本；`origin=subagent`、`delegationDepth>0`、有 `parentSession(Id)` 的会话一律返回空串。
 - **开关**：默认跟随配置 `enabled`。取得 session id 且会话状态可写时，`/leader on|off` 只改本会话；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 `sessionScoped:false`。
 - **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不解析。
-- **派活上限**：活跃直接子代理按发起派活的父会话分别计数——与 `/leader status` 同一口径。达到生效上限（能读到宿主 `subagent.maxActiveSubagents` 设置就用宿主值，否则用 `maxActiveSubagents`，默认 `8`）时，新的派活先于宿主报错被拒，并给出复用 / 关闭的出路：`dispatchCapMode=enforce`（默认）拒这一次新建，`audit` 记一条 `dispatch-cap` 后放行。`send_message` 复用永不受限，这道门与 `routeGate` 无关。
+- **派活上限**：活跃直接子代理按发起派活的父会话分别计数——与 `/leader status` 同一口径。生效上限 = `min(宿主上限, concurrencyLimit ?? 宿主上限)`：宿主 `subagent.maxActiveSubagents` 设置才是硬容量，每次门禁按 5 秒 TTL 重读，改宿主设置不用重载插件；宿主值读不到时回退 `maxActiveSubagents`（默认 `8`，宿主默认值的镜像），并用 `capSource` 注明来源。`concurrencyLimit`（默认 `null`＝跟随宿主）只能把上限调低，不能超过宿主。达到上限时，新的派活先于宿主报错被拒，并给出复用 / 关闭的出路：`dispatchCapMode=enforce`（默认）拒这一次新建，`audit` 记一条 `dispatch-cap` 后放行。`send_message` 复用永不受限，这道门与 `routeGate` 无关。
 - **模型 / effort 对账**：`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
-- **子代理默认模型 / 等级**：`dispatchModel` 或 `dispatchEffort` 任一非空时，合同末尾追加一行写明默认值，并要求每个 `[ROUTE]` 声明它；`dispatchModelRequired`（`off` / `audit` / `enforce`，默认 `off`）只决定缺失或矛盾的声明被忽略、记账还是拒绝。插件只核对声明——不改写参数、不摘工具。
+- **子代理默认模型 / 等级**：`dispatchModel` 或 `dispatchEffort` 任一非空时，合同末尾追加一行写明默认值，并要求每个 `[ROUTE]` 声明它；`dispatchModelRequired`（`off` / `audit` / `enforce`，默认 `off`）只决定缺失或矛盾的声明被忽略、记账还是拒绝。插件只核对声明——不改写参数、不摘工具。目标模型声明了思考档位时（宿主 `llm.resolveModelInfo()` → `reasoning.efforts`，在 `GET /models` 里体现为每个模型的 `efforts` / `declared`），声明或实际参数里的 effort 不在该集合内同样算不符：`routeModelCheck` 下记账，`enforce` 拒绝并在理由里列出可选档位；宿主读不到声明就按「未声明」处理，绝不猜。
 - **切片登记**：会话级 scope 表；同一产物路径只允许一个 owner（按声明判定）。公共文件（README / package.json / index.js / 锁文件）默认单 owner。`enforce` 下后到的冲突调用被整次拒绝，已派出的不撤销。
 - **生命周期**：`subagent/end` 记 runId / 子会话 id / 父会话 id / stopReason / 耗时；`activeCount` 按父会话分别计数。默认**自动归档**：完成的子代理在 `reuseWindowMinutes` 后归档，窗口内仍可复用，窗口外清出名单（`archiveOnComplete=true`，计时器 `unref`，进程可退出）。自动归档调 `archiveSession(childId, {stopActivity:false})`，不让宿主背着用户停活动；`/leader close <agent>` 传 `stopActivity:true`（活跃 / 未知会话错误分开提示）。每个自动计时器捕获自己这一代的 run，只清同代记录：同一 child id 期间起了新 run 时，在途归档不动新记录与计时器（如实报 `superseded`）。另两个归档时机：`session/disposed`（会话关闭）归档该会话已跟踪的直接子代理；`teamArchiveOnRetire=true` 时在 `agent_teams_remove_member` 成功后，用参数 / 结果 / `team/member` 映射解析 session id 归档，解析不到记 `degraded` 跳过。
 - **watchdog**：按 `watchdog.silentMinutes` 自维护 `unref` 计时器；有活跃子代理且长时间无活动时记审计并计数，绝不阻塞。没有可确认的「安全注入提醒」API，因此只记账，不注入提醒。
@@ -64,15 +64,17 @@
 设置页注册在宿主 `settings.section`，标题「Leader 合同」，文案随 DSH 界面语言中英自适应，页面分两张卡。
 
 - **状态卡（只读）**：报告插件接管了什么——合同注入（来源 / 行数）、自我执行门禁（变更调用、窗口内 run 调用）、派活门禁（路由门禁、模型/等级核对）、运行计数（活跃子代理、审计事件，宿主提供版本号时显示版本）。卡上唯一的控件是右上角**刷新**按钮：再发一次只读 `GET /state`，不轮询；手动刷新失败时保留上一次的数字与文案。
-- **子代理模型卡（只在设置页；插件详情页保持只读状态）**：两个默认值，都留空＝「跟随主模型」。模型选项来自官方「允许 Agent 为子智能体选择模型」设置，经 `GET /models` 读取；允许列表为空、开关关闭或读不到时隐藏模型行，只留一行指向官方设置的说明，不渲染死控件。思考等级提供 `low` / `medium` / `high` / `xhigh` / `none` 与「跟随主模型」。每次选择只写一个键——`dispatchModel` 或 `dispatchEffort`——走 `PATCH /config`。
+- **子代理模型卡（只在设置页；插件详情页保持只读状态）**：两个默认值，都留空＝「跟随主模型」。模型选项来自官方「允许 Agent 为子智能体选择模型」设置，经 `GET /models` 读取；允许列表为空、开关关闭或读不到时隐藏模型行，只留一行指向官方设置的说明，不渲染死控件。思考等级跟选中模型声明的档位走（`GET /models` 的 `efforts` / `declared`）；静态回退词表是 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `none`，不在模型声明内的档位会被拒并给出可选列表。每次选择只写一个键——`dispatchModel` 或 `dispatchEffort`——走 `PATCH /config`；要把键删回 cordis/出厂默认用 `DELETE /config`（body `{"keys":[…]}`）。
 
 宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）：
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| GET | `/dsh-leader/api/state` | 当前生效状态与计数（含派活上限 `effectiveMaxActiveSubagents` / `capSource`、`globalOverride` 与 `auditCounts.auditWriteFailures`） |
-| GET | `/dsh-leader/api/models` | 官方子代理允许列表（`models`、`source`、`enabled`、`selectionDisabled`、`defaultModel`、`note`、`degraded`） |
-| PATCH | `/dsh-leader/api/config` | 部分配置写入；返回 `{ok, config, errors}`，允许部分生效 |
+| GET | `/dsh-leader/api/state` | 当前生效状态与计数（含派活上限 `effectiveMaxActiveSubagents` / `capSource` / `hostMaxActiveSubagents` / `hostCapSource` / `concurrencyLimit`、`effortSource`、`globalOverride` 与 `auditCounts.auditWriteFailures`） |
+| GET | `/dsh-leader/api/models` | 官方子代理允许列表（`models`、`source`、`enabled`、`selectionDisabled`、`defaultModel`、`note`、`degraded`）。每个模型另带 `efforts` / `declared`（宿主声明的思考档位；宿主没声明就是 `[]` + `false`），`effortSource` 标明来源（`host-llm` / `unavailable` / `pending`） |
+| PATCH | `/dsh-leader/api/config` | 部分配置写入；返回 `{ok, config, errors}`，允许部分生效。目标模型声明了档位时，`dispatchEffort` 必须在声明内（错误里带 `allowedEfforts`） |
+| DELETE | `/dsh-leader/api/config` | 从运行期配置层删键：body `{"keys":["dispatchEffort"]}`。只认白名单键；返回 `{ok, config, errors, removed}`。要把键回到 cordis/出厂默认请用它，而不是 `PATCH null` |
+| POST | `/dsh-leader/api/config/reset` | 与 `DELETE /config` 同一实现（模型卡预设按钮用的兼容入口） |
 | GET | `/dsh-leader/api/protocol` | 当前合同文本与来源（override / default） |
 | PUT | `/dsh-leader/api/protocol` | 写覆盖文件（写前 `.bak`） |
 | DELETE | `/dsh-leader/api/protocol` | 删覆盖文件，恢复出厂 |
@@ -98,7 +100,7 @@
 | `routeGate` | `audit` | `off` / `audit` / `enforce`：只校验 prompt 头存在与切片冲突 |
 | `routeModelCheck` | `audit` | `off` / `audit` / `enforce`：核对 `[ROUTE]` 的 `model=` / `effort=` 声明与实际派发参数 |
 | `dispatchModel` | `null` | 默认子代理模型（`provider/model` 或纯 model）；`null` = 跟随主模型 |
-| `dispatchEffort` | `null` | 默认思考等级：`low` / `medium` / `high` / `xhigh` / `none`；`null` = 跟随主模型 |
+| `dispatchEffort` | `null` | 默认思考等级：`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `none`；`null` = 跟随主模型。目标模型声明了自己的档位时，取值必须在声明内 |
 | `dispatchModelRequired` | `off` | `off` / `audit` / `enforce`：`[ROUTE]` 缺失或与默认值矛盾时怎么办；只核对声明，不改写参数 |
 | `selfExecCheck` | `enforce` | `off` / `audit` / `enforce`：主代理派活前自己的变更类调用（第 2 个不同路径在 enforce 下直接拒） |
 | `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`：滑动窗口内的 run 动作（第 `selfExecRunThreshold` 次被拒）；只读工具免费 |
@@ -106,7 +108,8 @@
 | `selfExecRunWindowMinutes` | `10` | 正数：run 滑动窗口的分钟数 |
 | `parallelFirst` | `false` | 已归一与暴露；合同文本未按此插值，当前实现无行为接线 |
 | `sliceGroupSize` | `5` | 每组切片数（容量计算） |
-| `maxActiveSubagents` | `8` | 宿主 `subagent.maxActiveSubagents` 读不到时的回退上限；达上限时由 `dispatchCapMode` 决定是否先于宿主拒绝新建 |
+| `maxActiveSubagents` | `8` | 宿主 `subagent.maxActiveSubagents` 读不到时的回退上限（镜像宿主默认值）；达上限时由 `dispatchCapMode` 决定是否先于宿主拒绝新建 |
+| `concurrencyLimit` | `null` | 插件侧「同时开启的 agent 数」限额，`1`–`4096`，`null` = 跟随宿主。它只能把上限调低：生效值 = `min(宿主上限, concurrencyLimit ?? 宿主上限)` |
 | `dispatchCapMode` | `enforce` | `audit` / `enforce`：`audit` 记 `dispatch-cap` 后放行；`enforce` 拒这一次新建 |
 | `routeHeaderRequired` | `true` | 合同要求每次派活带 `[ROUTE]`；门禁始终解析，此键不改变判定 |
 | `archiveOnComplete` | `true` | 完成后按复用窗口自动归档，传 `stopActivity:false`（可逆） |

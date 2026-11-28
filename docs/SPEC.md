@@ -60,7 +60,8 @@
 | <code>routeGate</code> | <code>audit</code> | <code>off</code> 不解析 / <code>audit</code> 记账放行 / <code>enforce</code> 缺头或切片冲突 deny |
 | <code>parallelFirst</code> | <code>false</code> | 已归一与暴露；v0.2 无行为接线（合同文本未按此插值） |
 | <code>sliceGroupSize</code> | <code>5</code> | 容量展示：每波 worker/verifier 计算 |
-| <code>maxActiveSubagents</code> | <code>8</code> | 镜像宿主活跃子代理上限：容量展示 + 派活门禁（见 §4 与 [`docs/DISPATCH-CAP.md`](DISPATCH-CAP.md)） |
+| <code>maxActiveSubagents</code> | <code>8</code> | 宿主活跃子代理上限读不到时的回退镜像：容量展示 + 派活门禁（见 §4 与 [`docs/DISPATCH-CAP.md`](DISPATCH-CAP.md)） |
+| <code>concurrencyLimit</code> | <code>null</code> | 插件侧同时开启的 agent 数（1–4096）；只能把宿主上限调低，生效值 = min(宿主上限, 限额)，<code>null</code>＝跟随宿主 |
 | <code>dispatchCapMode</code> | <code>enforce</code> | 达上限时 <code>audit</code> 只记账 / <code>enforce</code> 拒这一次新建 |
 | <code>routeHeaderRequired</code> | <code>true</code> | 已归一与暴露；v0.2 门禁始终解析，未按此键改变判定 |
 | <code>archiveOnComplete</code> | <code>true</code> | <code>subagent/end</code> 后是否计时自动归档（自动归档调用传 <code>stopActivity:false</code>） |
@@ -153,7 +154,7 @@ audit.jsonl 验证时 35 条记录、<code>degraded</code> 0 条。
 ### 9. 设置页与本地 HTTP API
 
 - 配置层：`$DSH_HOME/dsh-leader/config.json` > cordis 配置 > 出厂默认；mtime+size 热读，tmp+rename 原子写；`/leader on|off` 的运行期全局覆盖优先于该层，`PATCH /config` 写布尔 `enabled` 会清除覆盖（`GET /state` 的 `globalOverride` 可诊断）。
-- 路由（仅 loopback，方法白名单，≤64KB，统一 JSON 错误）：`GET /dsh-leader/api/state`、`GET /models`、`PATCH /config`、`GET|PUT|DELETE /protocol`、`GET|POST /session`。`/state` 含 `activeCount`、`maxActiveSubagents`、`dispatchCapMode`、`dispatchModel` / `dispatchEffort` / `dispatchModelRequired`，以及 `auditCounts`（`entries`、`byEvent`、`auditWriteFailures`）。
+- 路由（仅 loopback，方法白名单，≤64KB，统一 JSON 错误）：`GET /dsh-leader/api/state`、`GET /models`、`PATCH|DELETE /config`、`POST|DELETE /config/reset`、`GET|PUT|DELETE /protocol`、`GET|POST /session`。`/state` 含 `activeCount`、`maxActiveSubagents`、`effectiveMaxActiveSubagents`、`capSource`、`hostMaxActiveSubagents`、`hostCapSource`、`concurrencyLimit`、`dispatchCapMode`、`dispatchModel` / `dispatchEffort` / `dispatchModelRequired`、`effortSource`，以及 `auditCounts`（`entries`、`byEvent`、`auditWriteFailures`）。`GET /models` 每个模型带 `efforts` / `declared`（宿主 `llm` 声明的思考档位）。`DELETE /config`（body `{keys}`）与 `POST /config/reset` 同一实现，用于把键删回 cordis/出厂默认。
 - 设置页（当前实现）：`client.js` 手写、零构建，注册 `settings.section`（「Leader 合同」）。**只读状态卡**有合同注入 / 自我执行 / 派活门禁 / 运行四组，右上角**刷新**按钮只重发一次 `GET /state`（不轮询；手动刷新失败保留旧数据）。第二张「子代理模型」卡只在设置页出现，把 `dispatchModel` / `dispatchEffort` 写入运行期配置层；模型选项来自官方「允许 Agent 为子智能体选择模型」允许列表（`GET /models`），列表为空 / 开关关闭 / 读不到时隐藏模型行并提示去官方设置添加。插件详情页复用同一状态卡（只读，不含模型卡）。
 - `/leader status` 的 `activeCount` 是内存计数，按父会话分别记账，与派活上限门禁同一口径；不代表 Agent 面板里的历史会话总数（已结束但未归档的会话不计）。
 - 版本：以 `package.json` 为准。
