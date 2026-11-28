@@ -95,7 +95,13 @@ export function isSubagentContext(source) {
 
 /** 根会话判定：缺 header 时按根处理（宁可注入，不误伤主代理）。 */
 export function isRootSessionContext(source) {
-  const header = source?.agent?.session?.header ?? source?.scope?.session?.header
+  let header = null
+  try {
+    header = source?.agent?.session?.header ?? source?.scope?.session?.header
+  } catch {
+    // cordis 服务尚未就绪时属性访问可能抛：插件加载期按根会话处理，运行时再判。
+    return true
+  }
   if (!header || typeof header !== 'object') return true
   if (header.origin === 'subagent') return false
   if (typeof header.delegationDepth === 'number' && header.delegationDepth > 0) return false
@@ -464,17 +470,27 @@ export function createLeaderRuntime(options = {}) {
     else state.activeCountsByParent.set(sessionId, next)
   }
 
-  const initialRootSessionId = isRootSessionContext(options.ctx) ? getSessionId(options.ctx) : null
+  let initialRootSessionId = null
+  try {
+    initialRootSessionId = isRootSessionContext(options.ctx) ? getSessionId(options.ctx) : null
+  } catch {
+    // 加载期 ctx 服务未就绪：跳过初始 root 记录，首个 root 注入时再记。
+  }
   rememberRootSessionId(initialRootSessionId)
-
-  // 插件加载即恢复上次进程落盘的子代理台账（空闲归档的输入）。
-  loadPersistedRuns()
 
   let audit = null
   let teamServiceRef = null
   let sessionStore = null
   let sessionStoreOk = false
   let auditMaxMB = cfg().auditLogMaxMB
+
+  // 插件加载即恢复上次进程落盘的子代理台账（空闲归档的输入）。
+  // 必须先完成上面的 let 声明再调用：坏 JSON/读失败会走 degrade→record，TDZ 下会抛。
+  try {
+    loadPersistedRuns()
+  } catch (error) {
+    degrade('runs-load', error)
+  }
 
   /** auditLogMaxMB 运行期可变：上限变化时重建无状态句柄（失败也不每轮重试）。 */
   function ensureAuditLimit() {
@@ -2481,7 +2497,15 @@ export function apply(ctx, config = {}) {
   let runtime
   try {
     runtime = createLeaderRuntime({ ctx, config })
-  } catch {
+  } catch (error) {
+    // 初始化失败不能静默：写一份可核对的文件，便于重启后定位。
+    try {
+      const dir = join(homeDir(), 'dsh-leader')
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'init-error.log'), new Date().toISOString() + ' ' + (error && error.stack ? error.stack : String(error)) + '\n', 'utf8')
+    } catch {
+      // 诊断文件写失败也不阻断加载
+    }
     runtime = createFallbackRuntime(config)
   }
   const safely = (label, fn) => {

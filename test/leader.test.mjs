@@ -59,3 +59,36 @@ test('两种协议都规定自执行拒绝后的恢复与 v2.2 派活语义', as
   assert.match(english, /actual literal call to a recognized dispatch tool is classified as `dispatch`, not `run`/)
   assert.match(chinese, /实际调用可识别的字面派活工具时，整次调用归类为 `dispatch`，不归为 `run`/)
 })
+
+test('加载期 ctx 服务未就绪（属性访问抛）不会让运行期初始化失败', async () => {
+  const { createLeaderRuntime } = await import('../index.js')
+  const ctx = {}
+  Object.defineProperty(ctx, 'agent', { get() { throw new Error('service not ready') } })
+  const runtime = createLeaderRuntime({ ctx })
+  assert.equal(runtime.config.enabled, true)
+  assert.equal(runtime.status(null, true).enabled, true)
+})
+
+
+test('坏 runs.json 不会让运行期初始化失败（TDZ 回归）', async () => {
+  const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-leader-tdz-'))
+  const prev = process.env.DSH_HOME
+  try {
+    await mkdir(join(dir, 'dsh-leader'), { recursive: true })
+    await writeFile(join(dir, 'dsh-leader', 'runs.json'), '{not json', 'utf8')
+    process.env.DSH_HOME = dir
+    const { createLeaderRuntime } = await import('../index.js')
+    const runtime = createLeaderRuntime({ ctx: {} })
+    assert.equal(runtime.config.enabled, true)
+    assert.equal(typeof runtime.status, 'function')
+    assert.equal(runtime.status(null, true).enabled, true)
+  } finally {
+    if (prev === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prev
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
