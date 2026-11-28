@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { createServer } from 'node:http'
 import { apply } from '../index.js'
@@ -156,6 +156,7 @@ test('GET /state：默认状态是完整可断言对象', async (t) => {
   assert.equal(json.reuseWindowMinutes, 15)
   assert.equal(json.sliceGroupSize, 5)
   assert.equal(json.maxActiveSubagents, 8)
+  assert.equal(json.dispatchCapMode, 'enforce')
   assert.deepEqual(json.watchdog, { enabled: true, silentMinutes: 10 })
   assert.equal(json.auditLogMaxMB, 5)
   assert.equal(json.selfExecCheck, 'enforce')
@@ -177,6 +178,31 @@ test('auditCounts 随日志增长刷新（mtime+size 缓存会失效）', async 
   const after = await call(route, { url: api('/state') })
   assert.equal(after.json.auditCounts.entries, entries + 1)
   assert.equal(after.json.auditCounts.byEvent.degraded, (before.json.auditCounts.byEvent.degraded ?? 0) + 1)
+})
+
+test('audit append failures are visible without recursive writes and recover', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const before = await call(route, { url: api('/state') })
+  const failuresBefore = before.json.auditCounts.auditWriteFailures
+  const auditDir = dirname(h.runtime.paths.audit)
+
+  rmSync(auditDir, { recursive: true, force: true })
+  writeFileSync(auditDir, 'not a directory')
+  h.runtime.degrade('audit-write-failure-probe', new Error('private detail'))
+
+  const failed = await call(route, { url: api('/state') })
+  assert.equal(failed.json.auditCounts.auditWriteFailures, failuresBefore + 1)
+  assert.equal(failed.json.auditCounts.entries, 0)
+  assert.deepEqual(failed.json.auditCounts.byEvent, {})
+  assert.deepEqual(h.runtime.readAudit(), [])
+
+  rmSync(auditDir, { force: true })
+  h.runtime.degrade('audit-write-recovered', new Error('safe'))
+  const recovered = await call(route, { url: api('/state') })
+  assert.equal(recovered.json.auditCounts.auditWriteFailures, failuresBefore + 1)
+  assert.equal(recovered.json.auditCounts.entries, 1)
+  assert.equal(recovered.json.auditCounts.byEvent.degraded, 1)
 })
 
 test('loopback 判定照 reload-buttons：127./::1/::ffff:127. 放行', async (t) => {

@@ -4,6 +4,28 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.3.0 (2026-11-28)
+
+### Added
+
+- 派活上限门禁。活跃直接子代理按发起派活的父会话分别计数——与 `/leader status` 同一口径。达到 `maxActiveSubagents`（默认 `8`，镜像宿主自身上限）时，新的 `subagent` / `subagent_fork` / `subagent_omp` 派活在宿主报错之前先被拒，并给出复用 / 关闭的出路。`dispatchCapMode`（默认 `enforce`）决定行为：`enforce` 拒这一次新建，`audit` 记一条 `dispatch-cap` 后放行。`send_message` 复用永不受限，这道门也不依赖 `routeGate`。
+- 子代理默认模型与思考等级。`dispatchModel` 与 `dispatchEffort`（默认都是 `null`，即跟随主模型）为每次派活设定默认值；任一非空时，合同末尾追加一行写明默认值，并要求每个 `[ROUTE]` 声明它。`dispatchModelRequired`（`off` / `audit` / `enforce`，默认 `off`）只决定缺失或矛盾的声明是忽略、记账还是拒绝——不改写参数、不摘工具。
+- 设置页新增「子代理模型」卡片。模型选项来自官方「允许 Agent 为子智能体选择模型」设置，经 `GET /dsh-leader/api/models` 读取；允许列表为空、开关关闭或读不到时，模型行隐藏并提示去官方设置添加，不渲染死控件。思考等级提供 `low` / `medium` / `high` / `xhigh` / `none` 与「跟随主模型」。每次选择只写一个键（`dispatchModel` 或 `dispatchEffort`），走 `PATCH /config`；已配置但不在允许列表里的值仍会显示，避免下拉静默跳回默认。
+
+### Changed
+
+- 自我执行门禁 v2.2。分类先处理直接派活与只读调用；其余按 `mutation` > v2.2 字面载荷派活 > `run` 排序。`run_code` / `code` / `python` / `node` 载荷里实际调用派活工具（`tools.subagent(...)`、`tools.agent_teams_*` 派活族、`tools.team_task_create`、`tools.ralph`）时整次调用归类 `dispatch`：不计数、不拦、不占 run 窗口。载荷同时写盘仍按 `mutation` 计；只出现在字符串或注释里的名字不算。这解决了「run 窗口满后反而无法派活」的死锁；该分类本身不授予豁免。
+- 收到 `selfExecRun` 或 `selfExecMutation` 拒绝后，合同改为要求立即真实派活，而不是重试同一调用、等窗口过期或 reset 门禁；若通过 `run_code` 派活，代码必须实际执行字面派活调用，不能只是提到它。
+- 设置页：只读状态卡加上角上的**刷新**按钮（再发一次只读 `GET /state`，失败静默、不轮询）；设置页第二张卡承载两个可写的子代理默认值，插件详情页保持只读状态。
+- 归档：自动计时器调用 `archiveSession` 时传 `stopActivity:false`，插件不再背着用户让宿主停活动；手动 `/leader close` 仍传 `stopActivity:true`。同一 child id 的并发归档复用同一次宿主调用。
+- `/leader status`、派活上限门禁与 `GET /state` 报的 `activeCount` 改为按父会话分别记账，每个会话只看到自己名下的活跃直接子代理（进程级总数只保留给审计台账）。
+- `runs.json` 台账写入每个带 session id 的已跟踪 run；原先固定截断 50 行的逻辑已移除，启动时的空闲扫描能看到完整的已跟踪集合。
+
+### Fixed
+
+- 旧的在途自动归档不再能停掉或抹掉复用同一 child id 的新一轮 run：归档前按 child 拍代快照，只裁同一代的行，并在有新代时如实报 `superseded`，新 run 的记录与计时器保持不动。
+- 审计追加失败不再被吞掉，改为独立计数；`GET /dsh-leader/api/state` 以 `auditCounts.auditWriteFailures` 暴露该计数。
+
 ## 0.2.12 (2026-11-27)
 
 ### Changed

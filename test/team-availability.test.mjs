@@ -187,7 +187,9 @@ test('注入：开关开着逐字不变（含子代理 / 诊断态）', (t) => {
   assert.equal(h.runtime.text({ agent: { session: { header: { origin: 'subagent' } } } }), '')
   // 与派活默认模型段共存时也不多加一行
   const d = harness(t, { dispatchModel: 'openai/gpt-4o' }, { isEnabled: () => true })
-  assert.ok(d.runtime.text({ agent: { id: 'root-1' } }).endsWith('不得自行改派其他模型。'))
+  // 默认合同是英文（protocol.default.md），接管段跟着英文写
+  assert.ok(d.runtime.text({ agent: { id: 'root-1' } }).endsWith('do not switch to a different model on your own.'))
+  assert.ok(d.runtime.text({ agent: { id: 'root-1' } }).includes('[dispatch default model] Dispatch default model: openai/gpt-4o'))
   assert.ok(!d.runtime.text({ agent: { id: 'root-1' } }).includes('Team tools are unavailable'))
 })
 

@@ -326,6 +326,42 @@ test('subagent/start|end 记账：activeCount、耗时、stopReason；close 支�
   assert.deepEqual(h.archived, ['child-1'])
 })
 
+test('subagent end/start count is scoped to the requested parent and mismatched ends do not cross-count', async (t) => {
+  const h = mount(t)
+  const start = h.handlers.get('subagent/start')
+  const end = h.handlers.get('subagent/end')
+
+  start({ runId: 'run-a', id: 'child-a', parentSessionId: 'parent-a' })
+  start({ runId: 'run-a', id: 'child-a', parentSessionId: 'parent-a' }) // duplicate start
+  start({ runId: 'run-b', id: 'child-b', parentSessionId: 'parent-b' })
+
+  assert.equal(h.runtime.status('parent-a', true).activeCount, 1)
+  assert.equal(h.runtime.status('parent-b', true).activeCount, 1)
+  assert.equal(h.runtime.stats().totalActiveCount, 2)
+
+  // A runId paired with another run's ids must not end either run.
+  end({ runId: 'run-a', id: 'child-b', parentSessionId: 'parent-b', stopReason: 'completed' })
+  assert.equal(h.runtime.status('parent-a', true).activeCount, 1)
+  assert.equal(h.runtime.status('parent-b', true).activeCount, 1)
+
+  const endA = { runId: 'run-a', id: 'child-a', parentSessionId: 'parent-a', stopReason: 'completed' }
+  end(endA)
+  assert.equal(h.runtime.status('parent-a', true).activeCount, 0)
+  assert.equal(h.runtime.status('parent-b', true).activeCount, 1)
+  end(endA) // duplicate end must not decrement parent-b
+  assert.equal(h.runtime.status('parent-b', true).activeCount, 1)
+
+  end({ runId: 'unknown-run', id: 'child-b', parentSessionId: 'parent-b', stopReason: 'completed' })
+  assert.equal(h.runtime.status('parent-b', true).activeCount, 1)
+  end({ runId: 'run-b', id: 'child-b', parentSessionId: 'parent-b', stopReason: 'completed' })
+  assert.equal(h.runtime.status('parent-b', true).activeCount, 0)
+  assert.equal(h.runtime.stats().totalActiveCount, 0)
+
+  const ends = h.runtime.readAudit().filter((row) => row.event === 'subagent-end')
+  assert.equal(ends.filter((row) => row.ignored === true).length, 3)
+  assert.equal(ends.filter((row) => row.ignored !== true).length, 2)
+  assert.ok(h.runtime.readAudit().some((row) => row.event === 'subagent-start' && row.runId === 'run-a' && row.deduped === true))
+})
 test('archiveOnComplete=true 到期自动归档；默认 false 不归档', async (t) => {
   const auto = mount(t, { config: { archiveOnComplete: true, reuseWindowMinutes: 0 } })
   auto.handlers.get('subagent/start')({ runId: 'r-auto', id: 'child-auto', parentSessionId: 'root-1' })

@@ -1,72 +1,59 @@
 # 派活默认模型 / 思考等级接管（0.3）
 
-Leader 合同可以替根代理固定「派给子代理的默认模型与思考等级」的**声明**，并在派活时**核对**：
-开了之后，合同末尾追加一段接管文本，要求每次 [ROUTE] 写对 model / effort，插件再对照实际派发参数。
-插件改不了调用参数（不改 provider/model/reasoning_effort），所以口径是「默认声明 + 核对」，不是「强制设置模型」。
+口径：**默认跟随主模型**。`dispatchModel` / `dispatchEffort` 都为空时插件不指定模型，注入与升级前逐字一致；
+两项任一非空才接管。插件只写「默认声明」并核对，不改调用参数（不改 provider/model/reasoning_effort）。
 
-## 配置项
+## 配置
 
 | 键 | 取值 | 默认 | 作用 |
 |---|---|---|---|
-| dispatchModel | string / null | null | 默认模型（provider/model 或纯 model） |
-| dispatchEffort | low/medium/high/xhigh/none / null | null | 默认思考等级 |
-| dispatchModelRequired | off/audit/enforce | off | [ROUTE] 缺声明/写错时：不查 / 记账 / 拒该次调用 |
-| selfExecCheck | off/audit/enforce | enforce | 变更路径线（本版配套改动） |
-| selfExecReadRun | off/audit/enforce | enforce | 连续读/跑线（本版配套改动） |
+| dispatchModel | string / null | null | 默认模型（provider/model 或纯 model）；null = 跟随主模型 |
+| dispatchEffort | low/medium/high/xhigh/none / null | null | 默认思考等级；null = 跟随主模型 |
+| dispatchModelRequired | off/audit/enforce | off | 声明或实际参数不符时：不查 / 记账 / 拒该次调用 |
 
-dispatchModel 与 dispatchEffort 都空 = 完全不接管，注入文本与 0.2.2 逐字一致（测试断言）。
-任一非空 = 接管开启：合同末尾追加接管段（1 行标题 + 1 行要求，总 ≤6 行），写明默认值与「不得自行改派其他模型」。
+优先级：`$DSH_HOME/dsh-leader/config.json`（PATCH /config 写入，热读）> cordis 配置 > 出厂默认。
+非法值回落：空串 / 超长(>120) / 非字符串 → null；effort 不在枚举 → null；required 非法 → off。
 
-## 数据流
+## 注入（system prompt）
 
-1. 配置读取：`$DSH_HOME/dsh-leader/config.json`（UI PATCH 写入，热读）> cordis 配置 > 出厂默认。
-   非法值回落：dispatchModel 空串 / 超长(>120) / 非字符串 → null；dispatchEffort 不在枚举 → null；
-   dispatchModelRequired 非法 → off。
-2. 注入：systemPrompt.section 的 text 回调 = protocolText() + 接管段；子代理 / 嵌套会话不注入。
-3. 对账：tools/pre-execute 解析 [ROUTE] 后做两层比对：
-   - 声明层（dispatchDeclarationIssues）：[ROUTE] 的 model/effort 缺失或与默认值不符；
-   - 实际层（actualDispatchIssues）：本次 args 的 provider/model/reasoning_effort 缺失或与默认值、
-     以及 [ROUTE] 声明不符。只对签名里带这些参数的工具核对（当前仅 subagent）；
-     subagent_fork / subagent_omp 没有这些参数，只核对声明层。
-   - off：不产生任何新字段（日志与升级前一致）；
-   - audit：dispatch 事件带 dispatchDefaults{model,effort,required,active,mismatches}，放行；
-   - enforce：拒绝这一次调用（不改参数、不摘工具），reason 写明缺哪项、应为多少。
-4. HTTP：GET /dsh-leader/api/state 暴露 dispatchModel / dispatchEffort / dispatchModelRequired
-   （以及 selfExecReadRun）；PATCH /config 接受这三个键并做白名单校验。
+接管开启时合同末尾追加 1 行（总 ≤6 行），语言跟合同走（含 CJK → 中文，否则英文）：
 
-## GET /dsh-leader/api/models 的数据来源与降级
+- 中文：`【派活默认模型】派活默认模型：X；思考等级：Y。每次 [ROUTE] 必须写 model=X effort=Y；不得自行改派其他模型。`
+- 英文：`[dispatch default model] Dispatch default model: X; reasoning effort: Y. Every [ROUTE] must declare model=X effort=Y; do not switch to a different model on your own.`
 
-按优先级尝试，全部失败才降级：
+只设一项时另一项写「跟随主模型（默认）」/「follow the main model (default)」，要求句只要求已设置项。
+未接管时返回原文（逐字不变）；子代理 / 嵌套会话不注入。
 
-1. `options.modelCatalog()`：宿主 / 测试注入（数组或 { models }），source=host-service；
-2. 环境变量 `DSH_LEADER_MODELS`（逗号分隔或 JSON 数组），source=env；
-3. `$DSH_HOME/settings.json` / dsh-settings.json 里的 models / modelList / modelAllowlist
-   （含 agent.* 子对象），source=host-settings；同文件的 agent.model / defaultModel 作为默认模型；
-4. 都读不到：{ models: [], source: "unavailable", defaultModel: null, degraded: true }，
-   并往 audit.jsonl 记一条 degraded（where=models-source，同一进程只记一次，不刷屏）。
+## 对账（tools/pre-execute）
 
-当前宿主没有稳定的「模型列表」服务，第 3 条只对写了 settings.json 的部署生效；
-生产默认走 unavailable —— 这是如实降级，不是错误，也不影响接管本身。
+接管开启且 `dispatchModelRequired != off` 时做两层比对：
 
-## 误伤边界
+- 声明层：`[ROUTE]` 的 model/effort 缺失或与默认值不符 → mismatches；
+- 实际层：本次 args 的 provider/model/reasoning_effort 缺失，或与默认值、声明不符。只覆盖签名带这些参数的
+  `subagent`；`subagent_fork` / `subagent_omp` 没有该参数，只核对声明，不误拒；
+- off 不产生任何新字段；audit 记 `dispatchDefaults{model,effort,required,active,mismatches}` 后放行；
+- enforce 拒这一次调用（reason 写明缺哪项、应为多少），不改参数、不摘工具。
+  模型名互认：provider/model 全写与纯 model（大小写不敏感）；effort 大小写不敏感。
 
-- 只对根会话、且合同 enabled 时生效；/leader off 或 enabled=false 全部失效。
-- routeGate=off 时仍检查 dispatchModelRequired（audit 记账、enforce 拒），因为接管是独立开关，
-  不依赖 [ROUTE] 门禁；但 [ROUTE] 整个缺失时只按「声明全缺」处理，不会替人补头。
-- 声明比对：model 接受 provider/model 全写与纯 model 互认（大小写不敏感）；effort 大小写不敏感。
-- 只做调用级软拒：不改写 provider/model/reasoning_effort，不摘工具，不冒充物理限制；
-  子代理内部再派活不受影响。
-- 实际参数核对只覆盖 subagent（fork/omp 的工具签名没有 provider/model/reasoning_effort）：
-  用 fork/omp 派活时，接管只能约束 [ROUTE] 声明，不能约束真实模型；要硬保证就用 subagent，
-  或把 dispatchModel / dispatchEffort 清空、required 调回 off。
-- 误伤场景：不想继承默认模型时，应清空 dispatchModel / dispatchEffort 或把 required 调回 off，
-  而不是在 [ROUTE] 里写别的模型（enforce 会拒）。
-- run_code 写盘识别（selfExec 配套）：只按代码正文正则识别常见写盘 API，每个命中调用最多折算 1 条路径；
-  shell 内嵌脚本、构建产物、terminal_send 打字仍是静态盲区。
+## GET /dsh-leader/api/models
 
-## 设置页（client.js，另一路实现）
+来源（高 → 低，见 `lib/models-source.js`）：
 
-设置页只有：总开关 + 子代理默认模型/思考等级 + 状态摘要，其余走配置（config.json / PATCH /config）。
-状态摘要里需要展示 dispatchModel / dispatchEffort / dispatchModelRequired 的当前值与来源；
-模型候选从 GET /dsh-leader/api/models 读取，source=unavailable 时显示只读说明，不要禁用输入。
-selfExecCheck / selfExecReadRun、routeGate、routeModelCheck 等不进设置页，改配置或 PATCH /config。
+1. 宿主服务 `ctx.get('subagentModelSelection')`（官方 Service；`current()` 抛错时回落到直读 config）；
+2. `$DSH_HOME/profiles/<名>/cordis.patch.yml` 中 `id: subagent-model-selection-settings` 的 `config`
+   （`enabled`、`allowedModels: [{ provider, model }]`）；多 profile 都写时按当前 profile → 名称序取第一份；
+3. `DSH_LEADER_MODELS`（逗号分隔或 JSON 数组，本地兜底，不冒充官方状态）；
+4. 都读不到 → `unavailable`，记一次 degraded，不伪造模型。
+
+返回 `{ models: [{provider, model, id}], source, enabled, selectionDisabled, defaultModel, note?, degraded }`；
+`defaultModel` = 列表首项（官方设置没有默认项）。30s 缓存，过期后按 mtime+size 变了才重读。
+
+四种状态：允许（enabled=true 且有列表）/ 禁用（enabled=false → `selectionDisabled=true`，列表仅作参考）/
+空（enabled=true 但列表为空 → 返回空列表并给 note）/ 读不到（unavailable）。
+
+## 边界
+
+- 只对根会话、且合同 enabled 时生效；`/leader off`、enabled=false、子代理与嵌套会话全部失效。
+- `routeGate=off` 仍按所需档检查接管（独立开关）；`[ROUTE]` 整个缺失按「声明全缺」处理，不替人补头。
+- 只做调用级软拒：不改写参数、不摘工具、不冒充物理限制；要改派其他模型请清空 dispatchModel/Effort 或 required 调回 off。
+- `/state` 暴露 dispatchModel / dispatchEffort / dispatchModelRequired；PATCH `/config` 对三个键做白名单校验。

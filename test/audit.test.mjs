@@ -120,3 +120,22 @@ test('目录不存在时自动创建，maxMB 缺省取 5', (t) => {
   log.append({ ok: true })
   assert.equal(existsSync(file), true)
 })
+
+test('append failure is counted once and later writes recover', (t) => {
+  const dir = tempDir(t)
+  const blocker = join(dir, 'blocked')
+  const file = join(blocker, 'audit.jsonl')
+  writeFileSync(blocker, 'not a directory')
+  const log = createAuditLog({ filePath: file })
+  const failuresBefore = log.auditWriteFailures
+
+  assert.throws(() => log.append({ event: 'should-fail' }))
+  assert.equal(log.auditWriteFailures, failuresBefore + 1)
+  assert.deepEqual(log.readAll(), [])
+  assert.equal(log.auditWriteFailures, failuresBefore + 1, 'read failure is not another write failure')
+
+  rmSync(blocker)
+  const recovered = log.append({ event: 'recovered' })
+  assert.equal(log.auditWriteFailures, failuresBefore + 1)
+  assert.deepEqual(log.readAll(), [recovered])
+})

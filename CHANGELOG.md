@@ -4,6 +4,28 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.3.0 (2026-11-28)
+
+### Added
+
+- Dispatch cap gate. Live direct subagents are counted per parent session — the same counter as `/leader status`. At `maxActiveSubagents` (default `8`, mirroring the host's own cap) a new `subagent` / `subagent_fork` / `subagent_omp` start is refused before the host errors out, with a reuse / close hint. `dispatchCapMode` (default `enforce`) decides: `enforce` denies that one start, `audit` records a `dispatch-cap` event and allows it. `send_message` reuse is never gated, and the gate does not depend on `routeGate`.
+- Subagent default model and reasoning effort. `dispatchModel` and `dispatchEffort` (both default `null` = follow the main model) set a default for every dispatch; when either is set, one line is appended to the contract naming the default and requiring each `[ROUTE]` to declare it. `dispatchModelRequired` (`off` / `audit` / `enforce`, default `off`) only decides whether a missing or contradicted declaration is ignored, recorded or denied — arguments are never rewritten and no tool is removed.
+- Subagent model card on the settings page. Model options come from the official "Allow the agent to choose models for subagents" setting through `GET /dsh-leader/api/models`; when that allow-list is empty, switched off, or unavailable, the model row is hidden and a line points at the official setting instead of rendering a dead control. The effort select offers `low` / `medium` / `high` / `xhigh` / `none` plus "Follow main model". Each choice writes exactly one key (`dispatchModel` or `dispatchEffort`) through `PATCH /config`, and a configured value that is no longer in the allow-list is still shown so the select cannot silently fall back.
+
+### Changed
+
+- Self-execution gate v2.2. Classification handles direct dispatch and read calls first; otherwise `mutation` outranks a v2.2 literal-payload dispatch, which outranks `run`. A `run_code` / `code` / `python` / `node` payload that actually calls a dispatch tool (`tools.subagent(...)`, the `tools.agent_teams_*` dispatch family, `tools.team_task_create`, `tools.ralph`) is classified as `dispatch`: not counted, never blocked, outside the run window. A payload that also writes still counts as `mutation`, and a name that only appears in a string or a comment does not qualify. This removes the deadlock where a full run window blocked the only way to dispatch; the classification itself grants no exemption.
+- After a `selfExecRun` or `selfExecMutation` rejection the contract now asks for an immediate real dispatch instead of retrying the same call, waiting for the window to expire, or resetting the gate. When the dispatch goes through `run_code`, the code must execute a literal dispatch-tool call rather than mention one.
+- Settings page: the read-only status card gained a corner **Refresh** button (one more read-only `GET /state`, silent on failure, no polling). The second card on the settings page holds the two writable subagent defaults; the plugin detail page stays status-only.
+- Archiving: automatic timers now call `archiveSession` with `stopActivity:false`, so the plugin never asks the host to stop activity behind the user's back; manual `/leader close` keeps `stopActivity:true`. Concurrent archives for one child id share a single host call.
+- The `activeCount` reported by `/leader status`, the dispatch cap gate and `GET /state` is now tracked per parent session, so each session sees its own live direct subagents (a process-wide total remains only for the audit trail).
+- The `runs.json` ledger writes every tracked run that has a session id; the fixed 50-row truncation is gone, so the startup idle sweep sees the full set of tracked subagents.
+
+### Fixed
+
+- An in-flight automatic archive can no longer stop or erase the tracking of a newer run that reuses the same child id. The archive captures a per-child generation snapshot, prunes only rows of that generation, and reports `superseded` while leaving the new run's records and timer in place.
+- Audit append failures are counted instead of being swallowed; `GET /dsh-leader/api/state` exposes the counter as `auditCounts.auditWriteFailures`.
+
 ## 0.2.12 (2026-11-27)
 
 ### Changed

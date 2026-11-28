@@ -114,7 +114,7 @@ test('启动扫描：台账里超窗的归档、窗口内不动、缺 id 记 deg
   const result = await runtime.waitForStartupScan()
 
   assert.deepEqual(calls.map((call) => call.id), ['stale-1'])
-  assert.equal(calls[0].stopActivity, true)
+  assert.equal(calls[0].stopActivity, false)
   assert.equal(result.archived, 1)
   assert.equal(result.unresolved, 1)
   const degraded = runtime.readAudit()
@@ -265,3 +265,201 @@ test('F2 并发归档撞车：同一 childId 只调一次 archiveSession', async
   assert.equal(runtime.stats().archivedCount, 1)
   assert.equal(runtime.readAudit().filter((row) => row.event === 'archive').length, 1)
 })
+
+test('F2 stale timer from old run cannot archive or delete a reused child session', async (t) => {
+  const home = tempHome(t)
+  const clock = clockAt()
+  const calls = []
+  const originalSetTimeout = globalThis.setTimeout
+  const originalClearTimeout = globalThis.clearTimeout
+  const originalClearInterval = globalThis.clearInterval
+  const timers = []
+  globalThis.setTimeout = (callback, delay) => {
+    const timer = { callback, delay, cleared: false, unref() {} }
+    timers.push(timer)
+    return timer
+  }
+  globalThis.clearTimeout = (timer) => { if (timer) timer.cleared = true }
+  globalThis.clearInterval = (timer) => { if (timer) timer.cleared = true }
+
+  const runtime = createLeaderRuntime({
+    now: clock.now,
+    config: { archiveOnComplete: true, reuseWindowMinutes: 15 },
+  })
+  try {
+    runtime.setWorkspaceRegistry(fakeRegistry(calls))
+    await runtime.waitForStartupScan()
+
+    runtime.onSubagentStart({ runId: 'run-old', id: 'child-reused', parentSessionId: 'root-1' })
+    runtime.onSubagentEnd({ runId: 'run-old', id: 'child-reused', parentSessionId: 'root-1', stopReason: 'completed' })
+    const oldTimer = timers[0]
+    assert.equal(oldTimer.delay, 15 * 60_000)
+
+    runtime.onSubagentStart({ runId: 'run-new', id: 'child-reused', parentSessionId: 'root-1' })
+    // 无根会话 ctx：stats().activeCount 退回全局计数，新 run 确实活跃。
+    assert.equal(runtime.stats().activeCount, 1)
+  } finally {
+    runtime.dispose()
+    globalThis.setTimeout = originalSetTimeout
+    globalThis.clearTimeout = originalClearTimeout
+    globalThis.clearInterval = originalClearInterval
+  }
+})
+
+test('F2 in-flight auto archive must not stop or prune a reused active run', async (t) => {
+  const home = tempHome(t)
+  const clock = clockAt()
+  const originalSetTimeout = globalThis.setTimeout
+  const originalClearTimeout = globalThis.clearTimeout
+  const originalClearInterval = globalThis.clearInterval
+  const timers = []
+  globalThis.setTimeout = (callback, delay) => {
+    const timer = { callback, delay, cleared: false, unref() {} }
+    timers.push(timer)
+    return timer
+  }
+  globalThis.clearTimeout = (timer) => { if (timer) timer.cleared = true }
+  globalThis.clearInterval = (timer) => { if (timer) timer.cleared = true }
+
+  const calls = []
+  const archived = []
+  let activeNewRun = false
+  let stoppedNewRun = false
+  let releaseArchive = () => {}
+  let markStarted = () => {}
+  let markFinished = () => {}
+  const archiveGate = new Promise((resolve) => { releaseArchive = resolve })
+  const archiveStarted = new Promise((resolve) => { markStarted = resolve })
+  const archiveFinished = new Promise((resolve) => { markFinished = resolve })
+  const runtime = createLeaderRuntime({
+    now: clock.now,
+    config: { archiveOnComplete: true, reuseWindowMinutes: 15 },
+    // 根会话身份：stats().activeCount 才按 parent 记账（无 ctx 时恒为 0）。
+    ctx: { agent: { id: 'root-flight' } },
+  })
+  try {
+    runtime.setWorkspaceRegistry({
+      archiveSession: async (id, options) => {
+        calls.push({ id, stopActivity: options?.stopActivity === true })
+        markStarted()
+        try {
+          await archiveGate
+          if (activeNewRun && options?.stopActivity === true) {
+            stoppedNewRun = true
+            return
+          }
+          if (activeNewRun) {
+            const error = new Error('active session; do not archive')
+            error.name = 'WorkspaceActiveSessionError'
+            throw error
+          }
+          archived.push(id)
+        } finally {
+          markFinished()
+        }
+      },
+    })
+    await runtime.waitForStartupScan()
+
+    runtime.onSubagentStart({ runId: 'run-old-flight', id: 'child-flight', parentSessionId: 'root-flight' })
+    runtime.onSubagentEnd({ runId: 'run-old-flight', id: 'child-flight', parentSessionId: 'root-flight', stopReason: 'completed' })
+    timers[0].callback()
+    await archiveStarted
+
+    activeNewRun = true
+    runtime.onSubagentStart({ runId: 'run-new-flight', id: 'child-flight', parentSessionId: 'root-flight' })
+    releaseArchive()
+    await archiveFinished
+    await new Promise((resolve) => setImmediate(resolve))
+
+    assert.deepEqual(calls, [{ id: 'child-flight', stopActivity: false }], 'auto archive must not ask host to stop a reused session')
+    assert.equal(stoppedNewRun, false)
+    assert.deepEqual(archived, [], 'host reports the reused session as active and the archive is skipped')
+    assert.equal(runtime.stats().activeCount, 1)
+    const persisted = JSON.parse(readFileSync(join(home, 'dsh-leader', 'runs.json'), 'utf8'))
+    assert.ok(persisted.runs.some((run) => run.runId === 'run-new-flight'), 'stale archive must preserve the new run ledger')
+    assert.equal(runtime.stats().archivedCount, 0)
+  } finally {
+    releaseArchive()
+    runtime.dispose()
+    globalThis.setTimeout = originalSetTimeout
+    globalThis.clearTimeout = originalClearTimeout
+    globalThis.clearInterval = originalClearInterval
+  }
+})
+
+test('runs.json retains every unprocessed entry beyond fifty runs', (t) => {
+  const home = tempHome(t)
+  const clock = clockAt()
+  const runtime = makeRuntime(t, clock, { archiveOnComplete: false })
+  for (let index = 0; index < 60; index += 1) {
+    const runId = 'run-ledger-' + index
+    const id = 'child-ledger-' + index
+    runtime.onSubagentStart({ runId, id, parentSessionId: 'root-ledger' })
+    runtime.onSubagentEnd({ runId, id, parentSessionId: 'root-ledger', stopReason: 'completed' })
+  }
+  const persisted = JSON.parse(readFileSync(join(home, 'dsh-leader', 'runs.json'), 'utf8'))
+  assert.equal(persisted.runs.length, 60)
+  assert.deepEqual(persisted.runs.map((run) => run.runId), Array.from({length:60}, (_, index) => 'run-ledger-' + index))
+})
+test('E6 delayed auto archive success must not prune a new run started in flight', async (t) => {
+  const home = tempHome(t)
+  const clock = clockAt()
+  const calls = []
+  let releaseArchive = () => {}
+  let markStarted = () => {}
+  let markFinished = () => {}
+  const archiveGate = new Promise((resolve) => { releaseArchive = resolve })
+  const archiveStarted = new Promise((resolve) => { markStarted = resolve })
+  const archiveFinished = new Promise((resolve) => { markFinished = resolve })
+  const runtime = createLeaderRuntime({
+    now: clock.now,
+    config: { archiveOnComplete: true, reuseWindowMinutes: 0 },
+    // 根会话身份：stats().activeCount 按 parent 记账。
+    ctx: { agent: { id: 'root-1' } },
+  })
+  t.after(() => runtime.dispose())
+  runtime.setWorkspaceRegistry({
+    archiveSession: async (id, options) => {
+      calls.push({ id, stopActivity: options?.stopActivity === true })
+      // 只延迟第一次（旧代）归档，模拟宿主应答在途
+      if (calls.length === 1) {
+        markStarted()
+        await archiveGate
+        markFinished()
+      }
+    },
+  })
+  await runtime.waitForStartupScan()
+
+  // 旧代结束：自动归档开始但宿主迟迟不应答
+  runtime.onSubagentStart({ runId: 'run-old-ok', id: 'child-ok', parentSessionId: 'root-1' })
+  runtime.onSubagentEnd({ runId: 'run-old-ok', id: 'child-ok', parentSessionId: 'root-1', stopReason: 'completed' })
+  await archiveStarted
+
+  // 在途期间同一 childId 新 run 开工（新代）
+  runtime.onSubagentStart({ runId: 'run-new-ok', id: 'child-ok', parentSessionId: 'root-1' })
+  releaseArchive()
+  await archiveFinished
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.deepEqual(calls, [{ id: 'child-ok', stopActivity: false }], '自动归档不得要求宿主停活动')
+  assert.equal(runtime.stats().archivedCount, 1, '旧代会话确实归档成功')
+  assert.equal(runtime.stats().activeCount, 1, '新 run 仍活跃')
+  assert.equal(runtime.stats().trackedRuns, 1, '旧 promise 完成后新 run 跟踪必须仍在')
+  const archiveEvents = runtime.readAudit().filter((row) => row.event === 'archive')
+  assert.equal(archiveEvents.length, 1)
+  assert.equal(archiveEvents[0].superseded, true, '审计如实标注只归档旧代，不假称原子')
+
+  // 新 run 结束后仍会被自动归档：旧归档不能把 childId 提前塞进已归档集合
+  runtime.onSubagentEnd({ runId: 'run-new-ok', id: 'child-ok', parentSessionId: 'root-1', stopReason: 'completed' })
+  await wait(40)
+  assert.deepEqual(calls.map((call) => call.id), ['child-ok', 'child-ok'], '新代结束后必须还能自动归档')
+  assert.equal(calls[1].stopActivity, false)
+  assert.equal(runtime.stats().archivedCount, 2)
+  assert.equal(runtime.stats().trackedRuns, 0)
+
+  const persisted = JSON.parse(readFileSync(join(home, 'dsh-leader', 'runs.json'), 'utf8'))
+  assert.deepEqual(persisted.runs, [])
+})
+

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -8,9 +8,12 @@ import { apply, protocolText } from '../index.js'
 import { DEFAULT_CONFIG, normalizeConfig } from '../lib/config.js'
 import {
   appendDispatchDefaults,
+  detectProtocolLanguage,
   dispatchDefaultsText,
   dispatchDeclarationIssues,
+  resolveDispatchDefaults,
 } from '../lib/dispatch-defaults.js'
+import { createModelsSource, parseProfilePatch } from '../lib/models-source.js'
 
 /** 每个用例独立 $DSH_HOME，避免 audit / 会话状态 / 配置串档。 */
 function tempHome(t) {
@@ -25,11 +28,12 @@ function tempHome(t) {
   return dir
 }
 
-function harness(t, config = {}) {
+function harness(t, config = {}, extra = {}) {
   const home = tempHome(t)
   const handlers = new Map()
   const routes = []
   const sections = []
+  const hostService = extra.hostService ?? null
   const ctx = {
     effect: (fn) => {
       const disposer = fn()
@@ -54,6 +58,11 @@ function harness(t, config = {}) {
     inject: (deps, callback) => {
       if (deps.every((dep) => ctx[dep] !== undefined && ctx[dep] !== null)) callback(ctx)
       return () => {}
+    },
+    // cordis 的服务读取口：官方设置服务未装时返回 undefined，不抛。
+    get: (name) => {
+      if (name === 'subagentModelSelection') return hostService
+      return undefined
     },
   }
   const runtime = apply(ctx, config)
@@ -119,12 +128,48 @@ const dispatchRows = (h) => h.runtime.readAudit().filter((row) => row.event === 
 const degradedRows = (h) => h.runtime.readAudit()
   .filter((row) => row.event === 'degraded' && row.where === 'models-source')
 
-test('默认不接管：注入文本与协议文件逐字一致', () => {
+/** 写一份带官方设置行的 profile 补丁（形状照真实 desktop/cordis.patch.yml）。 */
+function writeProfilePatch(home, rows, profile = 'desktop') {
+  const dir = join(home, 'profiles', profile)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'cordis.patch.yml'), rows.join('\n') + '\n')
+  return dir
+}
+
+const settingsRow = (enabled, models) => {
+  const lines = [
+    '- id: subagent-model-selection-settings',
+    '  name: "@deepseek-ai/dsh-tool-subagent/model-selection-settings"',
+    '  config:',
+    '    enabled: ' + enabled,
+  ]
+  if (models.length === 0) {
+    lines.push('    allowedModels: []')
+  } else {
+    lines.push('    allowedModels:')
+    for (const [provider, model] of models) {
+      lines.push('      - provider: ' + provider)
+      lines.push('        model: ' + model)
+    }
+  }
+  return lines
+}
+
+/** 读 /models 且确保 env 兜底不干扰（各用例自己控制 DSH_LEADER_MODELS）。 */
+async function modelsJson(h) {
+  const route = h.routes[0]
+  const result = await call(route, { url: api('/models') })
+  assert.equal(result.status, 200)
+  return result.json
+}
+
+test('默认跟随主模型：注入文本与协议文件逐字一致', () => {
   assert.equal(DEFAULT_CONFIG.dispatchModel, null)
   assert.equal(DEFAULT_CONFIG.dispatchEffort, null)
   assert.equal(DEFAULT_CONFIG.dispatchModelRequired, 'off')
   assert.equal(normalizeConfig({}).dispatchModelRequired, 'off')
-  // 非法值一律回落到「未接管」，保证升级后行为不变
+  assert.deepEqual(resolveDispatchDefaults({}), { model: null, effort: null, active: false })
+  // 非法值一律回落到「跟随主模型」，保证升级后行为不变
   assert.equal(normalizeConfig({ dispatchModel: '   ' }).dispatchModel, null)
   assert.equal(normalizeConfig({ dispatchModel: 42 }).dispatchModel, null)
   assert.equal(normalizeConfig({ dispatchModel: 'x'.repeat(121) }).dispatchModel, null)
@@ -144,27 +189,58 @@ test('默认不接管：runtime.text 原样返回合同，子代理仍不注入'
   assert.equal(h.runtime.text(subagent), '')
 })
 
-test('接管后注入：默认模型 + 思考等级 + 不得改派（≤6 行）', (t) => {
+test('接管后注入（英文合同）：默认模型 + 思考等级 + 不得改派（≤6 行）', (t) => {
   const h = harness(t, { dispatchModel: 'openai/gpt-4o', dispatchEffort: 'high' })
   const injected = h.runtime.text({})
   assert.ok(injected.startsWith(protocolText()))
-  assert.ok(injected.includes('派活默认模型：openai/gpt-4o；思考等级：high。'))
-  assert.ok(injected.includes('每次 [ROUTE] 必须写 model=openai/gpt-4o effort=high；不得自行改派其他模型。'))
+  assert.ok(injected.includes(
+    '[dispatch default model] Dispatch default model: openai/gpt-4o; reasoning effort: high.',
+  ))
+  assert.ok(injected.includes(
+    'Every [ROUTE] must declare model=openai/gpt-4o effort=high; '
+    + 'do not switch to a different model on your own.',
+  ))
   const baseLines = protocolText().split('\n').length
   assert.ok(injected.split('\n').length <= baseLines + 6, '接管段必须 ≤6 行')
+  assert.equal(detectProtocolLanguage(protocolText()), 'en')
+})
 
-  // 只设一项时，另一项显示「（未设置）」，要求句只要求已设置项
+test('接管后注入（中文合同）：跟随主模型（默认）措辞，两语言各写对应句', (t) => {
+  const zhContract = '合同正文：先给计划，再派活。'
+  assert.equal(detectProtocolLanguage(zhContract), 'zh')
+
+  // 覆盖协议文件是中文时，runtime.text 追加中文句（不是写死中文/英文）
+  const h = harness(t, { dispatchModel: 'gpt-4o' })
+  mkdirSync(join(h.home, 'dsh-leader'), { recursive: true })
+  writeFileSync(join(h.home, 'dsh-leader', 'protocol.md'), zhContract + '\n')
   assert.equal(
-    dispatchDefaultsText({ dispatchModel: 'gpt-4o' }),
-    '【派活默认模型】派活默认模型：gpt-4o；思考等级：（未设置）。每次 [ROUTE] 必须写 model=gpt-4o；不得自行改派其他模型。',
+    h.runtime.text({}),
+    zhContract + '\n\n'
+      + '【派活默认模型】派活默认模型：gpt-4o；思考等级：跟随主模型（默认）。'
+      + '每次 [ROUTE] 必须写 model=gpt-4o；不得自行改派其他模型。',
+  )
+  assert.equal(
+    appendDispatchDefaults(zhContract, { dispatchModel: 'gpt-4o' }),
+    zhContract + '\n\n'
+      + '【派活默认模型】派活默认模型：gpt-4o；思考等级：跟随主模型（默认）。'
+      + '每次 [ROUTE] 必须写 model=gpt-4o；不得自行改派其他模型。',
   )
   assert.equal(
     dispatchDefaultsText({ dispatchEffort: 'low' }),
-    '【派活默认模型】派活默认模型：（未设置）；思考等级：low。每次 [ROUTE] 必须写 effort=low；不得自行改派其他模型。',
+    '【派活默认模型】派活默认模型：跟随主模型（默认）；思考等级：low。'
+      + '每次 [ROUTE] 必须写 effort=low；不得自行改派其他模型。',
   )
+  assert.equal(
+    dispatchDefaultsText({ dispatchEffort: 'low' }, 'en'),
+    '[dispatch default model] Dispatch default model: follow the main model (default); '
+      + 'reasoning effort: low. Every [ROUTE] must declare effort=low; '
+      + 'do not switch to a different model on your own.',
+  )
+  // 两种语言都只在接管开启时追加；未接管一律空串（逐字一致）
+  assert.equal(dispatchDefaultsText({}, 'en'), '')
 })
 
-test('dudispatchDeclarationIssues：缺失 / 不一致 / provider 全写都按预期', () => {
+test('dispatchDeclarationIssues：缺失 / 不一致 / provider 全写都按预期', () => {
   const cfg = { dispatchModel: 'gpt-4o', dispatchEffort: 'high' }
   assert.deepEqual(dispatchDeclarationIssues({ model: 'gpt-4o', effort: 'HIGH' }, cfg), [])
   assert.deepEqual(dispatchDeclarationIssues({ model: 'openai/gpt-4o', effort: 'high' }, cfg), [])
@@ -293,9 +369,8 @@ test('required 默认 off：[ROUTE] 不写 model/effort 也不产生 dispatchDef
   assert.equal(Object.hasOwn(rows[0], 'dispatchDefaults'), false)
 })
 
-test('GET /models 降级：200 + unavailable + 只记一次 degraded', async (t) => {
+test('GET /models 态一（读不到）：unavailable + 只记一次 degraded，不伪造模型', async (t) => {
   const h = harness(t)
-  const route = h.routes[0]
   const previous = process.env.DSH_LEADER_MODELS
   delete process.env.DSH_LEADER_MODELS
   t.after(() => {
@@ -303,46 +378,180 @@ test('GET /models 降级：200 + unavailable + 只记一次 degraded', async (t)
     else process.env.DSH_LEADER_MODELS = previous
   })
 
-  const first = await call(route, { url: api('/models') })
-  assert.equal(first.status, 200)
-  assert.deepEqual(first.json.models, [])
-  assert.equal(first.json.source, 'unavailable')
-  assert.equal(first.json.degraded, true)
+  const first = await modelsJson(h)
+  assert.deepEqual(first.models, [])
+  assert.equal(first.source, 'unavailable')
+  assert.equal(first.enabled, false)
+  assert.equal(first.selectionDisabled, true)
+  assert.equal(first.defaultModel, null)
+  assert.equal(first.degraded, true)
+  assert.ok(typeof first.note === 'string' && first.note.length > 0)
   assert.equal(degradedRows(h).length, 1)
 
-  const second = await call(route, { url: api('/models') })
-  assert.equal(second.status, 200)
+  const second = await modelsJson(h)
+  assert.equal(second.source, 'unavailable')
   assert.equal(degradedRows(h).length, 1, '降级只记一次，不刷屏')
 })
 
-test('GET /models 来源：DSH_LEADER_MODELS 与本地 settings.json', async (t) => {
+test('GET /models 态二（允许）：官方 allowedModels 原样给出 provider/model/id', async (t) => {
   const h = harness(t)
-  const route = h.routes[0]
+  delete process.env.DSH_LEADER_MODELS
+  writeProfilePatch(h.home, settingsRow(true, [['dsh-opencode-go', 'deepseek-v4.1-flash'], ['openai', 'gpt-4o']]))
+
+  const json = await modelsJson(h)
+  assert.equal(json.source, 'profile-patch')
+  assert.equal(json.enabled, true)
+  assert.equal(json.selectionDisabled, false)
+  assert.equal(json.degraded, false)
+  assert.deepEqual(json.models, [
+    { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash', id: 'dsh-opencode-go/deepseek-v4.1-flash' },
+    { provider: 'openai', model: 'gpt-4o', id: 'openai/gpt-4o' },
+  ])
+  assert.equal(json.defaultModel, 'dsh-opencode-go/deepseek-v4.1-flash')
+  assert.equal(json.note, null)
+})
+
+test('GET /models 态三（禁用）：enabled=false → selectionDisabled，列表只作参考', async (t) => {
+  const h = harness(t)
+  delete process.env.DSH_LEADER_MODELS
+  writeProfilePatch(h.home, settingsRow(false, [['openai', 'gpt-4o']]))
+
+  const json = await modelsJson(h)
+  assert.equal(json.source, 'profile-patch')
+  assert.equal(json.enabled, false)
+  assert.equal(json.selectionDisabled, true)
+  assert.deepEqual(json.models.map((row) => row.id), ['openai/gpt-4o'])
+  assert.match(json.note, /enabled=false/)
+})
+
+test('GET /models 态四（空列表）：enabled=true + 空 allowedModels → 空列表并说明', async (t) => {
+  const h = harness(t)
+  delete process.env.DSH_LEADER_MODELS
+  writeProfilePatch(h.home, settingsRow(true, []))
+
+  const json = await modelsJson(h)
+  assert.equal(json.source, 'profile-patch')
+  assert.equal(json.enabled, true)
+  assert.equal(json.selectionDisabled, false)
+  assert.deepEqual(json.models, [])
+  assert.equal(json.defaultModel, null)
+  assert.equal(json.degraded, false)
+  assert.match(json.note, /allowedModels 为空/)
+})
+
+test('GET /models：宿主服务优先于 profiles 补丁', async (t) => {
+  const service = {
+    current: () => ({ enabled: true, allowedModels: [{ provider: 'host', model: 'm1' }] }),
+  }
+  const h = harness(t, {}, { hostService: service })
+  delete process.env.DSH_LEADER_MODELS
+  writeProfilePatch(h.home, settingsRow(true, [['profile', 'ignored']]))
+
+  const json = await modelsJson(h)
+  assert.equal(json.source, 'host-service')
+  assert.deepEqual(json.models.map((row) => row.id), ['host/m1'])
+  assert.equal(json.enabled, true)
+  assert.equal(json.selectionDisabled, false)
+})
+
+test('GET /models：DSH_LEADER_MODELS 兜底（本地覆盖，不冒充官方状态）', async (t) => {
+  const h = harness(t)
   const previous = process.env.DSH_LEADER_MODELS
   t.after(() => {
     if (previous === undefined) delete process.env.DSH_LEADER_MODELS
     else process.env.DSH_LEADER_MODELS = previous
   })
 
-  process.env.DSH_LEADER_MODELS = 'alpha, beta'
-  const fromEnv = await call(route, { url: api('/models') })
-  assert.deepEqual(fromEnv.json.models, ['alpha', 'beta'])
-  assert.equal(fromEnv.json.source, 'env')
-
-  delete process.env.DSH_LEADER_MODELS
-  writeFileSync(join(h.home, 'settings.json'), JSON.stringify({
-    models: ['host-a', 'host-b'],
-    defaultModel: 'host-a',
-  }))
-  const fromFile = await call(route, { url: api('/models') })
-  assert.deepEqual(fromFile.json.models, ['host-a', 'host-b'])
-  assert.equal(fromFile.json.source, 'host-settings')
-  assert.equal(fromFile.json.defaultModel, 'host-a')
+  process.env.DSH_LEADER_MODELS = 'alpha, provider/beta'
+  const json = await modelsJson(h)
+  assert.equal(json.source, 'env')
+  assert.equal(json.enabled, null)
+  assert.equal(json.selectionDisabled, false)
+  assert.deepEqual(json.models.map((row) => row.id), ['alpha', 'provider/beta'])
+  assert.match(json.note, /DSH_LEADER_MODELS/)
 })
 
-test('PATCH /config：三个新键白名单校验 + /state 暴露', async (t) => {
+test('models-source：30s 缓存 + mtime 变化重读 + 读取失败只记一次 degraded', (t) => {
+  const home = tempHome(t)
+  writeProfilePatch(home, settingsRow(true, [['p', 'one']]))
+  let clock = 1_000_000
+  const source = createModelsSource({
+    home,
+    profile: 'desktop',
+    now: () => clock,
+    env: () => '',
+    onDegrade: () => {},
+  })
+  assert.deepEqual(source.read().models.map((row) => row.id), ['p/one'])
+
+  // 30s 内即便文件变了也直接复用缓存（不 stat、不重读）
+  writeProfilePatch(home, settingsRow(true, [['p', 'two-longer']]))
+  clock += 29_000
+  assert.deepEqual(source.read().models.map((row) => row.id), ['p/one'])
+
+  // TTL 到期 + mtime/size 变了 → 重读
+  clock += 2_000
+  assert.deepEqual(source.read().models.map((row) => row.id), ['p/two-longer'])
+
+  // 解析/读取失败只记一次 degraded
+  const failures = []
+  const broken = createModelsSource({
+    home,
+    listPatches: () => [{ file: join(home, 'missing.yml'), profile: 'ghost' }],
+    readText: () => {
+      throw new Error('boom')
+    },
+    env: () => '',
+    onDegrade: (error) => failures.push(error.message),
+  })
+  broken.read()
+  broken.read()
+  assert.equal(failures.filter((message) => message.includes('boom')).length, 1)
+})
+
+test('parseProfilePatch：真实形状的官方设置行可解析（块式 + 流式 + 空数组）', () => {
+  const block = [
+    '- id: unrelated',
+    '  config:',
+    '    enabled: true',
+    '- id: subagent-model-selection-settings',
+    '  name: "@deepseek-ai/dsh-tool-subagent/model-selection-settings"',
+    '  config:',
+    '    enabled: true',
+    '    allowedModels:',
+    '      - provider: a',
+    '        model: b',
+    '- id: next',
+    '  config:',
+    '    enabled: false',
+  ].join('\n')
+  assert.deepEqual(parseProfilePatch(block), {
+    found: true,
+    enabled: true,
+    allowedModels: [{ provider: 'a', model: 'b' }],
+  })
+  assert.deepEqual(parseProfilePatch(
+    '- id: subagent-model-selection-settings\n  config:\n    enabled: false\n    allowedModels: []\n',
+  ), { found: true, enabled: false, allowedModels: [] })
+  assert.deepEqual(parseProfilePatch(
+    '- id: subagent-model-selection-settings\n  config:\n    enabled: true\n'
+    + '    allowedModels: [{ provider: a, model: b }]\n',
+  ), { found: true, enabled: true, allowedModels: [{ provider: 'a', model: 'b' }] })
+  assert.deepEqual(parseProfilePatch('- id: other\n  config:\n    enabled: true\n'), {
+    found: false,
+    enabled: null,
+    allowedModels: [],
+  })
+})
+
+test('PATCH /config：三个新键白名单校验 + /state 暴露（默认 dispatchModel=null）', async (t) => {
   const h = harness(t)
   const route = h.routes[0]
+
+  const initial = await call(route, { url: api('/state') })
+  assert.equal(initial.json.dispatchModel, null)
+  assert.equal(initial.json.dispatchEffort, null)
+  assert.equal(initial.json.dispatchModelRequired, 'off')
 
   const patched = await call(route, {
     method: 'PATCH',

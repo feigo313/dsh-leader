@@ -24,6 +24,7 @@ Boss 的指令随时可能进来。任何时刻你都要能立刻回话；不许
 - 本机长跑 / 零成本批量 → subagent_omp；
 - 多角色且有验收门（实现＋审查）或明确 DAG → agent teams；
 - 同一角色本会话已出现、仍需继续 → send_message 复用，不新建；
+- 本会话活跃子代理已达上限（maxActiveSubagents，默认 8，与宿主上限同值）→ 不得新建：send_message 复用已有子代理，或 /leader close 关闭空闲的再派；enforce 下新的派活会被直接拒绝。/leader reset 不放宽此门。
 - ≥2 条可切片的独立线 → 切片并行（受 parallelFirst 控制，默认关）。
 团队上限 3–5 人，一人一角，写入范围不许重叠。
 
@@ -46,7 +47,7 @@ Boss 的指令随时可能进来。任何时刻你都要能立刻回话；不许
 
 五、组验收与 watchdog
 - 切片数超过一组（默认 5 片）时按组分：每组 1 个 verifier，独立上下文，只回 pass/fail ＋证据，不改产物；不接受 worker 自报。
-- 宿主同一主代理活跃子代理上限默认 8；本组 = worker + verifier + 预留槽位，超出分波，不要一次铺满。
+- 插件对同一主代理的活跃子代理上限镜像宿主（maxActiveSubagents，默认 8），达上限即拒新建并给出复用/关闭提示（先于宿主报错）；本组 = worker + verifier + 预留槽位，超出分波，不要一次铺满。
 - watchdog 只记账告警，不做判决；异常时由你决定是否拉起一次性诊断子代理。
 
 六、复用与上下文纪律
@@ -69,13 +70,15 @@ Boss 的指令随时可能进来。任何时刻你都要能立刻回话；不许
 
 十一、主代理自我执行检测（selfExecCheck / selfExecReadRun）
 - 硬规则：准备由自己改第二个文件之前，必须先派子代理；这条默认 enforce，会直接拒。
-- 分类互斥（mutation > run > read）：一次调用只落一条线，不会双线计数，也不会互相放大。
+- 分类互斥：先处理直接派活与只读调用；否则优先级为 mutation > v2.2 字面载荷派活 > run。一次调用最多落一条线，不会双重计数。
 - selfExecCheck（默认 enforce）只管「变更类调用触碰 ≥2 个不同文件」（同一文件反复改只算 1 条；多文件补丁按每个文件计）：audit 只记账（event=self-execution，kind=mutation），enforce 拒绝触线的那一次调用。
-- selfExecReadRun（默认 enforce）只管 run 动作：shell / pwsh / ops_bash / terminal_send / run_code 各计 1 次，在 selfExecRunWindowMinutes（默认 10 分钟）的滑动窗口里第 selfExecRunThreshold 次（默认 3）触线，enforce 拒绝该次调用。没有命令白名单——npm test、git status 一样计数。只读工具（read / grep / glob / ops_read_* / list_*）免费：不计数、不清零、不拦。
+- selfExecReadRun（默认 enforce）只管 run 动作：shell / pwsh / ops_bash / terminal_send / 非派活、非 mutation 的 run_code 各计 1 次，在 selfExecRunWindowMinutes（默认 10 分钟）的滑动窗口里第 selfExecRunThreshold 次（默认 3）触线，enforce 拒绝该次调用。没有命令白名单——npm test、git status 一样计数。只读工具（read / grep / glob / ops_read_* / list_*）免费：不计数、不清零、不拦。
+- 拒绝后的恢复（收到 dsh-leader 的 `selfExecRun` 或 `selfExecMutation` 拒绝）：门禁只拦这次被拒动作，不拦任务继续推进。不要重试同一个 run、等待窗口过期，或让用户 reset 门禁。若仍需工具，立即执行真实的 subagent 或 agent-teams 派活；若通过 `run_code` 派活，代码必须实际执行字面派活工具调用，不能只在字符串或注释中提到它。若不再需要工具，就依据已有证据直接回复。
+- v2.2 派活分类：`run_code` 载荷中实际调用可识别的字面派活工具时，整次调用归类为 `dispatch`，不归为 `run`；字符串或注释中的引用不算。该派活调用由分类器放行且不计 run，但派活分类本身不授予豁免；只有真实的 `subagent/start` 事件才开启豁免期。
 - 被拒的调用不计数；窗口过期自动恢复；被拒期间读文件与派活照常可用。
 - 豁免只认真实派活：宿主的 subagent/start（parentSessionId 匹配本会话）在子代理活跃期间豁免，最后一个 subagent/end 之后再给 10 分钟宽限；[ROUTE] 派活调用本身不计数、不拦，但不再单独授予豁免（空转派活不是免费绕过）。
 - 只对根会话生效；子代理、嵌套会话不判定；三个派活工具本身豁免。
-- 关闭：/leader off，或改 $DSH_HOME/dsh-leader/config.json / PATCH /dsh-leader/api/config 里的 selfExecCheck / selfExecReadRun；窗口用 selfExecRunThreshold / selfExecRunWindowMinutes 调；设置页控件随下个版本提供。
+- 关闭：/leader off，或改 $DSH_HOME/dsh-leader/config.json / PATCH /dsh-leader/api/config 里的 selfExecCheck / selfExecReadRun；窗口用 selfExecRunThreshold / selfExecRunWindowMinutes 调；设置页只读展示，不提供这些开关的控件。
 - 边界：run_code / code / python 的代码正文按正则识别写盘 API（命中计路径，解析不出算 1 条未知路径）；shell 内嵌脚本、构建产物、terminal_send 打字等静态不可见，不在判定内。非文件类写工具（mnemon_*、univer_*、mcp_*、schedule_*）不计；只读前缀兜底（read_ / get_ / list_ / search_ / find_）可能把第三方写工具误判为只读——以上均为已知盲区。这是软拒，不是沙箱。
 
 十二、不许用「先直接做完再总结」绕过本合同；复杂任务先给计划，再派活。

@@ -10,6 +10,7 @@ import {
   classifyMutation,
   classifySelfExec,
   collectPatchTextPaths,
+  normalizeMutationPath,
 } from '../lib/self-exec.js'
 
 /** 每个用例独立 $DSH_HOME，避免 audit / 会话状态 / 配置串档。 */
@@ -141,6 +142,44 @@ test('classifyMutation：run_code / python 代码串里的写盘 API 命中即�
   const unknown = classifyMutation('run_code', { code: 'fs.writeFileSync(process.env.OUT, data)' })
   assert.equal(unknown.mutating, true)
   assert.deepEqual(unknown.paths, [])
+})
+
+test('run_code 动态执行字符串中的文件写 API 按未知路径 mutation 计', () => {
+  const classify = (code) => classifySelfExec('run_code', { code })
+  for (const code of [
+    `eval("fs.writeFileSync('x.txt', 'data')")`,
+    `new Function("return fs.writeFileSync('x.txt', 'data')")`,
+    `Function("fs.writeFileSync('x.txt', 'data')")`,
+    `eval("fs.writeFile" + "Sync('x.txt', 'data')")`,
+    `new Function("return fs." + "writeFileSync('x.txt', 'data')")`,
+  ]) {
+    const result = classify(code)
+    assert.equal(result.classification, 'mutation', code)
+    assert.deepEqual(result.mutation.paths, [], code)
+  }
+
+  // 动态执行器之外的普通字符串、注释和无关代码仍是 run。
+  for (const code of [
+    `const source = "fs.writeFileSync('x.txt', 'data')"; console.log(source)`,
+    `// eval("fs.writeFileSync('x.txt', 'data')")\nconsole.log(1)`,
+    `const note = "new Function('fs.writeFileSync(1)')"`,
+  ]) {
+    assert.equal(classify(code).classification, 'run', code)
+  }
+})
+
+test('ordinary writeFile 函数名不被当成 fs 写盘 API', () => {
+  for (const code of [
+    'function writeFile(path) { return path }',
+    'function writeFile(path) { return path }\nwriteFile("input.txt")',
+  ]) {
+    assert.equal(classifyMutation('run_code', { code }), null, code)
+    assert.equal(classifySelfExec('run_code', { code }).classification, 'run', code)
+  }
+
+  const fsSync = classifyMutation('run_code', { code: "fsSync.writeFileSync('output.txt', 'x')" })
+  assert.equal(fsSync?.mutating, true)
+  assert.deepEqual(fsSync.paths, ['output.txt'])
 })
 
 test('run_code 写盘：审计线按变更路径计 1 条，纯读代码不计', async (t) => {
@@ -801,6 +840,14 @@ test('normalizeMutationPath：Windows 折叠大小写 / 不猜 cwd / 不吞越�
   assert.equal(path('C:/Repo/A.js'), path('C:/repo/a.js'))
   assert.equal(path('A.js'), path('a.js'))
 
+  // UNC 保留双斜杠与不可被 .. 抵消的 server/share 根组件。
+  assert.equal(path('\\\\Server\\Share\\Dir\\File.txt'), '//server/share/dir/file.txt')
+  assert.equal(path('//Server/Share/Dir/../File.txt'), '//server/share/file.txt')
+  assert.equal(path('\\\\Server\\Share\\..\\File.txt'), '//server/share/file.txt')
+  // POSIX 根路径维持单斜杠语义；相对 POSIX 路径保留大小写。
+  assert.equal(path('/tmp/work/file.txt'), '/tmp/work/file.txt')
+  assert.equal(normalizeMutationPath('/tmp/Case.js', { caseFold: false }), '/tmp/Case.js')
+
   // 同一文件的不同写法仍然收敛
   assert.equal(path('G:\\repo\\src\\a.js'), 'g:/repo/src/a.js')
   assert.equal(path('./x.js'), 'x.js')
@@ -1081,4 +1128,170 @@ test('②末：没有对应 start 的 end 不产生宽限（只有真实派活�
   assert.equal(runtime.selfExecStats('root-1').graceUntil, 0)
   clock.advance(1)
   assert.equal((await g(bashExec('npm run build'))).kind, 'deny')
+})
+
+/* ------------------------------------------------------------------ *
+ * v2.2：派活类 run_code 视为 dispatch（不计数、不占窗口、不授予豁免）
+ * ------------------------------------------------------------------ */
+
+/** 载荷含派活调用的 run_code：真实调用形态是 tools.<name>({...})。 */
+const dispatchCode = (tool = 'subagent', body = '') =>
+  'const r = await tools.' + tool + '({ prompt: "[ROUTE] 形态=subagent｜理由=测试｜写入范围=无｜验收=npm test" })\n'
+  + body
+  + '\nreturn r'
+
+test('v2.2 分类：run_code 载荷含派活调用 → dispatch；写盘仍按 mutation 优先', () => {
+  // 三种派活工具 + agent_teams_* 都算
+  assert.equal(classifySelfExec('run_code', { code: dispatchCode('subagent') }).classification, 'dispatch')
+  assert.equal(classifySelfExec('run_code', { code: dispatchCode('subagent_fork') }).classification, 'dispatch')
+  assert.equal(classifySelfExec('run_code', { code: dispatchCode('subagent_omp') }).classification, 'dispatch')
+  assert.equal(
+    classifySelfExec('run_code', { code: 'await tools.agent_teams_create({ name: "t" })' }).classification,
+    'dispatch',
+  )
+  assert.equal(classifySelfExec('code', { script: dispatchCode('subagent') }).classification, 'dispatch')
+  assert.equal(
+    classifySelfExec('python', { code: 'await tools.subagent({ prompt: "x" })' }).classification,
+    'dispatch',
+  )
+
+  // 方括号字面成员名同样认：tools['subagent'] / tools?.['ralph']
+  assert.equal(
+    classifySelfExec('run_code', { code: "await tools['subagent']({ prompt: 'x' })" }).classification,
+    'dispatch',
+  )
+  assert.equal(
+    classifySelfExec('run_code', { code: "await tools?.['ralph']({ objective: 'o' })" }).classification,
+    'dispatch',
+  )
+
+  // 只有实际属性调用（含可选调用）才按派活豁免；取值/赋值引用仍是普通 run。
+  for (const code of [
+    'const unused = tools.subagent; console.log(1)',
+    'const unused = tools[\"subagent\"]; console.log(1)',
+    'tools.subagent = handler; console.log(1)',
+  ]) {
+    assert.equal(classifySelfExec('run_code', { code }).classification, 'run', code)
+  }
+  for (const code of [
+    'tools.subagent()',
+    'tools[\"subagent\"]()',
+    'tools?.subagent()',
+    'tools?.[\"subagent\"]()',
+    'tools.subagent?.()',
+    'tools[\"subagent\"]?.()',
+  ]) {
+    assert.equal(classifySelfExec('run_code', { code }).classification, 'dispatch', code)
+  }
+
+  // 普通 run_code、字符串里提到名字、注释里的调用 → 仍是 run
+  assert.equal(classifySelfExec('run_code', { code: 'console.log(1)' }).classification, 'run')
+  assert.equal(
+    classifySelfExec('run_code', { code: 'const s = "tools.subagent({})"' }).classification,
+    'run',
+  )
+  assert.equal(
+    classifySelfExec('run_code', { code: '// tools.subagent({})\nconsole.log(1)' }).classification,
+    'run',
+  )
+
+  // 载荷同时写盘：mutation 优先（不因派活字样降级为 dispatch）
+  const both = classifySelfExec('run_code', {
+    code: 'fs.writeFileSync("src/a.js", "1")\nawait tools.subagent({ prompt: "x" })',
+  })
+  assert.equal(both.classification, 'mutation')
+  assert.deepEqual(both.mutation.paths, ['src/a.js'])
+  // 顺序无关：派活写在前面、写盘在后面，仍按 mutation（写盘优先）
+  const bothReversed = classifySelfExec('run_code', {
+    code: 'await tools.subagent({ prompt: "x" })\nfs.writeFileSync("src/b.js", "1")',
+  })
+  assert.equal(bothReversed.classification, 'mutation')
+  assert.deepEqual(bothReversed.mutation.paths, ['src/b.js'])
+})
+
+test('v2.2 复现修复：窗口已 2 次 run 时 run_code 派活放行且不占窗口', async (t) => {
+  const h = harness(t, { selfExecCheck: 'off', selfExecReadRun: 'enforce' })
+  const g = gate(h)
+  await g(bashExec('npm test'), allowNext)
+  await g(bashExec('npm run lint'), allowNext)
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
+
+  // 修复前：run_code 被当成第 3 次 run → deny（死锁：窗口满了就无法派活）
+  assert.deepEqual(
+    await g(rootExec('run_code', { code: dispatchCode('subagent') }), allowNext),
+    { kind: 'allow' },
+  )
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
+
+  // 连续派活同样不占窗口
+  assert.deepEqual(
+    await g(rootExec('run_code', { code: dispatchCode('subagent_fork') }), allowNext),
+    { kind: 'allow' },
+  )
+  assert.deepEqual(
+    await g(rootExec('run_code', { code: dispatchCode('subagent_omp') }), allowNext),
+    { kind: 'allow' },
+  )
+  assert.deepEqual(
+    await g(rootExec('run_code', { code: 'await tools.agent_teams_create({ name: "t" })' }), allowNext),
+    { kind: 'allow' },
+  )
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
+
+  // 但普通 run 仍按窗口：第 3 次照样拒
+  assert.equal((await g(bashExec('npm run build'), allowNext)).kind, 'deny')
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
+})
+
+test('v2.2 纯 run_code 仍计数：窗口 2 次后第 3 次 run_code 被拒', async (t) => {
+  const h = harness(t, { selfExecCheck: 'off', selfExecReadRun: 'enforce' })
+  const g = gate(h)
+  assert.deepEqual(await g(bashExec('npm test'), allowNext), { kind: 'allow' })
+  assert.deepEqual(await g(bashExec('npm run lint'), allowNext), { kind: 'allow' })
+
+  const denied = await g(rootExec('run_code', { code: 'console.log(1)' }), allowNext)
+  assert.equal(denied.kind, 'deny')
+  assert.match(denied.reason, /10 分钟窗口内自己跑 ≥3 个 run 动作/)
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
+})
+
+test('v2.2 派活 + 写盘：按 mutation 判，不占 run 窗口', async (t) => {
+  const h = harness(t, { selfExecCheck: 'enforce', selfExecReadRun: 'enforce' })
+  const g = gate(h)
+
+  const first = await g(rootExec('run_code', {
+    code: 'await fs.writeFile("src/a.js", "1")\nawait tools.subagent({ prompt: "x" })',
+  }), allowNext)
+  assert.deepEqual(first, { kind: 'allow' })
+  assert.equal(h.runtime.selfExecStats('root-1').distinctPaths, 1)
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 0)
+
+  // 第 2 条路径触线：仍未降级为 dispatch，照样拒
+  const second = await g(rootExec('run_code', {
+    code: 'await fs.writeFile("src/b.js", "1")\nawait tools.subagent({ prompt: "x" })',
+  }), allowNext)
+  assert.equal(second.kind, 'deny')
+  assert.equal(h.runtime.selfExecStats('root-1').distinctPaths, 1)
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 0)
+})
+
+test('v2.2 空转派活类 run_code 不授予豁免：随后连续 run 仍被拒', async (t) => {
+  const h = harness(t, { selfExecCheck: 'off', selfExecReadRun: 'enforce' })
+  const g = gate(h)
+  await g(bashExec('npm test'), allowNext)
+  await g(bashExec('npm run lint'), allowNext)
+
+  for (let i = 0; i < 3; i += 1) {
+    assert.deepEqual(
+      await g(rootExec('run_code', { code: dispatchCode('subagent') }), allowNext),
+      { kind: 'allow' },
+    )
+  }
+  // 只进 dispatched 审计计数；不置豁免位，也不占窗口
+  assert.equal(h.runtime.selfExecStats('root-1').dispatched, 3)
+  assert.equal(h.runtime.selfExecStats('root-1').exempt, false)
+  assert.equal(h.runtime.selfExecStats('root-1').runInWindow, 2)
+
+  // 窗口仍满 2/3 → 随后的普通 run 照样拒
+  assert.equal((await g(bashExec('npm run build'), allowNext)).kind, 'deny')
 })

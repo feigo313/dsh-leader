@@ -23,6 +23,7 @@ test('默认值与 PLAN §4.1 表格一致', () => {
     parallelFirst: false,
     sliceGroupSize: 5,
     maxActiveSubagents: 8,
+    dispatchCapMode: 'enforce',
     routeHeaderRequired: true,
     archiveOnComplete: true,
     reuseWindowMinutes: 15,
@@ -54,6 +55,7 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     archiveOnComplete: true,
     reuseWindowMinutes: 0,
     teamArchiveOnRetire: true,
+    dispatchCapMode: ' AUDIT ',
     watchdog: { enabled: false, silentMinutes: 0 },
     auditLogMaxMB: 0.25,
   })
@@ -77,6 +79,7 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     reuseWindowMinutes: 0,
     teamArchiveOnRetire: true,
     teamNotice: 'auto',
+    dispatchCapMode: 'audit',
     watchdog: { enabled: false, silentMinutes: 0 },
     auditLogMaxMB: 0.25,
   })

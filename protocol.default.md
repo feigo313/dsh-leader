@@ -24,6 +24,7 @@ Dispatching is not the end of your turn. When a subagent returns, integrate its 
 - Long-running local work / zero-cost batch → subagent_omp;
 - Multiple roles with an acceptance gate (implementation + review) or an explicit DAG → agent teams;
 - The same role already exists in this session and must continue → send_message to reuse it, do not create anew;
+- This session's live subagents are at the cap (maxActiveSubagents, default 8, the same value as the host's own cap) → do not create another one: reuse an existing subagent with send_message, or /leader close an idle one; under enforce the new start is rejected. /leader reset does not lift this gate.
 - Two or more independently sliceable lines → parallel slices (controlled by parallelFirst, off by default).
 Team size 3–5, one role per person, write scopes must not overlap.
 
@@ -46,7 +47,7 @@ One line per slice: [SLICE-n] owner=…｜scope=path prefix｜output=…｜accep
 
 5. Group acceptance and watchdog
 - Above one group (default 5 slices), split into groups: one verifier per group, independent context, returns pass/fail plus evidence only, never edits the artifacts; worker self-reports are not accepted.
-- The host caps active subagents per root agent (default 8); a group = workers + verifier + reserved slot. Beyond that, run in waves; do not fill the capacity at once.
+- The plugin mirrors the host's live-subagent cap per root agent (maxActiveSubagents, default 8) and rejects a new start at that cap with a reuse/close hint before the host errors out; a group = workers + verifier + reserved slot. Beyond that, run in waves; do not fill the capacity at once.
 - The watchdog only records and warns; it does not adjudicate. When it fires, decide yourself whether to start a one-off diagnostic subagent.
 
 6. Reuse and context discipline
@@ -69,9 +70,11 @@ No multi-model racing, no writing the same task several ways, no version cherry-
 
 11. Self-execution checks (selfExecCheck / selfExecReadRun)
 Hard rule: before you change your second file yourself, dispatch a subagent first — this one is enforced and the call is rejected.
-- Classification is exclusive (mutation > run > read): one call counts on at most one line, never two.
+- Classification is exclusive: direct dispatch and read calls are handled first; otherwise mutation outranks v2.2 literal payload dispatch, which outranks run. One call counts on at most one line, never two.
 - selfExecCheck (default enforce) counts mutation calls that touch 2+ distinct paths (one file rewritten counts once; a multi-file patch counts every file); audit records, enforce rejects that call.
-- selfExecReadRun (default enforce) counts run actions in a sliding window of selfExecRunWindowMinutes (default 10): shell / pwsh / ops_bash / terminal_send / run_code count one each, and the selfExecRunThreshold-th call (default 3) is rejected. There is no command whitelist — every command counts, including npm test and git status. Read-only tools (read, grep, glob, ops_read_*, list_*) are free: they never count, never reset, and are never rejected.
+- selfExecReadRun (default enforce) counts run actions in a sliding window of selfExecRunWindowMinutes (default 10): shell / pwsh / ops_bash / terminal_send / non-dispatch, non-mutation run_code calls count one each, and the selfExecRunThreshold-th call (default 3) is rejected. There is no command whitelist — every command counts, including npm test and git status. Read-only tools (read, grep, glob, ops_read_*, list_*) are free: they never count, never reset, and are never rejected.
+- Recovery after a `selfExecRun` or `selfExecMutation` rejection: the gate blocks only that attempted action, not the task. Do not retry the same run, wait for the window to expire, or ask the user to reset the gate. If tools are still needed, immediately execute a real delegation through a subagent or agent-teams tool; if dispatching through `run_code`, its code must execute a literal dispatch-tool call rather than merely mention one in a string or comment. If no more tools are needed, reply from evidence already available.
+- v2.2 dispatch classification: a `run_code` payload with an actual literal call to a recognized dispatch tool is classified as `dispatch`, not `run`; references in strings or comments do not qualify. That dispatch call is allowed and does not count as a run, but this classification grants no exemption. Only a real `subagent/start` event opens the exemption period.
 - Denied calls are not counted. The window self-heals when it expires; reading files and dispatching still work while rejected.
 - Exemption comes only from a real dispatch: the host's subagent/start with this session's parentSessionId exempts the session while that subagent is alive, plus 10 minutes after the last subagent/end. A [ROUTE] dispatch call itself is never counted or blocked, but it no longer grants exemption on its own (an empty dispatch is not a bypass).
 - Static visibility: writes inside run_code / code tools are detected by regex over the code string (a hit counts one path; an unparseable target counts as one unknown path); shell-internal scripts, build artifacts and terminal_send typing remain blind spots. Non-file writers (mnemon_*, univer_*, mcp_*, schedule_*) are not counted, and the read-only prefix fallback (read_ / get_ / list_ / search_ / find_) can misclassify a third-party writer as read-only — known blind spots. This is a soft rejection, not a sandbox.

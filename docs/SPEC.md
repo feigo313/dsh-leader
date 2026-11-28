@@ -60,9 +60,10 @@
 | <code>routeGate</code> | <code>audit</code> | <code>off</code> 不解析 / <code>audit</code> 记账放行 / <code>enforce</code> 缺头或切片冲突 deny |
 | <code>parallelFirst</code> | <code>false</code> | 已归一与暴露；v0.2 无行为接线（合同文本未按此插值） |
 | <code>sliceGroupSize</code> | <code>5</code> | 容量展示：每波 worker/verifier 计算 |
-| <code>maxActiveSubagents</code> | <code>8</code> | 容量展示：宿主硬上限镜像 |
+| <code>maxActiveSubagents</code> | <code>8</code> | 镜像宿主活跃子代理上限：容量展示 + 派活门禁（见 §4 与 [`docs/DISPATCH-CAP.md`](DISPATCH-CAP.md)） |
+| <code>dispatchCapMode</code> | <code>enforce</code> | 达上限时 <code>audit</code> 只记账 / <code>enforce</code> 拒这一次新建 |
 | <code>routeHeaderRequired</code> | <code>true</code> | 已归一与暴露；v0.2 门禁始终解析，未按此键改变判定 |
-| <code>archiveOnComplete</code> | <code>false</code> | <code>subagent/end</code> 后是否计时自动归档 |
+| <code>archiveOnComplete</code> | <code>true</code> | <code>subagent/end</code> 后是否计时自动归档（自动归档调用传 <code>stopActivity:false</code>） |
 | <code>reuseWindowMinutes</code> | <code>15</code> | 自动归档延迟（仅 <code>archiveOnComplete=true</code>） |
 | <code>teamArchiveOnRetire</code> | <code>false</code> | 团队退役后归档：监听 <code>agent_teams_remove_member</code> 成功，id 解析不到则记 degraded 跳过 |
 | <code>watchdog.enabled</code> | <code>true</code> | 是否启动静默 watchdog |
@@ -70,6 +71,7 @@
 | <code>auditLogMaxMB</code> | <code>5</code> | audit.jsonl 轮转上限（当前 + 2 份归档） |
 
 - <code>normalizeConfig</code> 收敛非法值、保留未知键；<code>apply</code> 只读一次配置快照。
+- 新增键 <code>dispatchCapMode</code>、<code>dispatchModel</code> / <code>dispatchEffort</code> / <code>dispatchModelRequired</code>、<code>teamNotice</code>，默认值与取值见 README 配置表；<code>dispatchCapMode</code> 已列在上表。
 - 会话级开关落 <code>$DSH_HOME/dsh-leader/session-state.json</code>（原子写：同目录 tmp + rename）。
 - 拿不到 session id 或会话状态不可写时，<code>/leader on|off</code> 写**运行期全局值**（不落 cordis 配置，重启恢复），状态里 <code>sessionScoped:false</code>。
 
@@ -100,12 +102,12 @@
 - <code>enforce</code>：先只读预检（本次全部声明，全有或全无），冲突整次 deny，不做半登记；已派出的不撤销（F15）。
 - <code>audit</code>：与 enforce 共用声明表，能登记就登记，冲突只记 <code>conflictCount</code>。
 - 无 <code>[SLICE-n]</code> 时按 <code>[ROUTE]</code> 的「写入范围」登记 <code>route#turn</code>；写入范围支持顿号/逗号/分号分隔多路径。
-- 容量：<code>planWaves</code> 以 <code>maxActiveSubagents</code>（8）、reserve 2、<code>sliceGroupSize</code>（5）算每波 <code>w + ceil(w/groupSize)</code>；<code>/leader status</code> 展示「活跃/上限、切片数、每波 worker + verifier」。切片数取本会话已登记 scope 数，其次最近一次派活的切片数，都没有显示 <code>-</code>；watchdog 是 0 token 监听，不占槽位。
+- 容量：<code>planWaves</code> 以 <code>maxActiveSubagents</code>（8）、reserve 2、<code>sliceGroupSize</code>（5）算每波 <code>w + ceil(w/groupSize)</code>；<code>/leader status</code> 展示「活跃/上限、切片数、每波 worker + verifier」。切片数取本会话已登记 scope 数，其次最近一次派活的切片数，都没有显示 <code>-</code>；watchdog 是 0 token 监听，不占槽位。同一个 <code>maxActiveSubagents</code> 也是派活门禁的上限：本会话活跃直接子代理达上限时按 <code>dispatchCapMode</code>（默认 <code>enforce</code>）先于宿主拒这一次新建（<code>audit</code> 只记 <code>dispatch-cap</code>），<code>send_message</code> 不在门禁内。
 
 ### 5. 生命周期（PLAN §4.6）
 
-- <code>subagent/start</code> / <code>subagent/end</code>：记 runId、子会话 id、父会话 id、provider、stopReason、耗时；<code>activeCount</code> 减到 0 为止。
-- 默认不归档。三个显式时机：① <code>/leader close</code>；② <code>archiveOnComplete=true</code> 时按 <code>reuseWindowMinutes</code> 设 <code>unref</code> 计时器到期归档；③ 会话关闭（<code>session/disposed</code>）归档该会话已跟踪的直接子代理。
+- <code>subagent/start</code> / <code>subagent/end</code>：记 runId、子会话 id、父会话 id、provider、stopReason、耗时；<code>activeCount</code> 按父会话分别记账，减到 0 为止。
+- 默认自动归档（<code>archiveOnComplete=true</code>）：<code>subagent/end</code> 后按 <code>reuseWindowMinutes</code>（默认 15）设 <code>unref</code> 计时器到期归档，自动归档调 <code>archiveSession(childId, { stopActivity: false })</code>。手动 <code>/leader close</code> 传 <code>stopActivity: true</code>。另两个时机：会话关闭（<code>session/disposed</code>）归档该会话已跟踪的直接子代理；<code>teamArchiveOnRetire=true</code> 时团队退役后归档（见下一条）。归档前按 child 拍代快照，只清同代台账；期间起了新 run 时保留新记录并如实报 <code>superseded</code>。
 - 团队退役：<code>teamArchiveOnRetire=true</code> 时才注册 <code>tools/post-execute</code> 监听（false 时零注册、调用链零副作用）；在 <code>agent_teams_remove_member</code> 成功后，用参数/结果或 <code>session/event</code> 的 <code>team/member</code> 映射解析子会话 id 后归档；解析不到记 <code>degraded</code>（<code>team-retire-unresolved</code>）并跳过，不猜。监听器只包自己的旁路逻辑，<code>next()</code> 原样返回，下游监听器异常照常传播，不吞成 accept。
 - 归档服务通过 <code>ctx.inject(['workspaceRegistry'])</code> 可选获取；缺失/失败记 <code>degraded</code> 并跳过，不抛。
 - <code>stopReason !== 'completed'</code> 计入 <code>abnormalEnds</code> 并落 audit。
@@ -114,7 +116,7 @@
 ### 6. 审计（PLAN §4.8）
 
 - <code>$DSH_HOME/dsh-leader/audit.jsonl</code>：append-only JSONL，自动补 ts，按 <code>auditLogMaxMB</code> 轮转（当前 + 2 份归档）。
-- 事件：<code>dispatch</code>、<code>route-gate</code>、<code>slice-conflict</code>、<code>subagent-start</code>、<code>subagent-end</code>、<code>session-disposed</code>、<code>team-retire</code>、<code>archive</code>、<code>watchdog</code>、<code>degraded</code>。
+- 事件：<code>dispatch</code>、<code>route-gate</code>、<code>slice-conflict</code>、<code>dispatch-cap</code>、<code>subagent-start</code>、<code>subagent-end</code>、<code>session-disposed</code>、<code>team-retire</code>、<code>archive</code>、<code>watchdog</code>、<code>degraded</code>、<code>self-execution</code>。审计追加失败独立计数，经 <code>GET /state</code> 的 <code>auditCounts.auditWriteFailures</code> 暴露。
 - 所有失败路径统一 <code>event:"degraded"</code>（<code>where</code> / <code>message</code> / 上下文）；审计自身失败只计数，绝不抛。
 
 ### 7. 验收口径（PLAN §6）
@@ -148,11 +150,12 @@
 
 audit.jsonl 验证时 35 条记录、<code>degraded</code> 0 条。
 
-### 9. 设置页与本地 HTTP API（v0.2）
+### 9. 设置页与本地 HTTP API
 
-- 配置层：`$DSH_HOME/dsh-leader/config.json` > cordis 配置 > 出厂默认；mtime+size 热读，tmp+rename 原子写；`/leader on|off` 的运行期全局覆盖优先于该层，设置页 PATCH `enabled` 会清除覆盖（`GET /state` 的 `globalOverride` 可诊断）。
-- 路由（仅 loopback，方法白名单，≤64KB，统一 JSON 错误）：`GET /dsh-leader/api/state`、`PATCH /config`、`GET|PUT|DELETE /protocol`、`GET|POST /session`。
-- 设置页：`client.js` 手写、零构建，注册 `settings.section`（「Leader 合同」，order 40）；控件覆盖总开关、routeGate、并行优先、复用窗口、组大小、watchdog 阈值；合同文本预览/编辑/恢复出厂；子代理模型只读说明。
+- 配置层：`$DSH_HOME/dsh-leader/config.json` > cordis 配置 > 出厂默认；mtime+size 热读，tmp+rename 原子写；`/leader on|off` 的运行期全局覆盖优先于该层，`PATCH /config` 写布尔 `enabled` 会清除覆盖（`GET /state` 的 `globalOverride` 可诊断）。
+- 路由（仅 loopback，方法白名单，≤64KB，统一 JSON 错误）：`GET /dsh-leader/api/state`、`GET /models`、`PATCH /config`、`GET|PUT|DELETE /protocol`、`GET|POST /session`。`/state` 含 `activeCount`、`maxActiveSubagents`、`dispatchCapMode`、`dispatchModel` / `dispatchEffort` / `dispatchModelRequired`，以及 `auditCounts`（`entries`、`byEvent`、`auditWriteFailures`）。
+- 设置页（当前实现）：`client.js` 手写、零构建，注册 `settings.section`（「Leader 合同」）。**只读状态卡**有合同注入 / 自我执行 / 派活门禁 / 运行四组，右上角**刷新**按钮只重发一次 `GET /state`（不轮询；手动刷新失败保留旧数据）。第二张「子代理模型」卡只在设置页出现，把 `dispatchModel` / `dispatchEffort` 写入运行期配置层；模型选项来自官方「允许 Agent 为子智能体选择模型」允许列表（`GET /models`），列表为空 / 开关关闭 / 读不到时隐藏模型行并提示去官方设置添加。插件详情页复用同一状态卡（只读，不含模型卡）。
+- `/leader status` 的 `activeCount` 是内存计数，按父会话分别记账，与派活上限门禁同一口径；不代表 Agent 面板里的历史会话总数（已结束但未归档的会话不计）。
 - 版本：以 `package.json` 为准。
 
 

@@ -11,6 +11,8 @@
  *    两条线各有独立配置，audit 记账 / enforce 触线即拒。
  *    另有「派活默认模型接管」（0.3，docs/DISPATCH-MODEL.md）：dispatchModel / dispatchEffort 非空时
  *    在合同末尾追加接管段，dispatchModelRequired 决定 [ROUTE] 缺声明/写错时记账还是拒。
+ *    另有「活跃子代理上限」（0.3，docs/DISPATCH-CAP.md）：dispatchCapMode 决定本会话活跃子代理
+ *    达到 maxActiveSubagents 时，新建派活是记账放行（audit）还是直接拒（enforce）。
  * 4. 宿主 HTTP API（beta2）：/dsh-leader/api/* 提供状态、运行期配置、协议文本、会话开关；
  *    webServer 缺失时只跳过并记 degraded，不影响其余通道。
  * 5. 团队开关提醒（docs/TEAM-FALLBACK.md）：systemPrompt 注入时用 agentTeams.isEnabled(agent)
@@ -29,6 +31,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { normalizeConfig } from './lib/config.js'
+import { createModelsSource, normalizeModelList } from './lib/models-source.js'
 import { auditLogPath, createAuditLog } from './lib/audit.js'
 import { createRuntimeConfig } from './lib/runtime-config.js'
 import { createHttpApi } from './lib/http-api.js'
@@ -196,7 +199,6 @@ function countLines(text) {
 
 const DEFAULT_SESSION_KEY = '(default)'
 const PUBLIC_FILE_SET = new Set(PUBLIC_FILES.map((file) => normalizeScope(file)))
-const MAX_TRACKED_RUNS = 50
 const MAX_TEAM_MEMBERS = 200
 const MAX_TEAM_NOTES = 200
 const MAX_TIMER_MS = 2_147_483_647
@@ -418,6 +420,9 @@ export function createLeaderRuntime(options = {}) {
     globalEnabled: cfg().enabled,
     globalTouched: false,
     activeCount: 0,
+    activeCountsByParent: new Map(),
+    currentRootSessionId: null,
+    runGeneration: 0,
     dispatchCount: 0,
     deniedCount: 0,
     degradedCount: 0,
@@ -427,6 +432,7 @@ export function createLeaderRuntime(options = {}) {
     lastActivityAt: clock(),
     watchdogAlarmed: false,
     runs: new Map(),
+    completedRuns: new Map(),
     // F2：按 childId 记已归档集合与待执行的自动归档 timer，三条归档路径共用。
     archivedChildren: new Set(),
     archiveTimers: new Map(),
@@ -440,6 +446,26 @@ export function createLeaderRuntime(options = {}) {
     startupScanDone: false,
     startupScan: null,
   }
+
+  function rememberRootSessionId(sessionId) {
+    if (typeof sessionId === 'string' && sessionId.length > 0) state.currentRootSessionId = sessionId
+  }
+
+  function activeCountForParent(sessionId) {
+    return typeof sessionId === 'string' && sessionId.length > 0
+      ? state.activeCountsByParent.get(sessionId) ?? 0
+      : 0
+  }
+
+  function changeParentActiveCount(sessionId, delta) {
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return
+    const next = Math.max(0, activeCountForParent(sessionId) + delta)
+    if (next === 0) state.activeCountsByParent.delete(sessionId)
+    else state.activeCountsByParent.set(sessionId, next)
+  }
+
+  const initialRootSessionId = isRootSessionContext(options.ctx) ? getSessionId(options.ctx) : null
+  rememberRootSessionId(initialRootSessionId)
 
   // 插件加载即恢复上次进程落盘的子代理台账（空闲归档的输入）。
   loadPersistedRuns()
@@ -543,6 +569,7 @@ export function createLeaderRuntime(options = {}) {
   }
 
   function statusOf(sessionId, isRoot) {
+    if (isRoot === true && sessionId) rememberRootSessionId(sessionId)
     const enabled = effectiveEnabled(sessionId)
     const config = cfg()
     const source = hasSessionOverride(sessionId) || state.globalTouched || configOverridden()
@@ -556,7 +583,7 @@ export function createLeaderRuntime(options = {}) {
       order: config.order,
       isRoot: isRoot === true,
       sessionScoped: Boolean(sessionId && sessionStoreOk),
-      activeCount: state.activeCount,
+      activeCount: activeCountForParent(sessionId || state.currentRootSessionId),
     }
   }
 
@@ -634,6 +661,7 @@ export function createLeaderRuntime(options = {}) {
       if (isSubagentContext(context)) return ''
       if (!isRootSessionContext(context)) return ''
       const sessionId = getSessionId(context)
+      rememberRootSessionId(sessionId)
       if (!effectiveEnabled(sessionId)) return ''
       // 0.3：未接管默认模型时原样返回合同（逐字不变）；接管后才在末尾追加接管段。
       const base = appendDispatchDefaults(protocolText(), cfg())
@@ -727,6 +755,7 @@ export function createLeaderRuntime(options = {}) {
         + '；sessionScoped=' + json.sessionScoped,
       '  注入文本：' + json.lines + ' 行；order=' + json.order,
       '  活跃子代理：' + json.activeCount,
+      '  派活上限：' + maxActive + '（' + (cfg().dispatchCapMode === 'audit' ? 'audit：只记账' : 'enforce：达上限拒新建') + '）',
       '  watchdog：告警 ' + state.watchdogAlerts + '；异常结束 ' + state.abnormalEnds,
       capacityLine,
       JSON.stringify(json),
@@ -799,7 +828,7 @@ export function createLeaderRuntime(options = {}) {
     return removed
   }
 
-  async function archiveChild(childId, trigger) {
+  async function archiveChild(childId, trigger, options = {}) {
     if (typeof childId !== 'string' || childId.length === 0) {
       degrade('archive', new Error('缺少子代理 session id'), { trigger: trigger ?? null })
       return { ok: false, reason: '缺少子代理 session id' }
@@ -819,7 +848,7 @@ export function createLeaderRuntime(options = {}) {
         ? { ok: true, deduped: true }
         : { ok: false, kind: previous.kind, reason: previous.reason }
     }
-    const job = runArchiveAttempt(childId, trigger)
+    const job = runArchiveAttempt(childId, trigger, options)
     state.archiveInFlight.set(childId, job)
     try {
       return await job
@@ -828,8 +857,41 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
+  /**
+   * E6：归档调用前快照该 childId 的台账代。完成时只能清理「调用前已存在、且代未变」的行；
+   * 期间同一 childId 新 run 开工（新代）的记录绝不能被旧 promise 顺手删掉。
+   */
+  function snapshotChildRuns(childId) {
+    const rows = []
+    for (const [key, run] of state.runs) {
+      if (run.id !== childId) continue
+      rows.push({ key, generation: run.generation ?? null })
+    }
+    return rows
+  }
+
+  /**
+   * E6：按代裁剪台账。removed = 本次真正清掉的旧代行；kept = 调用期间新出现的行（新 run 或代已变）。
+   * kept > 0 时调用方不得 markArchived / 清新 timer，也不得声称归档是原子的：本次只处理旧代会话。
+   */
+  function pruneArchivedRuns(childId, snapshot) {
+    const expected = new Map(snapshot.map((row) => [row.key, row.generation]))
+    let removed = 0
+    let kept = 0
+    for (const [key, run] of [...state.runs]) {
+      if (run.id !== childId) continue
+      if (!expected.has(key) || expected.get(key) !== (run.generation ?? null)) {
+        kept += 1
+        continue
+      }
+      state.runs.delete(key)
+      removed += 1
+    }
+    return { removed, kept }
+  }
+
   /** archiveChild 的单次宿主归档尝试：调用方已保证 archivedSet / in-flight 去重。 */
-  async function runArchiveAttempt(childId, trigger) {
+  async function runArchiveAttempt(childId, trigger, options = {}) {
     const service = state.workspaceRegistry
     if (!service || typeof service.archiveSession !== 'function') {
       degrade('archive-unavailable', new Error('workspaceRegistry.archiveSession 不可用'), {
@@ -838,38 +900,62 @@ export function createLeaderRuntime(options = {}) {
       })
       return { ok: false, reason: 'workspaceRegistry 不可用（服务缺失，已跳过归档）' }
     }
+    // E6：自动 timer / 启动扫描只归档已结束的旧代，运行中的交给宿主拒绝并跳过；
+    // 手动 /leader close 仍走 stopActivity=true（宿主先停再归档）。
+    const stopActivity = options.stopActivity !== false
+    const snapshot = snapshotChildRuns(childId)
     try {
-      // stopActivity：运行中的子代理由宿主先停再归档，避免 WorkspaceActiveSessionError（PLAN §4.6）。
-      await service.archiveSession(childId, { stopActivity: true })
+      await service.archiveSession(childId, { stopActivity })
       state.archivedCount += 1
-      markArchived(childId)
-      clearArchiveTimer(childId)
+      // E6：先按代裁剪，再决定是否 markArchived：期间同 id 已有新 run 时保留它的跟踪与归档资格。
+      const pruned = pruneArchivedRuns(childId, snapshot)
+      if (pruned.kept === 0) {
+        markArchived(childId)
+        clearArchiveTimer(childId)
+      }
       // F2：归档成功即清台账并落盘，避免下次进程启动扫描把同一 child 再归档一次。
-      if (dropRunsByChildId(childId) > 0) persistRuns()
-      record({ event: 'archive', childId, trigger: trigger ?? 'manual' })
-      return { ok: true }
+      if (pruned.removed > 0) persistRuns()
+      record({
+        event: 'archive',
+        childId,
+        trigger: trigger ?? 'manual',
+        stopActivity,
+        superseded: pruned.kept > 0,
+      })
+      return { ok: true, superseded: pruned.kept > 0 }
     } catch (error) {
       const failure = classifyArchiveError(error)
-      degrade('archive', error, { childId, trigger: trigger ?? null, kind: failure.kind })
+      degrade('archive', error, {
+        childId,
+        trigger: trigger ?? null,
+        kind: failure.kind,
+        stopActivity,
+      })
       return { ok: false, kind: failure.kind, reason: failure.message }
     }
   }
 
-  function scheduleArchive(childId, runId) {
+  function scheduleArchive(childId, runId, generation) {
     const config = cfg()
     if (!config.archiveOnComplete) return
     if (state.archivedChildren.has(childId)) return
-    // F2：同一 childId 只留一个待执行 timer（重复 end / 窗口内再次复用不叠计时）。
+    // F2：同一 childId 只留一个待执行 timer；重复 end 不会重置窗口。
     clearArchiveTimer(childId)
     const minutes = Number(config.reuseWindowMinutes)
     const rawDelay = Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0
     const delay = Math.min(MAX_TIMER_MS, Math.max(0, Math.round(rawDelay)))
     const timer = setTimeout(() => {
       state.timers.delete(timer)
-      if (state.archiveTimers.get(childId) === timer) state.archiveTimers.delete(childId)
-      // F2：到点再查一次已归档集合（排队期间可能已被手动 close 归档）。
+      // clearTimeout 可能赶不上已排入队列的回调；只有当前 timer 仍属此 child 才可继续。
+      if (state.archiveTimers.get(childId) !== timer) return
+      state.archiveTimers.delete(childId)
+      const run = state.runs.get(runId)
+      // timer 只能归档它捕获的同一代、已结束的 run，不能影响 childId 的新一轮。
       if (state.disposed || state.archivedChildren.has(childId)) return
-      void archiveChild(childId, 'auto').catch((error) => degrade('archive-auto', error, { childId, runId }))
+      if (!run || run.generation !== generation || run.id !== childId || run.endedAt == null) return
+      // E6：自动归档不要求宿主停活动；运行中的新代由宿主拒绝，绝不删新记录。
+      void archiveChild(childId, 'auto', { stopActivity: false })
+        .catch((error) => degrade('archive-auto', error, { childId, runId }))
     }, delay)
     if (typeof timer.unref === 'function') timer.unref()
     state.timers.add(timer)
@@ -899,7 +985,7 @@ export function createLeaderRuntime(options = {}) {
       const file = runsFilePath()
       mkdirSync(dirname(file), { recursive: true })
       const tmp = file + '.' + process.pid + '.tmp'
-      writeFileSync(tmp, JSON.stringify({ version: 1, runs: rows.slice(-MAX_TRACKED_RUNS) }) + '\n', 'utf8')
+      writeFileSync(tmp, JSON.stringify({ version: 1, runs: rows }) + '\n', 'utf8')
       renameSync(tmp, file)
     } catch (error) {
       degrade('runs-persist', error)
@@ -944,6 +1030,8 @@ export function createLeaderRuntime(options = {}) {
    */
   async function archiveIdle(trigger, options = {}) {
     const persistedOnly = options.persistedOnly === true
+    // E6：启动扫描不向宿主请求停止活动；手动 close --idle 仍按原样 stopActivity=true。
+    const stopActivity = options.stopActivity !== false
     const result = { archived: 0, failed: 0, unresolved: 0 }
     try {
       const config = cfg()
@@ -968,7 +1056,7 @@ export function createLeaderRuntime(options = {}) {
         targets.push({ id: run.id })
       }
       for (const target of targets) {
-        const archived = await archiveChild(target.id, trigger ?? 'idle')
+        const archived = await archiveChild(target.id, trigger ?? 'idle', { stopActivity })
         if (!archived.ok) {
           result.failed += 1
           continue
@@ -983,54 +1071,130 @@ export function createLeaderRuntime(options = {}) {
     return result
   }
 
+  function rememberCompletedRun(run) {
+    const runId = asString(run?.runId)
+    if (!runId) return
+    state.completedRuns.delete(runId)
+    state.completedRuns.set(runId, {
+      runId,
+      id: run.id,
+      parentSessionId: run.parentSessionId,
+      endedAt: run.endedAt,
+    })
+    while (state.completedRuns.size > MAX_ARCHIVED_CHILDREN) {
+      const oldest = state.completedRuns.keys().next().value
+      state.completedRuns.delete(oldest)
+    }
+  }
+
+  function findRunForEnd(info) {
+    const runId = asString(info.runId)
+    if (runId) {
+      const run = state.runs.get(runId)
+      const completed = state.completedRuns.get(runId)
+      const known = run ?? completed
+      if (!known) return { run: null, reason: 'untracked' }
+      const eventChildId = asString(info.id)
+      const eventParentId = asString(info.parentSessionId)
+      if ((eventChildId && eventChildId !== known.id)
+        || (eventParentId && eventParentId !== known.parentSessionId)) {
+        return { run: null, reason: 'identity-mismatch' }
+      }
+      if (!run || run.endedAt != null) return { run: null, reason: 'duplicate' }
+      return { run, reason: null }
+    }
+
+    // 缺 runId 时只在 childId + 可用 parentSessionId 能唯一指向单次 run 时接受。
+    const childId = asString(info.id)
+    if (!childId) return { run: null, reason: 'untracked' }
+    const parentId = asString(info.parentSessionId)
+    const candidates = new Map()
+    for (const run of state.runs.values()) {
+      if (run.id === childId && (!parentId || run.parentSessionId === parentId)) candidates.set(run.runId, run)
+    }
+    for (const run of state.completedRuns.values()) {
+      if (run.id === childId && (!parentId || run.parentSessionId === parentId) && !candidates.has(run.runId)) {
+        candidates.set(run.runId, run)
+      }
+    }
+    if (candidates.size !== 1) {
+      if (candidates.size > 1) return { run: null, reason: 'ambiguous' }
+      return { run: null, reason: 'untracked' }
+    }
+    const run = candidates.values().next().value
+    if (run.endedAt != null || state.completedRuns.has(run.runId)) return { run: null, reason: 'duplicate' }
+    return { run, reason: null }
+  }
+
   function onSubagentStart(info) {
     touch()
     try {
       if (!isPlainObject(info)) return
-      const runId = asString(info.runId) ?? 'anonymous-' + (state.runs.size + 1)
-      // 同一个 session id 再次出现：丢掉上次进程的 persisted 记录，避免重复归档。
       const childSessionId = asString(info.id)
+      const parentSessionId = asString(info.parentSessionId)
+      let runId = asString(info.runId)
+      if (runId) {
+        const existing = state.runs.get(runId) ?? state.completedRuns.get(runId)
+        if (existing) {
+          const duplicate = existing.id === childSessionId && existing.parentSessionId === parentSessionId
+          record({
+            event: 'subagent-start',
+            runId,
+            id: childSessionId,
+            parentSessionId,
+            provider: asString(info.provider),
+            ignored: true,
+            deduped: duplicate,
+            reason: duplicate ? 'duplicate-start' : 'run-id-conflict',
+          })
+          return
+        }
+      }
+      let generation
+      if (runId) {
+        generation = ++state.runGeneration
+      } else {
+        do {
+          generation = ++state.runGeneration
+          runId = 'anonymous-' + generation
+        } while (state.runs.has(runId) || state.completedRuns.has(runId))
+      }
+      const dispatchKey = 'subagent-run:' + generation
+      // 同一个 session id 再次开工：撤销旧 timer，清除已归档标记与 persisted 记录。
       if (childSessionId) {
-        // F2：同一会话重新开工 → 撤销已挂 timer，并允许这一轮结束后再归档（真正的新一轮）。
         clearArchiveTimer(childSessionId)
         state.archivedChildren.delete(childSessionId)
         for (const [key, run] of [...state.runs]) {
           if (run.persisted && run.id === childSessionId) state.runs.delete(key)
         }
       }
-      // v2.1：只有宿主真实的 subagent/start 才置豁免位（parentSessionId 匹配本会话）。
-      // pre-execute 里「派活调用被放行」只进审计计数，空转派活不再解除门禁。
+      // 只有真实 start 建立派活豁免；按 run 独立 token 避免相同 childId 串到其他 parent/run。
       try {
-        selfExec.beginDispatch(asString(info.parentSessionId), {
-          id: asString(info.id),
-          runId: asString(info.runId),
-        })
+        selfExec.beginDispatch(parentSessionId, { id: dispatchKey, runId })
       } catch (error) {
         degrade('self-exec-subagent-start', error)
       }
-      state.activeCount += 1
-      state.runs.set(runId, {
+      const run = {
         runId,
-        id: asString(info.id),
-        parentSessionId: asString(info.parentSessionId),
+        generation,
+        dispatchKey,
+        id: childSessionId,
+        parentSessionId,
         provider: asString(info.provider),
         startedAt: clock(),
         endedAt: null,
         stopReason: null,
         durationMs: null,
-      })
-      if (state.runs.size > MAX_TRACKED_RUNS) {
-        for (const key of state.runs.keys()) {
-          if (state.runs.size <= MAX_TRACKED_RUNS) break
-          state.runs.delete(key)
-        }
       }
+      state.runs.set(runId, run)
+      state.activeCount += 1
+      changeParentActiveCount(parentSessionId, 1)
       record({
         event: 'subagent-start',
         runId,
-        id: asString(info.id),
-        parentSessionId: asString(info.parentSessionId),
-        provider: asString(info.provider),
+        id: childSessionId,
+        parentSessionId,
+        provider: run.provider,
       })
       persistRuns()
     } catch (error) {
@@ -1042,36 +1206,56 @@ export function createLeaderRuntime(options = {}) {
     touch()
     try {
       if (!isPlainObject(info)) return
-      state.activeCount = Math.max(0, state.activeCount - 1)
-      const runId = asString(info.runId)
-      const run = runId ? state.runs.get(runId) : undefined
+      const resolution = findRunForEnd(info)
       const stopReason = asString(info.stopReason) ?? 'unknown'
-      const durationMs = run ? Math.max(0, clock() - run.startedAt) : null
+      const run = resolution.run
+      if (!run) {
+        record({
+          event: 'subagent-end',
+          runId: asString(info.runId),
+          id: asString(info.id),
+          parentSessionId: asString(info.parentSessionId),
+          stopReason,
+          durationMs: null,
+          abnormal: false,
+          archived: false,
+          ignored: true,
+          deduped: resolution.reason === 'duplicate',
+          reason: resolution.reason,
+        })
+        return
+      }
+
+      const runId = run.runId
+      const childId = run.id
+      const parentSessionId = run.parentSessionId
+      const endedAt = clock()
+      const durationMs = Math.max(0, endedAt - run.startedAt)
       const abnormal = stopReason !== 'completed'
+      state.activeCount = Math.max(0, state.activeCount - 1)
+      changeParentActiveCount(parentSessionId, -1)
       if (abnormal) state.abnormalEnds += 1
-      const childId = asString(info.id) ?? run?.id ?? null
-      // v2.1：最后一个子代理结束后给 10 分钟宽限，之后恢复 run 计数。
+      // endDispatch 使用 start 时保存的 run token，parent/child 身份由该 run 单独绑定。
       try {
-        selfExec.endDispatch({ id: childId, runId })
+        selfExec.endDispatch({ id: run.dispatchKey ?? runId, runId })
       } catch (error) {
         degrade('self-exec-subagent-end', error)
       }
-      if (run) {
-        run.endedAt = clock()
-        run.stopReason = stopReason
-        run.durationMs = durationMs
-      }
+      run.endedAt = endedAt
+      run.stopReason = stopReason
+      run.durationMs = durationMs
+      rememberCompletedRun(run)
       record({
         event: 'subagent-end',
         runId,
         id: childId,
-        parentSessionId: asString(info.parentSessionId),
+        parentSessionId,
         stopReason,
         durationMs,
         abnormal,
         archived: false,
       })
-      if (childId) scheduleArchive(childId, runId)
+      if (childId) scheduleArchive(childId, runId, run.generation)
       persistRuns()
     } catch (error) {
       degrade('subagent-end', error)
@@ -1186,7 +1370,8 @@ export function createLeaderRuntime(options = {}) {
           return
         }
         const silentMs = Number(watchdog.silentMinutes) * 60_000
-        if (state.activeCount <= 0) {
+        const activeCount = activeCountForParent(state.currentRootSessionId)
+        if (activeCount <= 0) {
           state.watchdogAlarmed = false
           return
         }
@@ -1197,7 +1382,7 @@ export function createLeaderRuntime(options = {}) {
         record({
           event: 'watchdog',
           kind: 'silent',
-          activeCount: state.activeCount,
+          activeCount,
           silentMinutes: watchdog.silentMinutes,
           idleMs,
         })
@@ -1323,8 +1508,10 @@ export function createLeaderRuntime(options = {}) {
    * - mutation（selfExecCheck）：2 个不同路径触线，enforce 拒该次调用；
    * - run（selfExecReadRun）：窗口内第 selfExecRunThreshold 次 run 动作触线，enforce 拒；
    * - read：不计数、不清零、不拦；
+   * - dispatch（v2.2）：派活工具在 pre-execute 更早分流；代码工具载荷里调派活工具的整次调用
+   *   同样算 dispatch（不计数、不拦、不占窗口；只进 dispatched 审计计数，不置豁免）；
    * - 豁免只认宿主 subagent/start（parentSessionId 匹配本会话）：活跃期间 + 最后一个 end 后 10 分钟。
-   * 派活工具在 pre-execute 更早分流，永远不计数、不拦；拒绝后仍可派活（无死锁）。
+   * 拒绝后仍可派活（无死锁）。
    * audit 只记账：mutation 触线后每新增一个不同路径记 1 条；run 每个窗口只记首条。
    */
   function selfExecGate(exec, tool, sessionId) {
@@ -1353,6 +1540,13 @@ export function createLeaderRuntime(options = {}) {
         && info.run !== null
         && info.run.crossed
       const dispatched = selfExec.dispatchedCount(sessionId)
+
+      // ⓪ v2.2：派活类代码调用（run_code / code / python 载荷里调 tools.subagent 等）
+      // 归类 dispatch：不计数、不拦、不占 run 窗口；只进 dispatched 审计计数，绝不置豁免。
+      if (info.classification === 'dispatch') {
+        noteDispatchAttempt(sessionId)
+        return null
+      }
 
       // ① 变更类路径触线优先拒绝（理由最具体，也是 Boss 要求的口径）。
       if (mutationMode === 'enforce' && mutationCrossed) {
@@ -1456,6 +1650,50 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
+  /**
+   * 活跃子代理上限（docs/DISPATCH-CAP.md）：
+   * - 只数本会话（派活发起方的 session id）名下的活跃直接子代理，口径与 /leader status 一致
+   *   （依赖宿主 subagent/start 带 parentSessionId；不带的 start 不占任何会话的槽）；
+   * - 低于上限直接放行；dispatchCapMode=enforce 拒这一次新建，audit 只记 dispatch-cap 后放行；
+   * - 只拦新建派活（subagent / subagent_fork / subagent_omp）；send_message 复用不受限。
+   */
+  function dispatchCapGate(tool, sessionId) {
+    try {
+      if (typeof sessionId !== 'string' || sessionId.length === 0) return null
+      const live = cfg()
+      const limit = live.maxActiveSubagents
+      if (!Number.isInteger(limit) || limit <= 0) return null
+      const active = activeCountForParent(sessionId)
+      if (active < limit) return null
+      const mode = live.dispatchCapMode === 'audit' ? 'audit' : 'enforce'
+      const denied = mode === 'enforce'
+      if (denied) state.deniedCount += 1
+      record({
+        event: 'dispatch-cap',
+        gate: mode,
+        tool,
+        session: sessionId,
+        ok: !denied,
+        denied,
+        active,
+        limit,
+        totalActive: state.activeCount,
+      })
+      return denied ? { kind: 'deny', reason: dispatchCapDenyReason(active, limit) } : null
+    } catch (error) {
+      degrade('dispatch-cap', error)
+      return null
+    }
+  }
+
+  /** 达上限的拒绝理由：给可执行出路，并点明 /leader reset 不放宽此门。 */
+  function dispatchCapDenyReason(active, limit) {
+    return '活跃子代理已达上限 ' + limit + '（本会话活跃 ' + active + '）：不再新建。'
+      + '请 send_message 复用已有子代理，或 /leader close 关闭空闲的再派；'
+      + '确需扩容改 $DSH_HOME/dsh-leader/config.json 的 maxActiveSubagents（或 PATCH /dsh-leader/api/config）。'
+      + '/leader reset 不适用此门：它只重置会话开关，不释放名额、也不改上限。'
+  }
+
   /** tools/pre-execute：派活门禁 + 主代理自我执行检测（selfExecCheck）。 */
   async function preExecute(exec, next) {
     const passThrough = async () => (typeof next === 'function' ? await next() : { kind: 'allow' })
@@ -1464,9 +1702,11 @@ export function createLeaderRuntime(options = {}) {
       if (!tool) return await passThrough()
 
       const sessionId = getSessionId(exec)
+      if (isRootSessionContext(exec)) rememberRootSessionId(sessionId)
       // 团队开关提醒：团队工具命中且开关确认为关 → 记一条 team-unavailable（只记账，不拦）。
       if (isTeamToolName(tool)) noteTeamToolUse(exec, tool, sessionId)
       // 非派活工具先过「主代理自我执行」检测；派活本身不是变更类调用，不会被它卡住。
+      // 载荷里调派活工具的 run_code 在 classifySelfExec 里归类 dispatch，同样不计数、不被拦。
       if (!DISPATCH_TOOLS.includes(tool)) {
         const denied = selfExecGate(exec, tool, sessionId)
         return denied ?? await passThrough()
@@ -1474,6 +1714,9 @@ export function createLeaderRuntime(options = {}) {
 
       // F1：合同关闭后彻底不管（连 audit 都不记）。
       if (!effectiveEnabled(sessionId)) return await passThrough()
+      // 活跃子代理上限：达到上限时不再新建；与 routeGate 无关，routeGate=off 也照拦。
+      const capDenied = dispatchCapGate(tool, sessionId)
+      if (capDenied) return capDenied
       const liveCfg = cfg()
       const gate = liveCfg.routeGate
       const defaultsMode = typeof liveCfg.dispatchModelRequired === 'string'
@@ -1763,7 +2006,7 @@ export function createLeaderRuntime(options = {}) {
     if (gained && state.startupScanDone !== true) {
       state.startupScanDone = true
       state.startupScan = Promise.resolve()
-        .then(() => archiveIdle('startup', { persistedOnly: true }))
+        .then(() => archiveIdle('startup', { persistedOnly: true, stopActivity: false }))
         .catch((error) => {
           degrade('archive-startup', error)
           return { archived: 0, failed: 0, unresolved: 0 }
@@ -1773,7 +2016,12 @@ export function createLeaderRuntime(options = {}) {
 
   function stats() {
     return {
-      activeCount: state.activeCount,
+      // 无根会话身份（插件先加载 / 无 ctx 的调用方）时退回全局计数，保持 stats() 既有语义：
+      // 有根会话才按 parent 分账（activeCountsByParent 不变量不变）。
+      activeCount: state.currentRootSessionId
+        ? activeCountForParent(state.currentRootSessionId)
+        : state.activeCount,
+      totalActiveCount: state.activeCount,
       dispatchCount: state.dispatchCount,
       deniedCount: state.deniedCount,
       degradedCount: state.degradedCount,
@@ -1915,106 +2163,85 @@ export function createLeaderRuntime(options = {}) {
   }
 
   /**
-   * 宿主模型列表（GET /dsh-leader/api/models）。来源按优先级：
-   *   1. 宿主/测试注入的 options.modelCatalog()（数组或 { models, source }）；
-   *   2. 环境变量 DSH_LEADER_MODELS（逗号分隔或 JSON 数组）；
-   *   3. $DSH_HOME/settings.json 或 $DSH_HOME/dsh-settings.json 的
-   *      models / modelList / modelAllowlist（含 agent.* 子对象）。
-   * 全部读不到时返回 { models: [], source: 'unavailable' } 并记一次 degraded，绝不抛。
+   * 官方「Agent 可选子代理模型」设置（GET /dsh-leader/api/models）：
+   * 来源与降级见 lib/models-source.js —— 宿主服务 subagentModelSelection >
+   * $DSH_HOME/profiles/<名>/cordis.patch.yml 的 subagent-model-selection-settings >
+   * DSH_LEADER_MODELS。都读不到才 unavailable，并只记一次 degraded；不伪造模型。
+   * 默认 = 跟随主模型：dispatchModel 为空时插件不指定模型，候选只来自官方允许列表。
    */
-  const MODEL_SETTINGS_FILES = Object.freeze(['settings.json', 'dsh-settings.json'])
-  const MODEL_LIST_KEYS = Object.freeze(['models', 'modelList', 'modelAllowlist'])
-  let modelsDegraded = false
-
-  function normalizeModelCatalog(value, source, defaultModel) {
-    let list = null
-    if (Array.isArray(value)) list = value
-    else if (isPlainObject(value) && Array.isArray(value.models)) list = value.models
-    if (!list) return null
-    const models = []
-    for (const item of list.slice(0, 200)) {
-      if (typeof item !== 'string') continue
-      const model = item.trim()
-      if (model.length > 0 && !models.includes(model)) models.push(model)
-    }
-    return { models, source, defaultModel: textOrNull(defaultModel), degraded: false }
-  }
-
-  function modelsFromEnv() {
-    let raw = ''
+  /** 当前 profile 名（多 profile 都写了该设置时，用它挑对那份补丁）。 */
+  function activeProfileName() {
     try {
-      raw = typeof process.env.DSH_LEADER_MODELS === 'string' ? process.env.DSH_LEADER_MODELS.trim() : ''
+      const context = typeof options.ctx?.get === 'function' ? options.ctx.get('profileContext') : null
+      if (context && typeof context.name === 'string' && context.name.length > 0) return context.name
     } catch {
-      raw = ''
+      // 读不到 profileContext 就退环境变量
     }
-    if (raw.length === 0) return null
-    let list = null
-    if (raw.startsWith('[')) {
-      try {
-        list = JSON.parse(raw)
-      } catch {
-        list = raw.split(',')
-      }
-    } else {
-      list = raw.split(',')
-    }
-    return normalizeModelCatalog(list, 'env', null)
+    return process.env.DSH_PROFILE ?? process.env.DSH_PROFILE_NAME ?? null
   }
 
-  function modelsFromSettings() {
-    for (const name of MODEL_SETTINGS_FILES) {
-      const file = join(dshHome(), name)
-      let text
+  const modelsSource = createModelsSource({
+    home: dshHome(),
+    profile: activeProfileName(),
+    hostService: () => {
+      const injected = options.modelSelectionService
+      if (injected) return injected
       try {
-        text = readFileSync(file, 'utf8')
+        return typeof options.ctx?.get === 'function' ? options.ctx.get('subagentModelSelection') : null
       } catch {
-        continue
+        return null
       }
-      let parsed
-      try {
-        parsed = JSON.parse(text)
-      } catch {
-        continue
-      }
-      if (!isPlainObject(parsed)) continue
-      const agent = isPlainObject(parsed.agent) ? parsed.agent : {}
-      const defaultModel = textOrNull(agent.model) ?? textOrNull(parsed.defaultModel)
-      for (const key of MODEL_LIST_KEYS) {
-        const found = normalizeModelCatalog(parsed[key], 'host-settings', defaultModel)
-        if (found) return found
-      }
-      for (const key of MODEL_LIST_KEYS) {
-        const found = normalizeModelCatalog(agent[key], 'host-settings', defaultModel)
-        if (found) return found
-      }
+    },
+    env: () => process.env.DSH_LEADER_MODELS,
+    onDegrade: (error) => degrade('models-source', error),
+  })
+
+  /** 读不到时的如实降级形状（与 models-source 的 unavailable 一致）。 */
+  const EMPTY_MODEL_CATALOG = Object.freeze({
+    models: [],
+    source: 'unavailable',
+    enabled: false,
+    selectionDisabled: true,
+    defaultModel: null,
+    degraded: true,
+  })
+
+  /** 测试/宿主注入的 options.modelCatalog()（数组或 { models }）→ 同一返回形状。 */
+  function normalizeModelCatalog(value, source) {
+    let list = null
+    let enabled = null
+    if (Array.isArray(value)) list = value
+    else if (isPlainObject(value)) {
+      if (Array.isArray(value.models)) list = value.models
+      if (typeof value.enabled === 'boolean') enabled = value.enabled
     }
-    return null
+    if (!list) return null
+    const models = normalizeModelList(list)
+    return {
+      models,
+      source,
+      enabled,
+      selectionDisabled: enabled === false,
+      defaultModel: models.length > 0 ? models[0].id : null,
+      degraded: false,
+    }
   }
 
   function modelCatalog() {
     try {
       if (typeof options.modelCatalog === 'function') {
-        const injected = normalizeModelCatalog(options.modelCatalog(), 'host-service', null)
+        const injected = normalizeModelCatalog(options.modelCatalog(), 'host-service')
         if (injected) return injected
       }
     } catch (error) {
       degrade('models-source', error)
     }
-    const fromEnv = modelsFromEnv()
-    if (fromEnv) return fromEnv
     try {
-      const fromSettings = modelsFromSettings()
-      if (fromSettings) return fromSettings
+      return modelsSource.read()
     } catch (error) {
       degrade('models-source', error)
+      return { ...EMPTY_MODEL_CATALOG }
     }
-    if (!modelsDegraded) {
-      modelsDegraded = true
-      degrade('models-source', new Error(
-        '宿主模型列表不可用：settings.json 无 models / DSH_LEADER_MODELS 未设置',
-      ))
-    }
-    return { models: [], source: 'unavailable', defaultModel: null, degraded: true }
   }
 
   function patchConfig(partial) {
@@ -2161,7 +2388,14 @@ function createFallbackRuntime(config) {
   return {
     config: cfg,
     text: () => '',
-    modelCatalog: () => ({ models: [], source: 'unavailable', defaultModel: null, degraded: true }),
+    modelCatalog: () => ({
+      models: [],
+      source: 'unavailable',
+      enabled: false,
+      selectionDisabled: true,
+      defaultModel: null,
+      degraded: true,
+    }),
     status: () => ({
       enabled: false,
       source: 'default',
