@@ -1,0 +1,242 @@
+{
+  "file-write-single": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "write-tool"
+  },
+  "file-edit-single": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "write-tool"
+  },
+  "file-multi-edit-two-files": {
+    "classification": "mutation",
+    "pathsCount": 2,
+    "reasonKind": "write-tool"
+  },
+  "file-multi-edit-same-file": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "write-tool"
+  },
+  "file-apply-patch-two-files": {
+    "classification": "mutation",
+    "pathsCount": 2,
+    "reasonKind": "write-tool"
+  },
+  "file-apply-patch-rename": {
+    "classification": "mutation",
+    "pathsCount": 2,
+    "reasonKind": "write-tool"
+  },
+  "file-apply-patch-git-diff": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "write-tool"
+  },
+  "shell-redirect-build-log": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "shell-write"
+  },
+  "shell-append-journal": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "shell-write"
+  },
+  "shell-tee-tsc": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "shell-write"
+  },
+  "shell-sed-in-place": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "shell-write"
+  },
+  "shell-rm-multi-target": {
+    "classification": "mutation",
+    "pathsCount": 2,
+    "reasonKind": "shell-write"
+  },
+  "shell-cmd-del": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "shell-write"
+  },
+  "shell-cmd-copy": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "shell-write"
+  },
+  "shell-pwsh-del-alias": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "shell-write"
+  },
+  "shell-pwsh-set-content": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "shell-write"
+  },
+  "shell-sudo-env-rm": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "shell-write"
+  },
+  "shell-bash-c-copy": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "shell-write"
+  },
+  "shell-heredoc-body": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "shell-write"
+  },
+  "shell-unc-redirect": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "shell-write"
+  },
+  "shell-git-apply": {
+    "classification": "mutation",
+    "pathsCount": 0,
+    "reasonKind": "shell-write"
+  },
+  "code-fs-writefile": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "code-write"
+  },
+  "code-fs-promises": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "code-write"
+  },
+  "code-fs-bracket": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "code-write"
+  },
+  "code-fs-bracket-concat": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "code-write"
+  },
+  "code-fs-require-dot": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "code-write"
+  },
+  "code-fs-unknown-env": {
+    "classification": "mutation",
+    "pathsCount": 0,
+    "reasonKind": "code-write"
+  },
+  "code-fs-bracket-dynamic": {
+    "classification": "mutation",
+    "pathsCount": 0,
+    "reasonKind": "code-write"
+  },
+  "code-fs-eval-dynamic": {
+    "classification": "mutation",
+    "pathsCount": 0,
+    "reasonKind": "code-write"
+  },
+  "code-fs-python-write-text": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "code-write"
+  },
+  "code-fs-read-only": {
+    "classification": "run",
+    "pathsCount": 0,
+    "reasonKind": null
+  },
+  "code-fs-string-mention": {
+    "classification": "run",
+    "pathsCount": 0,
+    "reasonKind": null
+  },
+  "code-fs-comment-mention": {
+    "classification": "run",
+    "pathsCount": 0,
+    "reasonKind": null
+  },
+  "dispatch-run-code-subagent": {
+    "classification": "dispatch",
+    "pathsCount": 0,
+    "reasonKind": "dispatch"
+  },
+  "dispatch-run-code-team-create": {
+    "classification": "dispatch",
+    "pathsCount": 0,
+    "reasonKind": "dispatch"
+  },
+  "dispatch-run-code-bracket": {
+    "classification": "dispatch",
+    "pathsCount": 0,
+    "reasonKind": "dispatch"
+  },
+  "dispatch-run-code-with-write": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "code-write"
+  },
+  "dispatch-run-code-string-mention": {
+    "classification": "run",
+    "pathsCount": 0,
+    "reasonKind": null
+  },
+  "dispatch-tool-direct": {
+    "classification": "dispatch",
+    "pathsCount": 0,
+    "reasonKind": "dispatch"
+  },
+  "boundary-read-tool": {
+    "classification": "read",
+    "pathsCount": 0,
+    "reasonKind": null
+  },
+  "boundary-ops-read-files": {
+    "classification": "read",
+    "pathsCount": 0,
+    "reasonKind": null
+  },
+  "boundary-ops-grep": {
+    "classification": "read",
+    "pathsCount": 0,
+    "reasonKind": null
+  },
+  "boundary-other-tool": {
+    "classification": "other",
+    "pathsCount": 0,
+    "reasonKind": null
+  },
+  "boundary-windows-case-dedupe": {
+    "classification": "mutation",
+    "pathsCount": 1,
+    "reasonKind": "write-tool"
+  },
+  "boundary-quoted-redirect": {
+    "classification": "run",
+    "pathsCount": 0,
+    "reasonKind": null
+  },
+  "boundary-unknown-redirect": {
+    "classification": "mutation",
+    "pathsCount": 0,
+    "reasonKind": "shell-write"
+  },
+  "boundary-readonly-shell": {
+    "classification": "run",
+    "pathsCount": 0,
+    "reasonKind": null
+  },
+  "boundary-terminal-send": {
+    "classification": "run",
+    "pathsCount": 0,
+    "reasonKind": null
+  }
+}

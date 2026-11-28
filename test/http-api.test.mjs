@@ -62,6 +62,10 @@ function harness(t, options = {}) {
       return () => {}
     }
   }
+  // D2：宿主 settings 服务桩（describe() → [{ ns, value }]），不传就当读不到。
+  if (options.settings) {
+    ctx.get = (name) => (name === 'settings' ? options.settings : undefined)
+  }
   const runtime = apply(ctx, options.config ?? {})
   t.after(() => runtime.dispose())
   return { home, ctx, routes, sections, handlers, runtime }
@@ -156,6 +160,8 @@ test('GET /state：默认状态是完整可断言对象', async (t) => {
   assert.equal(json.reuseWindowMinutes, 15)
   assert.equal(json.sliceGroupSize, 5)
   assert.equal(json.maxActiveSubagents, 8)
+  assert.equal(json.effectiveMaxActiveSubagents, 8)
+  assert.equal(json.capSource, 'config')
   assert.equal(json.dispatchCapMode, 'enforce')
   assert.deepEqual(json.watchdog, { enabled: true, silentMinutes: 10 })
   assert.equal(json.auditLogMaxMB, 5)
@@ -166,6 +172,140 @@ test('GET /state：默认状态是完整可断言对象', async (t) => {
   assert.equal(json.dispatchModelRequired, 'off')
   assert.equal(json.auditCounts.entries, h.runtime.readAudit().length)
   assert.equal(typeof json.auditCounts.byEvent, 'object')
+})
+
+test('GET /state：宿主 settings 优先（capSource=host-settings，生效上限 4）', async (t) => {
+  const h = harness(t, {
+    settings: { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 4 } }] },
+  })
+  const route = prefixRoute(h.routes)
+  const { status, json } = await call(route, { url: api('/state') })
+  assert.equal(status, 200)
+  assert.equal(json.maxActiveSubagents, 8) // 配置值保持原义
+  assert.equal(json.effectiveMaxActiveSubagents, 4)
+  assert.equal(json.capSource, 'host-settings')
+})
+
+test('GET /state：stats 形状固定（五键门禁分账；无结束记录时 avg 为 null）', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const { status, json } = await call(route, { url: api('/state') })
+  assert.equal(status, 200)
+  assert.deepEqual(json.stats, {
+    dispatchCount: 0,
+    deniesByGate: {
+      'route-gate': 0,
+      'slice-conflict': 0,
+      'self-execution': 0,
+      'dispatch-cap': 0,
+      'model-check': 0,
+    },
+    activeCount: 0,
+    avgSubagentMs: null,
+    subagentEnds: 0,
+  })
+})
+
+test('GET /state：stats 随门禁拒绝与子代理结束增长（纯内存）', async (t) => {
+  const h = harness(t, { config: { routeGate: 'enforce', routeModelCheck: 'enforce' } })
+  const route = prefixRoute(h.routes)
+  const next = async () => ({ kind: 'allow' })
+
+  // ① 缺 [ROUTE] 头 → route-gate 拒绝
+  const missing = await h.runtime.preExecute(
+    { name: 'subagent', arguments: { prompt: '没有 ROUTE 头' }, agent: { id: 'root-1' } },
+    next,
+  )
+  assert.equal(missing.kind, 'deny')
+
+  // ② 头合法但 model 声明与实际参数不符 → model-check 拒绝
+  const mismatch = await h.runtime.preExecute(
+    {
+      name: 'subagent',
+      arguments: {
+        prompt: '[ROUTE] 形态=subagent｜理由=模型核对｜写入范围=src/｜验收=npm test｜model=deepseek/v4',
+        provider: 'openai',
+        model: 'gpt-4o',
+      },
+    },
+    next,
+  )
+  assert.equal(mismatch.kind, 'deny')
+  assert.match(mismatch.reason, /routeModelCheck=enforce/)
+
+  // ③ 同 scope 第二个 owner → slice-conflict 拒绝
+  const slicePrompt = (owner) => [
+    '[ROUTE] 形态=parallel-slices｜理由=切片｜写入范围=src/x/｜验收=npm test',
+    '[SLICE-1] owner=' + owner + '｜scope=src/x/｜产出=out.txt｜验收=npm test',
+  ].join('\n')
+  const firstSlice = await h.runtime.preExecute(
+    { name: 'subagent', arguments: { prompt: slicePrompt('worker-a') }, agent: { id: 'root-1' } },
+    next,
+  )
+  assert.equal(firstSlice.kind, 'allow')
+  const conflict = await h.runtime.preExecute(
+    { name: 'subagent', arguments: { prompt: slicePrompt('worker-b') }, agent: { id: 'root-1' } },
+    next,
+  )
+  assert.equal(conflict.kind, 'deny')
+  assert.match(conflict.reason, /切片写入范围与已登记 owner 冲突/)
+
+  // ④ 子代理开始 / 结束：activeCount 与 subagentEnds / avgSubagentMs
+  h.runtime.onSubagentStart({ runId: 'run-1', id: 'child-1', parentSessionId: 'root-1' })
+  const active = await call(route, { url: api('/state') })
+  assert.equal(active.json.stats.activeCount, 1)
+  assert.equal(active.json.activeCount, 1, 'stats.activeCount 与顶层同源')
+
+  h.runtime.onSubagentEnd({
+    runId: 'run-1',
+    id: 'child-1',
+    parentSessionId: 'root-1',
+    stopReason: 'completed',
+  })
+  const after = await call(route, { url: api('/state') })
+  assert.equal(after.json.stats.dispatchCount, 4)
+  assert.deepEqual(after.json.stats.deniesByGate, {
+    'route-gate': 1,
+    'slice-conflict': 1,
+    'self-execution': 0,
+    'dispatch-cap': 0,
+    'model-check': 1,
+  })
+  assert.equal(after.json.stats.subagentEnds, 1)
+  assert.equal(after.json.stats.activeCount, 0)
+  assert.ok(Number.isInteger(after.json.stats.avgSubagentMs))
+  assert.ok(after.json.stats.avgSubagentMs >= 0)
+  // 纯内存：不新增落盘文件承载统计
+  assert.equal(h.runtime.readAudit().some((row) => row.event === 'stats'), false)
+})
+
+test('GET /state：dispatch-cap 拒绝计入分账，理由写明 active/limit', async (t) => {
+  const h = harness(t, { config: { maxActiveSubagents: 1, dispatchCapMode: 'enforce' } })
+  const route = prefixRoute(h.routes)
+  const next = async () => ({ kind: 'allow' })
+
+  // 先让运行期认识根会话（读调用免费放行）
+  await h.runtime.preExecute(
+    { name: 'read', arguments: { file_path: 'a.md' }, agent: { id: 'root-1' } },
+    next,
+  )
+  h.runtime.onSubagentStart({ runId: 'run-1', id: 'child-1', parentSessionId: 'root-1' })
+
+  const denied = await h.runtime.preExecute(
+    {
+      name: 'subagent',
+      arguments: { prompt: '[ROUTE] 形态=subagent｜理由=复核｜写入范围=src/｜验收=npm test' },
+      agent: { id: 'root-1' },
+    },
+    next,
+  )
+  assert.equal(denied.kind, 'deny')
+  assert.match(denied.reason, /活跃子代理已达上限 1/)
+  assert.match(denied.reason, /本会话活跃 1\/1/)
+
+  const { json } = await call(route, { url: api('/state') })
+  assert.equal(json.stats.deniesByGate['dispatch-cap'], 1)
+  assert.equal(json.stats.deniesByGate['route-gate'], 0)
 })
 
 test('auditCounts 随日志增长刷新（mtime+size 缓存会失效）', async (t) => {

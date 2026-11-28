@@ -24,7 +24,7 @@ Dispatching is not the end of your turn. When a subagent returns, integrate its 
 - Long-running local work / zero-cost batch → subagent_omp;
 - Multiple roles with an acceptance gate (implementation + review) or an explicit DAG → agent teams;
 - The same role already exists in this session and must continue → send_message to reuse it, do not create anew;
-- This session's live subagents are at the cap (maxActiveSubagents, default 8, the same value as the host's own cap) → do not create another one: reuse an existing subagent with send_message, or /leader close an idle one; under enforce the new start is rejected. /leader reset does not lift this gate.
+- This session's live subagents are at the effective cap (host settings when readable, otherwise maxActiveSubagents, default 8) → do not create another one: reuse an existing subagent with send_message, or /leader close an idle one; under enforce the new start is rejected. /leader reset does not lift this gate.
 - Two or more independently sliceable lines → parallel slices (controlled by parallelFirst, off by default).
 Team size 3–5, one role per person, write scopes must not overlap.
 
@@ -47,7 +47,7 @@ One line per slice: [SLICE-n] owner=…｜scope=path prefix｜output=…｜accep
 
 5. Group acceptance and watchdog
 - Above one group (default 5 slices), split into groups: one verifier per group, independent context, returns pass/fail plus evidence only, never edits the artifacts; worker self-reports are not accepted.
-- The plugin mirrors the host's live-subagent cap per root agent (maxActiveSubagents, default 8) and rejects a new start at that cap with a reuse/close hint before the host errors out; a group = workers + verifier + reserved slot. Beyond that, run in waves; do not fill the capacity at once.
+- The plugin gates new starts on the effective live-subagent cap per root agent (host settings when readable, otherwise maxActiveSubagents, default 8) and rejects at that cap with a reuse/close hint before the host errors out; a group = workers + verifier + reserved slot. Beyond that, run in waves; do not fill the capacity at once.
 - The watchdog only records and warns; it does not adjudicate. When it fires, decide yourself whether to start a one-off diagnostic subagent.
 
 6. Reuse and context discipline

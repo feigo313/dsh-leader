@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { apply, getSessionId, DISPATCH_TOOLS } from '../index.js'
+import { apply, createLeaderRuntime, getSessionId, DISPATCH_TOOLS } from '../index.js'
 
 /** 每个用例独立 $DSH_HOME，避免 audit/会话状态串档。 */
 function tempHome(t) {
@@ -743,3 +743,41 @@ test('未知子命令返回 error；close 无参数等于 close --idle', async (
   assert.equal(idle.kind, 'success')
   assert.match(idle.text, /已归档空闲子代理 0 个/)
 })
+
+test('selfExecReadRun=enforce：deny 理由带窗口余量（当前窗口 X/Y、距释放约 N 分钟）', async (t) => {
+  tempHome(t)
+  let now = 1_000_000
+  const runtime = createLeaderRuntime({
+    now: () => now,
+    config: { selfExecCheck: 'off', selfExecReadRun: 'enforce' },
+  })
+  t.after(() => runtime.dispose())
+
+  const next = async () => ({ kind: 'allow' })
+  const bash = (command) => ({ name: 'ops_bash', arguments: { command }, agent: { id: 'root-1' } })
+
+  assert.deepEqual(await runtime.preExecute(bash('npm test'), next), { kind: 'allow' })
+  now += 2 * 60_000 // 第二次在 2 分钟后
+  assert.deepEqual(await runtime.preExecute(bash('npm run lint'), next), { kind: 'allow' })
+
+  const denied = await runtime.preExecute(bash('npm run build'), next)
+  assert.equal(denied.kind, 'deny')
+  // 判定文案保持原样，追加窗口余量
+  assert.match(denied.reason, /10 分钟窗口内自己跑 ≥3 个 run 动作/)
+  assert.match(denied.reason, /当前窗口 2\/3 次已放行/)
+  assert.match(denied.reason, /距释放约 8 分钟/)
+  assert.equal(runtime.stats().deniesByGate['self-execution'], 1)
+  assert.equal(runtime.stats().deniedCount, 1)
+
+  // 被拒的调用不计数：重试余量不缩水
+  const retried = await runtime.preExecute(bash('npm run build'), next)
+  assert.equal(retried.kind, 'deny')
+  assert.match(retried.reason, /当前窗口 2\/3 次已放行/)
+  assert.match(retried.reason, /距释放约 8 分钟/)
+  assert.equal(runtime.selfExecStats('root-1').runInWindow, 2)
+
+  // 最早一次滑出窗口（2 + 8 = 10 分钟）后自动恢复
+  now += 8 * 60_000
+  assert.deepEqual(await runtime.preExecute(bash('npm run docs'), next), { kind: 'allow' })
+})
+

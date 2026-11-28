@@ -37,7 +37,7 @@ Channel 3 is a call-level soft deny. The tool stays visible and the arguments pa
 - **Injection.** Contract text is returned for the root session only. Sessions with `origin=subagent`, `delegationDepth>0`, or a `parentSession(Id)` get an empty string.
 - **Switch.** Follows the configured `enabled` by default. With a session id and writable session state, `/leader on|off` changes only that session; without one it falls back to a runtime global switch (not written to the cordis config, lost on restart) and reports `sessionScoped:false`.
 - **Dispatch gate.** Only the `prompt` argument of `subagent`, `subagent_fork`, and `subagent_omp` is parsed. `routeGate=audit` records a missing header and allows the call; `enforce` returns `deny` with a reason that points back to the dispatch contract; `off` does not parse.
-- **Dispatch cap.** Live direct subagents are counted per parent session — the same counter as `/leader status`. At `maxActiveSubagents` (default `8`, mirroring the host's own cap) a new start is refused with a reuse/close hint before the host errors out: `dispatchCapMode=enforce` (default) denies that one start, `audit` records `dispatch-cap` and allows it. `send_message` reuse is never gated, and the gate is independent of `routeGate`.
+- **Dispatch cap.** Live direct subagents are counted per parent session — the same counter as `/leader status`. At the effective cap (the host's `subagent.maxActiveSubagents` setting when readable, otherwise `maxActiveSubagents`, default `8`), a new start is refused with a reuse/close hint before the host errors out: `dispatchCapMode=enforce` (default) denies that one start, `audit` records `dispatch-cap` and allows it. `send_message` reuse is never gated, and the gate is independent of `routeGate`.
 - **Model and effort check.** `routeModelCheck=off` skips it. `audit` records any difference between the `model=` / `effort=` declared in `[ROUTE]` and the actual dispatch arguments (`provider` / `model` / `reasoning_effort`) in the `dispatch` event, then allows the call; `enforce` returns `deny` on a mismatch. An undeclared field is not an error. `model` accepts `provider/model` or a bare model name; `effort` comparison ignores case.
 - **Subagent default model and effort.** When `dispatchModel` or `dispatchEffort` is set (either one is enough), one line is appended to the contract naming the default and requiring every `[ROUTE]` to declare it; `dispatchModelRequired` (`off` / `audit` / `enforce`, default `off`) decides whether a missing or contradicted declaration is ignored, recorded or denied. Only declarations are checked: arguments are not rewritten and no tool is removed.
 - **Slice registry.** A per-session scope table. An output path has one owner at a time, decided from declarations. Public files (README, package.json, index.js, lock files) are single-owner by default. Under `enforce`, a later conflicting call is rejected as a whole; calls that were already dispatched are not revoked.
@@ -70,7 +70,7 @@ Host routes, loopback only, method allowlist, request body up to 64 KB, JSON err
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/dsh-leader/api/state` | Effective state and counters, including `globalOverride` and `auditCounts.auditWriteFailures` |
+| GET | `/dsh-leader/api/state` | Effective state and counters, including the dispatch cap (`effectiveMaxActiveSubagents`, `capSource`), `globalOverride` and `auditCounts.auditWriteFailures` |
 | GET | `/dsh-leader/api/models` | Official subagent allow-list (`models`, `source`, `enabled`, `selectionDisabled`, `defaultModel`, `note`, `degraded`) |
 | PATCH | `/dsh-leader/api/config` | Partial config write; returns `{ok, config, errors}` and allows partial success |
 | GET | `/dsh-leader/api/protocol` | Contract text in effect and its source (`override` or `default`) |
@@ -111,7 +111,7 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 | `selfExecRunWindowMinutes` | `10` | Positive number of minutes for the sliding run window |
 | `parallelFirst` | `false` | Normalized and exposed; the contract text is not interpolated from it, so nothing is wired to it yet |
 | `sliceGroupSize` | `5` | Slices per group (capacity math) |
-| `maxActiveSubagents` | `8` | Mirror of the host's live-subagent cap. At the cap, `dispatchCapMode` decides whether a new start is refused before the host errors |
+| `maxActiveSubagents` | `8` | Fallback cap, used only when the host's `subagent.maxActiveSubagents` setting cannot be read. At the cap, `dispatchCapMode` decides whether a new start is refused before the host errors |
 | `dispatchCapMode` | `enforce` | `audit` / `enforce`: `audit` records `dispatch-cap` and allows the start; `enforce` denies that new start |
 | `routeHeaderRequired` | `true` | The contract requires a `[ROUTE]` header on every dispatch; the gate always parses it, and this key does not change the decision |
 | `archiveOnComplete` | `true` | Archive a finished subagent after the reuse window with `stopActivity:false` (reversible) |

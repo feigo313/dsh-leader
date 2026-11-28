@@ -23,7 +23,7 @@ function tempHome(t) {
 }
 
 /** 最小 stub ctx；默认关掉 routeGate / 自执行两条线，只留派活上限这一道门。 */
-function harness(t, config = {}) {
+function harness(t, config = {}, extras = {}) {
   tempHome(t)
   const handlers = new Map()
   const commands = []
@@ -45,6 +45,9 @@ function harness(t, config = {}) {
   ctx.inject = (deps, callback) => {
     if (deps.every((dep) => ctx[dep] !== undefined && ctx[dep] !== null)) callback(ctx)
     return () => {}
+  }
+  if (extras.settings) {
+    ctx.get = (name) => (name === 'settings' ? extras.settings : undefined)
   }
   const runtime = apply(ctx, {
     routeGate: 'off',
@@ -219,5 +222,53 @@ test('/leader status 显示派活上限与当前模式', async (t) => {
     signal: new AbortController().signal,
   })
   assert.equal(result.kind, 'success')
-  assert.match(result.text, /派活上限：8（audit：只记账）/)
+  assert.match(result.text, /派活上限：8（audit：只记账；来源：配置文件）/)
+})
+
+test('宿主 settings 可读：生效上限用宿主值 4（优先于 config 8）', async (t) => {
+  const h = harness(t, {}, {
+    settings: { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 4 } }] },
+  })
+  assert.deepEqual(h.runtime.dispatchCapInfo(), { limit: 4, source: 'host-settings', configured: 8 })
+
+  for (let n = 1; n <= 4; n += 1) start(h, n)
+  const denied = await gate(h)
+  assert.equal(denied.decision.kind, 'deny')
+  assert.match(denied.decision.reason, /已达上限 4/)
+  assert.match(denied.decision.reason, /宿主设置/)
+  const row = h.runtime.readAudit().find((entry) => entry.event === 'dispatch-cap')
+  assert.equal(row.limit, 4)
+  assert.equal(row.capSource, 'host-settings')
+  assert.equal(row.configuredLimit, 8)
+})
+
+test('宿主值优先于 config 补丁：PATCH 到 2 也不改变生效上限', async (t) => {
+  const h = harness(t, {}, {
+    settings: { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 4 } }] },
+  })
+  assert.equal(h.runtime.patchConfig({ maxActiveSubagents: 2 }).ok, true)
+  assert.equal(h.runtime.dispatchCapInfo().limit, 4)
+  for (let n = 1; n <= 3; n += 1) start(h, n)
+  assert.equal((await gate(h)).decision.kind, 'allow')
+  start(h, 4)
+  assert.equal((await gate(h)).decision.kind, 'deny')
+})
+
+test('宿主 settings 读不到 / 非法：回退 config.maxActiveSubagents（默认 8）', async (t) => {
+  const cases = [
+    undefined,
+    { describe: () => { throw new Error('boom') } },
+    { describe: () => 'not-an-array' },
+    { describe: () => [{ ns: 'other', value: { maxActiveSubagents: 4 } }] },
+    { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 0 } }] },
+    { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: '4' } }] },
+    { describe: () => [{ ns: 'subagent', value: {} }] },
+  ]
+  for (const settings of cases) {
+    const h = harness(t, {}, { settings })
+    assert.equal(h.runtime.dispatchCapInfo().source, 'config')
+    assert.equal(h.runtime.dispatchCapInfo().limit, 8)
+    for (let n = 1; n <= 8; n += 1) start(h, n)
+    assert.equal((await gate(h)).decision.kind, 'deny')
+  }
 })

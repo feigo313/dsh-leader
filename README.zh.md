@@ -37,7 +37,7 @@
 - **注入**：只对根会话返回合同文本；`origin=subagent`、`delegationDepth>0`、有 `parentSession(Id)` 的会话一律返回空串。
 - **开关**：默认跟随配置 `enabled`。取得 session id 且会话状态可写时，`/leader on|off` 只改本会话；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 `sessionScoped:false`。
 - **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不解析。
-- **派活上限**：活跃直接子代理按发起派活的父会话分别计数——与 `/leader status` 同一口径。达到 `maxActiveSubagents`（默认 `8`，镜像宿主自身上限）时，新的派活先于宿主报错被拒，并给出复用 / 关闭的出路：`dispatchCapMode=enforce`（默认）拒这一次新建，`audit` 记一条 `dispatch-cap` 后放行。`send_message` 复用永不受限，这道门与 `routeGate` 无关。
+- **派活上限**：活跃直接子代理按发起派活的父会话分别计数——与 `/leader status` 同一口径。达到生效上限（能读到宿主 `subagent.maxActiveSubagents` 设置就用宿主值，否则用 `maxActiveSubagents`，默认 `8`）时，新的派活先于宿主报错被拒，并给出复用 / 关闭的出路：`dispatchCapMode=enforce`（默认）拒这一次新建，`audit` 记一条 `dispatch-cap` 后放行。`send_message` 复用永不受限，这道门与 `routeGate` 无关。
 - **模型 / effort 对账**：`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
 - **子代理默认模型 / 等级**：`dispatchModel` 或 `dispatchEffort` 任一非空时，合同末尾追加一行写明默认值，并要求每个 `[ROUTE]` 声明它；`dispatchModelRequired`（`off` / `audit` / `enforce`，默认 `off`）只决定缺失或矛盾的声明被忽略、记账还是拒绝。插件只核对声明——不改写参数、不摘工具。
 - **切片登记**：会话级 scope 表；同一产物路径只允许一个 owner（按声明判定）。公共文件（README / package.json / index.js / 锁文件）默认单 owner。`enforce` 下后到的冲突调用被整次拒绝，已派出的不撤销。
@@ -70,7 +70,7 @@
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| GET | `/dsh-leader/api/state` | 当前生效状态与计数（含 `globalOverride` 与 `auditCounts.auditWriteFailures`） |
+| GET | `/dsh-leader/api/state` | 当前生效状态与计数（含派活上限 `effectiveMaxActiveSubagents` / `capSource`、`globalOverride` 与 `auditCounts.auditWriteFailures`） |
 | GET | `/dsh-leader/api/models` | 官方子代理允许列表（`models`、`source`、`enabled`、`selectionDisabled`、`defaultModel`、`note`、`degraded`） |
 | PATCH | `/dsh-leader/api/config` | 部分配置写入；返回 `{ok, config, errors}`，允许部分生效 |
 | GET | `/dsh-leader/api/protocol` | 当前合同文本与来源（override / default） |
@@ -106,7 +106,7 @@
 | `selfExecRunWindowMinutes` | `10` | 正数：run 滑动窗口的分钟数 |
 | `parallelFirst` | `false` | 已归一与暴露；合同文本未按此插值，当前实现无行为接线 |
 | `sliceGroupSize` | `5` | 每组切片数（容量计算） |
-| `maxActiveSubagents` | `8` | 镜像宿主活跃子代理上限；达上限时由 `dispatchCapMode` 决定是否先于宿主拒绝新建 |
+| `maxActiveSubagents` | `8` | 宿主 `subagent.maxActiveSubagents` 读不到时的回退上限；达上限时由 `dispatchCapMode` 决定是否先于宿主拒绝新建 |
 | `dispatchCapMode` | `enforce` | `audit` / `enforce`：`audit` 记 `dispatch-cap` 后放行；`enforce` 拒这一次新建 |
 | `routeHeaderRequired` | `true` | 合同要求每次派活带 `[ROUTE]`；门禁始终解析，此键不改变判定 |
 | `archiveOnComplete` | `true` | 完成后按复用窗口自动归档，传 `stopActivity:false`（可逆） |

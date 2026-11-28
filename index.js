@@ -82,6 +82,46 @@ export const SELF_EXEC_READ_RUN_SWITCH_HINT = '可运行 /leader off，或改 $D
 /** 团队退役可观测点：AgentTeams 的移除成员工具（MCP 工具名，按包含匹配）。 */
 export const TEAM_RETIRE_TOOL = 'agent_teams_remove_member'
 
+/** 宿主 settings 里「活跃子代理上限」的命名空间与字段（D2 核实：ctx.get('settings').describe()）。 */
+export const HOST_CAP_NAMESPACE = 'subagent'
+export const HOST_CAP_FIELD = 'maxActiveSubagents'
+
+/**
+ * 从宿主 settings 服务读活跃子代理上限（D2）。
+ * 形状：describe() → [{ ns, value }]，取 ns==='subagent' 的 value.maxActiveSubagents。
+ * 读不到（无 ctx.get / 无 settings / describe 抛错 / 没有该 ns）或非法（非正整数）→ null。
+ * 纯读、永不抛。
+ */
+export function readHostSubagentCap(ctxLike) {
+  try {
+    if (!ctxLike || typeof ctxLike.get !== 'function') return null
+    let service = null
+    for (const strict of [true, false]) {
+      try {
+        service = ctxLike.get('settings', strict)
+        if (service) break
+      } catch {
+        // 单个取法失败不影响下一个取法
+      }
+    }
+    if (!service || typeof service.describe !== 'function') return null
+    const entries = service.describe()
+    if (!Array.isArray(entries)) return null
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+      if (entry.ns !== HOST_CAP_NAMESPACE) continue
+      const value = entry.value
+      const cap = value && typeof value === 'object' && !Array.isArray(value)
+        ? value[HOST_CAP_FIELD]
+        : null
+      return Number.isInteger(cap) && cap > 0 ? cap : null
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 const here = dirname(fileURLToPath(import.meta.url))
 export const defaultProtocolPath = join(here, 'protocol.default.md')
 
@@ -211,6 +251,28 @@ const MAX_TIMER_MS = 2_147_483_647
 /** F2：已归档 childId 的内存集合上限（只用于去重，超出淘汰最早记录）。 */
 const MAX_ARCHIVED_CHILDREN = 200
 
+/** run 滑窗镜像的会话数上限（与 lib/self-exec.js 的 maxSessions 默认值一致）。 */
+const MAX_RUN_WINDOW_SESSIONS = 200
+
+/**
+ * 拒绝分账的固定分类键（0.3.0 / D1，docs/STATS.md）：与 audit.jsonl 事件名一一对应。
+ * /state.stats.deniesByGate 恒给全五键（含 0），UI 不必判缺键。
+ */
+export const DENY_GATES = Object.freeze([
+  'route-gate',
+  'slice-conflict',
+  'self-execution',
+  'dispatch-cap',
+  'model-check',
+])
+
+/** 五键全 0 的拒绝分账（只增不改：形状固定）。 */
+function emptyDenyCounts() {
+  const counts = {}
+  for (const gate of DENY_GATES) counts[gate] = 0
+  return counts
+}
+
 function sessionKeyOf(sessionId) {
   return typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : DEFAULT_SESSION_KEY
 }
@@ -288,15 +350,31 @@ function selfExecMutationDenyReason(mutation) {
     + '本插件只做调用级软拒：不改写参数、不摘工具，也不冒充物理限制。'
 }
 
-function selfExecRunDenyReason(info) {
+/**
+ * run 线拒绝理由（D1）：原有判定文案不变，追加窗口余量——当前窗口已放行 X/Y 次，
+ * 以及距最早一次滑出窗口约 N 分钟（拿不到时刻时整句省略，不编造）。判定逻辑不变。
+ * @param {object} info selfExec.inspect() 的返回
+ * @param {{ inWindow?: number, releaseMs?: number|null }} [window] 窗口余量
+ */
+function selfExecRunDenyReason(info, window) {
   const run = info?.run ?? {}
   const tools = Array.isArray(run.tools) && run.tools.length > 0
     ? run.tools.join(' → ')
     : (info?.tool ?? '命令')
   const minutes = Math.round(((run.windowMs ?? 600000) / 60_000) * 10) / 10
   const threshold = run.threshold ?? 3
+  const inWindow = Number.isInteger(window?.inWindow)
+    ? window.inWindow
+    : Math.max(0, (run.countAfter ?? threshold) - 1)
+  const releaseMinutes = Number.isFinite(window?.releaseMs)
+    ? Math.max(1, Math.ceil(window.releaseMs / 60_000))
+    : null
+  const windowLine = '当前窗口 ' + inWindow + '/' + threshold + ' 次已放行'
+    + (releaseMinutes === null ? '' : '，距释放约 ' + releaseMinutes + ' 分钟')
+    + '。'
   return 'leader 驳回：主代理不得在 ' + minutes + ' 分钟窗口内自己跑 ≥' + threshold
     + ' 个 run 动作（本次第 ' + (run.countAfter ?? threshold) + ' 次：' + tools + '）。'
+    + windowLine
     + '读文件不计次；被拒的调用不计数，窗口过期自动恢复。'
     + '请先派子代理（[ROUTE] 头）再接活'
     + '（selfExecReadRun=enforce，合同 protocol.default.md 十一 / ' + ROUTE_CONTRACT_REF + '）；'
@@ -428,9 +506,19 @@ export function createLeaderRuntime(options = {}) {
     activeCount: 0,
     activeCountsByParent: new Map(),
     currentRootSessionId: null,
+    // D2：宿主 settings 读到的活跃子代理上限（启动/首次门禁各探一次，之后沿用缓存）。
+    hostCapValue: null,
+    hostCapAttempts: 0,
     runGeneration: 0,
     dispatchCount: 0,
     deniedCount: 0,
+    // 拒绝分账（D1）：与 audit 事件名一一对应；/state.stats.deniesByGate 固定五键。
+    deniesByGate: emptyDenyCounts(),
+    // 子代理结束记账（D1）：avgSubagentMs 的分子/分母；只统计本进程内真实结束。
+    subagentEnds: 0,
+    subagentMsTotal: 0,
+    // run 滑窗镜像（D1）：self-exec.js 窗口内放行时刻，只用于 deny 理由的「距释放」。
+    runHitsBySession: new Map(),
     degradedCount: 0,
     watchdogAlerts: 0,
     abnormalEnds: 0,
@@ -453,6 +541,32 @@ export function createLeaderRuntime(options = {}) {
     startupScan: null,
   }
 
+  /** D2：探一次宿主 settings 的上限；最多两次（启动 + 首次用到），失败就用 config 值。 */
+  function probeHostCap() {
+    if (Number.isInteger(state.hostCapValue) || state.hostCapAttempts >= 2) return
+    state.hostCapAttempts += 1
+    const host = readHostSubagentCap(options.ctx)
+    if (host !== null) state.hostCapValue = host
+  }
+
+  /**
+   * 生效的活跃子代理上限（D2）：
+   * 1. 宿主 settings 可读且合法 → 用宿主值，source='host-settings'；
+   * 2. 读不到 / 非法 → 回退 config.maxActiveSubagents（默认 8），source='config'。
+   * 只读两次（启动 + 首次用到）；之后沿用缓存，运行期改宿主设置要重启插件才生效。
+   */
+  function resolveDispatchCap() {
+    probeHostCap()
+    const configured = cfg().maxActiveSubagents
+    if (Number.isInteger(state.hostCapValue) && state.hostCapValue > 0) {
+      return { limit: state.hostCapValue, source: 'host-settings', configured }
+    }
+    const limit = Number.isInteger(configured) && configured > 0 ? configured : 8
+    return { limit, source: 'config', configured }
+  }
+
+  probeHostCap()
+
   function rememberRootSessionId(sessionId) {
     if (typeof sessionId === 'string' && sessionId.length > 0) state.currentRootSessionId = sessionId
   }
@@ -468,6 +582,48 @@ export function createLeaderRuntime(options = {}) {
     const next = Math.max(0, activeCountForParent(sessionId) + delta)
     if (next === 0) state.activeCountsByParent.delete(sessionId)
     else state.activeCountsByParent.set(sessionId, next)
+  }
+
+  /** 拒绝分账：deniedCount 仍是总数，deniesByGate 按门禁归类（键固定，未知键忽略）。 */
+  function noteDeny(gate) {
+    state.deniedCount += 1
+    if (Object.prototype.hasOwnProperty.call(state.deniesByGate, gate)) {
+      state.deniesByGate[gate] += 1
+    }
+  }
+
+  /** run 滑窗镜像剪枝：与 lib/self-exec.js 的 pruneRun 同口径（<= cutoff 滑出窗口）。 */
+  function pruneRunHits(sessionId, windowMs) {
+    const hits = state.runHitsBySession.get(sessionKeyOf(sessionId))
+    if (!hits) return []
+    const limit = Number.isFinite(windowMs) && windowMs > 0 ? windowMs : 0
+    const cutoff = clock() - limit
+    while (hits.length > 0 && hits[0] <= cutoff) hits.shift()
+    if (hits.length === 0) state.runHitsBySession.delete(sessionKeyOf(sessionId))
+    return hits
+  }
+
+  /** 记一次「run 放行」的时刻（被拒不记）：deny 理由用最早时刻算「距释放」。 */
+  function noteRunHit(sessionId, windowMs) {
+    const key = sessionKeyOf(sessionId)
+    const hits = pruneRunHits(sessionId, windowMs)
+    hits.push(clock())
+    // 镜像只服务 deny 理由：保留最近 64 条足够算最早时刻，也防长跑会话无界增长。
+    if (hits.length > 64) hits.splice(0, hits.length - 64)
+    state.runHitsBySession.set(key, hits)
+    // 会话数同样有界（FIFO 淘汰最早插入的会话，口径与 self-exec 跟踪器一致）。
+    while (state.runHitsBySession.size > MAX_RUN_WINDOW_SESSIONS) {
+      const oldest = state.runHitsBySession.keys().next()
+      if (oldest.done) break
+      state.runHitsBySession.delete(oldest.value)
+    }
+  }
+
+  /** 距窗口内最早一次放行滑出窗口的毫秒数；没有放行记录时返回 null（不编造）。 */
+  function runReleaseMs(sessionId, windowMs) {
+    const hits = pruneRunHits(sessionId, windowMs)
+    if (hits.length === 0) return null
+    return Math.max(0, hits[0] + windowMs - clock())
   }
 
   let initialRootSessionId = null
@@ -728,14 +884,17 @@ export function createLeaderRuntime(options = {}) {
     return Number.isInteger(last) && last > 0 ? last : null
   }
 
-  /** 容量/波次（PLAN §4.5）：只读展示，不占槽位、不拦派活。 */
-  function capacityPlan(sliceCount) {
+  /** 容量/波次（PLAN §4.5）：只读展示，不占槽位、不拦派活；maxActiveOverride 传生效上限（D2）。 */
+  function capacityPlan(sliceCount, maxActiveOverride) {
     try {
       const config = cfg()
+      const maxActive = Number.isInteger(maxActiveOverride) && maxActiveOverride > 0
+        ? maxActiveOverride
+        : config.maxActiveSubagents
       return planWaves({
         sliceCount,
         groupSize: config.sliceGroupSize,
-        maxActive: config.maxActiveSubagents,
+        maxActive,
         reserve: 2,
       })
     } catch (error) {
@@ -752,9 +911,11 @@ export function createLeaderRuntime(options = {}) {
 
   function renderStatus(sessionId, isRoot) {
     const json = statusOf(sessionId, isRoot)
-    const maxActive = cfg().maxActiveSubagents
+    const cap = resolveDispatchCap()
+    const maxActive = cap.limit
+    const capOrigin = cap.source === 'host-settings' ? '宿主设置' : '配置文件'
     const sliceCount = sessionSliceCount(sessionId)
-    const capacity = sliceCount === null ? null : capacityPlan(sliceCount)
+    const capacity = sliceCount === null ? null : capacityPlan(sliceCount, maxActive)
     const capacityLine = sliceCount === null
       ? '  容量：活跃 ' + json.activeCount + '/' + maxActive
         + '；切片数 -；每波 -（reserve 2）'
@@ -771,7 +932,8 @@ export function createLeaderRuntime(options = {}) {
         + '；sessionScoped=' + json.sessionScoped,
       '  注入文本：' + json.lines + ' 行；order=' + json.order,
       '  活跃子代理：' + json.activeCount,
-      '  派活上限：' + maxActive + '（' + (cfg().dispatchCapMode === 'audit' ? 'audit：只记账' : 'enforce：达上限拒新建') + '）',
+      '  派活上限：' + maxActive + '（' + (cfg().dispatchCapMode === 'audit' ? 'audit：只记账' : 'enforce：达上限拒新建')
+        + '；来源：' + capOrigin + '）',
       '  watchdog：告警 ' + state.watchdogAlerts + '；异常结束 ' + state.abnormalEnds,
       capacityLine,
       JSON.stringify(json),
@@ -1251,6 +1413,9 @@ export function createLeaderRuntime(options = {}) {
       state.activeCount = Math.max(0, state.activeCount - 1)
       changeParentActiveCount(parentSessionId, -1)
       if (abnormal) state.abnormalEnds += 1
+      // D1：只统计真实结束（无法归属的 end 在上面提前 return，重复 end 走 ignored 分支）。
+      state.subagentEnds += 1
+      if (Number.isFinite(durationMs)) state.subagentMsTotal += durationMs
       // endDispatch 使用 start 时保存的 run token，parent/child 身份由该 run 单独绑定。
       try {
         selfExec.endDispatch({ id: run.dispatchKey ?? runId, runId })
@@ -1566,7 +1731,7 @@ export function createLeaderRuntime(options = {}) {
 
       // ① 变更类路径触线优先拒绝（理由最具体，也是 Boss 要求的口径）。
       if (mutationMode === 'enforce' && mutationCrossed) {
-        state.deniedCount += 1
+        noteDeny('self-execution')
         record({
           event: SELF_EXEC_EVENT,
           kind: 'mutation',
@@ -1587,7 +1752,7 @@ export function createLeaderRuntime(options = {}) {
 
       // ② run 触线：只有 selfExecReadRun=enforce 才拒；与 selfExecCheck 互不影响。
       if (runMode === 'enforce' && runCrossed) {
-        state.deniedCount += 1
+        noteDeny('self-execution')
         record({
           event: SELF_EXEC_EVENT,
           kind: 'run',
@@ -1604,11 +1769,18 @@ export function createLeaderRuntime(options = {}) {
           recentTools: info.toolsAfter,
           dispatched,
         })
-        return { kind: 'deny', reason: selfExecRunDenyReason(info) }
+        return {
+          kind: 'deny',
+          reason: selfExecRunDenyReason(info, {
+            inWindow: info.run.inWindowBefore,
+            releaseMs: runReleaseMs(sessionId, info.run.windowMs),
+          }),
+        }
       }
 
       // ③ 放行并落账；分类互斥，所以同一调用只可能落一条线。
       selfExec.commit(sessionId, info)
+      if (info.classification === 'run') noteRunHit(sessionId, info.run?.windowMs ?? 0)
       if (mutationMode === 'audit' && mutationCrossed
         && info.mutation.distinctPathsAfter > selfExec.recordedPaths(sessionId)) {
         selfExec.markRecorded(sessionId, info.mutation.distinctPathsAfter)
@@ -1677,13 +1849,14 @@ export function createLeaderRuntime(options = {}) {
     try {
       if (typeof sessionId !== 'string' || sessionId.length === 0) return null
       const live = cfg()
-      const limit = live.maxActiveSubagents
+      const cap = resolveDispatchCap()
+      const limit = cap.limit
       if (!Number.isInteger(limit) || limit <= 0) return null
       const active = activeCountForParent(sessionId)
       if (active < limit) return null
       const mode = live.dispatchCapMode === 'audit' ? 'audit' : 'enforce'
       const denied = mode === 'enforce'
-      if (denied) state.deniedCount += 1
+      if (denied) noteDeny('dispatch-cap')
       record({
         event: 'dispatch-cap',
         gate: mode,
@@ -1693,9 +1866,11 @@ export function createLeaderRuntime(options = {}) {
         denied,
         active,
         limit,
+        capSource: cap.source,
+        configuredLimit: cap.configured,
         totalActive: state.activeCount,
       })
-      return denied ? { kind: 'deny', reason: dispatchCapDenyReason(active, limit) } : null
+      return denied ? { kind: 'deny', reason: dispatchCapDenyReason(active, limit, cap.source) } : null
     } catch (error) {
       degrade('dispatch-cap', error)
       return null
@@ -1703,10 +1878,14 @@ export function createLeaderRuntime(options = {}) {
   }
 
   /** 达上限的拒绝理由：给可执行出路，并点明 /leader reset 不放宽此门。 */
-  function dispatchCapDenyReason(active, limit) {
-    return '活跃子代理已达上限 ' + limit + '（本会话活跃 ' + active + '）：不再新建。'
+  function dispatchCapDenyReason(active, limit, source) {
+    // D1：写明 active/limit，便于一眼看出差多少（判定不变）；D2：写明上限来源。
+    const origin = source === 'host-settings' ? '宿主设置' : '配置文件'
+    return '活跃子代理已达上限 ' + limit + '（' + origin + '；本会话活跃 ' + active + '/' + limit + '）：不再新建。'
       + '请 send_message 复用已有子代理，或 /leader close 关闭空闲的再派；'
-      + '确需扩容改 $DSH_HOME/dsh-leader/config.json 的 maxActiveSubagents（或 PATCH /dsh-leader/api/config）。'
+      + (source === 'host-settings'
+        ? '上限取自宿主设置（settings 里 subagent.maxActiveSubagents），改宿主设置后重启插件生效。'
+        : '确需扩容改 $DSH_HOME/dsh-leader/config.json 的 maxActiveSubagents（或 PATCH /dsh-leader/api/config）。')
       + '/leader reset 不适用此门：它只重置会话开关，不释放名额、也不改上限。'
   }
 
@@ -1762,7 +1941,7 @@ export function createLeaderRuntime(options = {}) {
             errors: parsed.errors.slice(0, 8),
           })
           if (gate === 'enforce') {
-            state.deniedCount += 1
+            noteDeny('route-gate')
             return { kind: 'deny', reason: denyReason(parsed.errors) }
           }
         }
@@ -1773,7 +1952,7 @@ export function createLeaderRuntime(options = {}) {
         ]
         if (missing.length > 0) {
           const denied = defaultsMode === 'enforce'
-          if (denied) state.deniedCount += 1
+          if (denied) noteDeny('model-check')
           record({
             event: 'dispatch',
             gate,
@@ -1798,7 +1977,7 @@ export function createLeaderRuntime(options = {}) {
         ? null
         : reconcileRouteModel(parsed.route, args)
       if (modelCheck === 'enforce' && reconciliation.mismatches.length > 0) {
-        state.deniedCount += 1
+        noteDeny('model-check')
         record({
           event: 'dispatch',
           gate,
@@ -1823,7 +2002,7 @@ export function createLeaderRuntime(options = {}) {
           ...actualDispatchIssues(parsed.route, args, liveCfg, tool),
         ]
       if (defaultsMode === 'enforce' && defaultsIssues.length > 0) {
-        state.deniedCount += 1
+        noteDeny('model-check')
         record({
           event: 'dispatch',
           gate,
@@ -1891,7 +2070,7 @@ export function createLeaderRuntime(options = {}) {
       // enforce：先全量预检，任何一条冲突整次拒绝，不做半登记。
       const conflicts = findConflicts(declarations, sessionId)
       if (conflicts.length > 0) {
-        state.deniedCount += 1
+        noteDeny('slice-conflict')
         record({
           event: 'slice-conflict',
           gate: 'enforce',
@@ -1905,7 +2084,7 @@ export function createLeaderRuntime(options = {}) {
       const late = registerDeclarations(declarations, sessionId, turn)
         .flatMap((result) => result.conflicts ?? [])
       if (late.length > 0) {
-        state.deniedCount += 1
+        noteDeny('slice-conflict')
         record({
           event: 'slice-conflict',
           gate: 'enforce',
@@ -1997,11 +2176,13 @@ export function createLeaderRuntime(options = {}) {
             }
             registry.clearSession(sessionId)
             state.lastSliceCount.delete(sessionKeyOf(sessionId))
+            state.runHitsBySession.delete(sessionKeyOf(sessionId))
           } else {
             state.globalEnabled = cfg().enabled
             state.globalTouched = false
             registry.clearSession(DEFAULT_SESSION_KEY)
             state.lastSliceCount.delete(DEFAULT_SESSION_KEY)
+            state.runHitsBySession.delete(DEFAULT_SESSION_KEY)
           }
           return success('已重置 Leader 合同开关与切片登记（回到默认值 enabled=' + cfg().enabled + '）。')
         }
@@ -2047,6 +2228,12 @@ export function createLeaderRuntime(options = {}) {
       trackedRuns: state.runs.size,
       globalEnabled: state.globalEnabled,
       globalTouched: state.globalTouched,
+      // D1：/state.stats 的固定形状；纯内存，进程重启归零（docs/STATS.md）。
+      deniesByGate: { ...state.deniesByGate },
+      subagentEnds: state.subagentEnds,
+      avgSubagentMs: state.subagentEnds > 0
+        ? Math.round(state.subagentMsTotal / state.subagentEnds)
+        : null,
     }
   }
 
@@ -2367,6 +2554,7 @@ export function createLeaderRuntime(options = {}) {
     waitForStartupScan: () => state.startupScan
       ?? Promise.resolve({ archived: 0, failed: 0, unresolved: 0 }),
     capacity: capacityPlan,
+    dispatchCapInfo: () => resolveDispatchCap(),
     startWatchdog,
     setWorkspaceRegistry,
     getSessionId,
@@ -2463,6 +2651,9 @@ function createFallbackRuntime(config) {
       activeCount: 0,
       dispatchCount: 0,
       deniedCount: 0,
+      deniesByGate: emptyDenyCounts(),
+      subagentEnds: 0,
+      avgSubagentMs: null,
       degradedCount: 1,
       watchdogAlerts: 0,
       abnormalEnds: 0,

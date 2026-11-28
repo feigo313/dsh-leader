@@ -11,6 +11,12 @@ dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准
 - 派活上限门禁。活跃直接子代理按发起派活的父会话分别计数——与 `/leader status` 同一口径。达到 `maxActiveSubagents`（默认 `8`，镜像宿主自身上限）时，新的 `subagent` / `subagent_fork` / `subagent_omp` 派活在宿主报错之前先被拒，并给出复用 / 关闭的出路。`dispatchCapMode`（默认 `enforce`）决定行为：`enforce` 拒这一次新建，`audit` 记一条 `dispatch-cap` 后放行。`send_message` 复用永不受限，这道门也不依赖 `routeGate`。
 - 子代理默认模型与思考等级。`dispatchModel` 与 `dispatchEffort`（默认都是 `null`，即跟随主模型）为每次派活设定默认值；任一非空时，合同末尾追加一行写明默认值，并要求每个 `[ROUTE]` 声明它。`dispatchModelRequired`（`off` / `audit` / `enforce`，默认 `off`）只决定缺失或矛盾的声明是忽略、记账还是拒绝——不改写参数、不摘工具。
 - 设置页新增「子代理模型」卡片。模型选项来自官方「允许 Agent 为子智能体选择模型」设置，经 `GET /dsh-leader/api/models` 读取；允许列表为空、开关关闭或读不到时，模型行隐藏并提示去官方设置添加，不渲染死控件。思考等级提供 `low` / `medium` / `high` / `xhigh` / `none` 与「跟随主模型」。每次选择只写一个键（`dispatchModel` 或 `dispatchEffort`），走 `PATCH /config`；已配置但不在允许列表里的值仍会显示，避免下拉静默跳回默认。
+- `/state` 新增门禁与派活统计。`stats` 增加 `dispatchCount`（进入 `[ROUTE]` 判定链的派活调用次数，含 `route-gate` / `model-check` 被拒）、`deniesByGate`（固定五键：`route-gate`、`slice-conflict`、`self-execution`、`dispatch-cap`、`model-check`）、`subagentEnds` 与 `avgSubagentMs`（没有真实结束记录时为 `null`），与 `activeCount` 并列。全部为进程内内存计数：不回放 `audit.jsonl`，重启归零。
+- 拒绝理由补窗口余量。`selfExecReadRun` 拒绝时写明当前窗口已放行 `X/Y` 次；取得到最早一次放行时刻时，再写距释放约几分钟，判定逻辑不变。`dispatch-cap` 拒绝理由写明本会话 `active/limit` 与上限来源。
+- 自执行分类器快照测试。`test/self-exec.snapshot.test.mjs` 对 48 条样本分类，并与 golden 文件比对；golden 只锁 `classification` / `pathsCount` / `reasonKind` 三个字段，路径文本故意不入快照，漂移时打印 diff 表。分类覆盖下限保证样本被删不会让快照静默缩小。
+- `docs/DESIGN-ADAPTER.md`：列出 dsh-leader 与 DSH 宿主耦合的全部面（合同注入、派活工具名、分类表、两个工具钩子、子代理生命周期、团队事件与工具、归档服务、HTTP API），并写明升级改坏时该看什么症状。
+- `docs/PRECONDITION-SCOPE-RECONCILIATION.md`：记录 A 方案（拿宿主写入清单 / diff 对账声明的写域）为何不实施——DSH `0.2.2-rc.5` 没有这类 API——以及复活所需的前置条件。
+- `docs/STATS.md`：`/state.stats` 逐字段口径、五个拒绝键与进程内边界。
 
 ### Changed
 
@@ -20,11 +26,13 @@ dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准
 - 归档：自动计时器调用 `archiveSession` 时传 `stopActivity:false`，插件不再背着用户让宿主停活动；手动 `/leader close` 仍传 `stopActivity:true`。同一 child id 的并发归档复用同一次宿主调用。
 - `/leader status`、派活上限门禁与 `GET /state` 报的 `activeCount` 改为按父会话分别记账，每个会话只看到自己名下的活跃直接子代理（进程级总数只保留给审计台账）。
 - `runs.json` 台账写入每个带 session id 的已跟踪 run；原先固定截断 50 行的逻辑已移除，启动时的空闲扫描能看到完整的已跟踪集合。
+- 派活上限来源改为宿主优先。门禁优先读宿主 `subagent.maxActiveSubagents`（经 `ctx.get('settings').describe()`），只有服务缺失、读不到或不是正整数时才回退插件配置 `maxActiveSubagents`（默认 `8`）。`GET /dsh-leader/api/state` 以 `effectiveMaxActiveSubagents` 暴露生效值、以 `capSource` 标明来源（`host-settings` / `config`），拒绝理由同样写明来源。宿主值在启动与首次用到时各探一次，之后沿用进程内缓存，改宿主设置需重启插件。
 
 ### Fixed
 
 - 旧的在途自动归档不再能停掉或抹掉复用同一 child id 的新一轮 run：归档前按 child 拍代快照，只裁同一代的行，并在有新代时如实报 `superseded`，新 run 的记录与计时器保持不动。
 - 审计追加失败不再被吞掉，改为独立计数；`GET /dsh-leader/api/state` 以 `auditCounts.auditWriteFailures` 暴露该计数。
+- 运行期初始化改为 fail-open，不再无声消失。台账 `runs.json` 损坏时，初始化阶段可能在相关变量声明完成前抛错（TDZ）；加载期访问未就绪的 `ctx` 服务（如 `ctx.agent`）也会在初始化里抛错；两种情况原本都静默降级为空操作、不留原因。现在初始化全程兜底，插件改用降级运行期照常加载，并把错误与堆栈写入 `$DSH_HOME/dsh-leader/init-error.log`；该日志写失败也不阻断加载。
 
 ## 0.2.12 (2026-11-27)
 

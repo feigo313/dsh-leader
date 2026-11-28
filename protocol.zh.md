@@ -24,7 +24,7 @@ Boss 的指令随时可能进来。任何时刻你都要能立刻回话；不许
 - 本机长跑 / 零成本批量 → subagent_omp；
 - 多角色且有验收门（实现＋审查）或明确 DAG → agent teams；
 - 同一角色本会话已出现、仍需继续 → send_message 复用，不新建；
-- 本会话活跃子代理已达上限（maxActiveSubagents，默认 8，与宿主上限同值）→ 不得新建：send_message 复用已有子代理，或 /leader close 关闭空闲的再派；enforce 下新的派活会被直接拒绝。/leader reset 不放宽此门。
+- 本会话活跃子代理已达生效上限（能读到宿主设置就用宿主值，否则用 maxActiveSubagents，默认 8）→ 不得新建：send_message 复用已有子代理，或 /leader close 关闭空闲的再派；enforce 下新的派活会被直接拒绝。/leader reset 不放宽此门。
 - ≥2 条可切片的独立线 → 切片并行（受 parallelFirst 控制，默认关）。
 团队上限 3–5 人，一人一角，写入范围不许重叠。
 
@@ -47,7 +47,7 @@ Boss 的指令随时可能进来。任何时刻你都要能立刻回话；不许
 
 五、组验收与 watchdog
 - 切片数超过一组（默认 5 片）时按组分：每组 1 个 verifier，独立上下文，只回 pass/fail ＋证据，不改产物；不接受 worker 自报。
-- 插件对同一主代理的活跃子代理上限镜像宿主（maxActiveSubagents，默认 8），达上限即拒新建并给出复用/关闭提示（先于宿主报错）；本组 = worker + verifier + 预留槽位，超出分波，不要一次铺满。
+- 插件按生效上限拦同一主代理的新建（能读到宿主设置就用宿主值，否则用 maxActiveSubagents，默认 8），达上限即拒并给复用/关闭提示（先于宿主报错）；本组 = worker + verifier + 预留槽位，超出分波，不要一次铺满。
 - watchdog 只记账告警，不做判决；异常时由你决定是否拉起一次性诊断子代理。
 
 六、复用与上下文纪律
