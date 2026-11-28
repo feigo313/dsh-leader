@@ -4,7 +4,7 @@
 
 A plugin for DeepSeek Harness. It injects a leader contract into the root session's system prompt: the main agent plans, splits the work, dispatches subagents, and checks what comes back, while implementation work runs in those subagents. Subagents and nested sessions are not injected, so the contract never recurses.
 
-Outside the injection, the plugin provides two observability channels — event accounting and call-level dispatch auditing — plus a settings surface: a read-only status card with a manual refresh, a subagent-settings guide card, a local HTTP API, and a runtime config layer. It has no runtime dependencies and uses only Node built-ins. It is ESM and requires Node.js 22 or newer.
+Outside the injection, the plugin provides two observability channels — event accounting and call-level dispatch auditing — plus a plugin-detail settings surface: a subagent guide card, a gate strictness card, an archive card, a local HTTP API, and a runtime config layer. It has no runtime dependencies and uses only Node built-ins. It is ESM and requires Node.js 22 or newer.
 
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
@@ -59,10 +59,11 @@ The same `pre-execute` hook watches for the main agent doing implementation work
 
 ## Settings page and HTTP API
 
-The settings page registers under the host's `settings.section`, titled "Leader Contract / Leader 合同", and holds two cards. The page follows the DSH GUI locale.
+The settings surface registers under the host's `plugins.detail.section` only (there is no separate `settings.section` page), titled "Leader Contract / Leader 合同", and holds three cards. The surface follows the DSH GUI locale.
 
-- **Status card (read-only).** Reports what the plugin has taken over: contract injection (source, line count), self-execution gates (mutating calls, run-window calls), dispatch gates (route gate, model/effort check), and runtime counters (active subagents, audit events, version when the host exposes it). Its only control is a corner **Refresh** button: one more read-only `GET /state`, no polling, and a failed manual read keeps the previous numbers on screen.
-- **Subagent settings guide card (settings page only; the plugin detail page stays status-only).** One read-only card explains that subagent recursion depth, concurrency and allowed models are configured in DSH's official Subagent page, with an **Open plugin page** button that opens the Plugins panel. The plugin does not own a concurrency slider, a dispatch gate, or a default-model takeover; it only adds a parallel cost/quota reminder.
+- **Subagent guide card (first card on the plugin detail section).** One read-only card explains that subagent recursion depth, concurrency and allowed models are configured in DSH's official Subagent page, with an **Open plugin page** button: it opens the official Subagent page directly when the host's internal navigation is available, falls back to the Plugins panel otherwise, and hides itself when no navigation service is available. The plugin does not own a concurrency slider, a dispatch gate, or a default-model takeover; it only adds a parallel cost/quota reminder.
+- **Gate strictness card.** One knob controls all four gate keys (`routeGate` / `routeModelCheck` / `selfExecCheck` / `selfExecReadRun`), with loose / standard / strict tiers.
+- **Subagent archive card.** Toggles archive-on-complete and sets the reuse window in minutes.
 
 Host routes, loopback only, method allowlist, request body up to 64 KB, JSON errors throughout:
 
@@ -126,7 +127,7 @@ Note on precedence: `/leader on|off` without a session id writes a **runtime glo
 
 - `status`: a readable summary, then one machine-readable JSON line:
 
-        {"enabled":true,"source":"default","lines":83,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+        {"enabled":true,"source":"default","lines":78,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
   `source` is `override` (session override or runtime global override) or `default` (the configured value).
 - `show`: print the contract text currently in effect.

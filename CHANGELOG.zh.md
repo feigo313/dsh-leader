@@ -8,10 +8,11 @@ dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准
 
 ### 新增
 
-- 子代理设置引导卡（设置页首位）：一张只读卡说明子代理递归深度、并行数量与允许模型统一在 DSH 官方「子智能体」页配置，附加并行成本 / token 与套餐额度提醒；提供「打开插件页」按钮：宿主内部导航可用时一步直达官方子智能体页，否则回退打开 Plugins 面板。宿主没有导航服务时按钮自动隐藏，只保留文字指引。
+- 子代理设置引导卡（插件详情页首位）：一张只读卡说明子代理递归深度、并行数量与允许模型统一在 DSH 官方「子智能体」页配置，附加并行成本 / token 与套餐额度提醒；提供「打开插件页」按钮：宿主内部导航可用时一步直达官方子智能体页，否则回退打开 Plugins 面板。宿主没有导航服务时按钮自动隐藏，只保留文字指引。
 
 ### 变更
 
+- 设置面重构：移除只读状态卡及角标刷新按钮、移除 `settings.section` 注册与导航图标，仅保留 `plugins.detail.section`；新增门禁强度卡（四门禁一键统管）与子代理归档卡。此条取代 0.3.0 中关于状态卡 / 刷新 / 详情页保持只读状态的描述。
 - 删除插件侧并发滑杆（`concurrencyLimit`）、派活上限死门（`dispatchCapGate` / `dispatchCapMode`）、默认模型接管链（`dispatchModel` / `dispatchEffort` / `dispatchModelRequired`）以及孤儿键（`parallelFirst` / `sliceGroupSize` / `maxActiveSubagents`）；角色设定废止；切片编排正文保留。
 
 ### 保留
@@ -33,7 +34,7 @@ dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准
 
 - 自我执行门禁 v2.2。分类先处理直接派活与只读调用；其余按 `mutation` > v2.2 字面载荷派活 > `run` 排序。`run_code` / `code` / `python` / `node` 载荷里实际调用派活工具（`tools.subagent(...)`、`tools.agent_teams_*` 派活族、`tools.team_task_create`、`tools.ralph`）时整次调用归类 `dispatch`：不计数、不拦、不占 run 窗口。载荷同时写盘仍按 `mutation` 计；只出现在字符串或注释里的名字不算。这解决了「run 窗口满后反而无法派活」的死锁；该分类本身不授予豁免。
 - 收到 `selfExecRun` 或 `selfExecMutation` 拒绝后，合同改为要求立即真实派活，而不是重试同一调用、等窗口过期或 reset 门禁；若通过 `run_code` 派活，代码必须实际执行字面派活调用，不能只是提到它。
-- 设置页：只读状态卡加上角上的**刷新**按钮（再发一次只读 `GET /state`，失败静默、不轮询）；设置页第二张卡为指向官方子智能体页的引导卡，插件详情页保持只读状态。
+- 设置页：只读状态卡加上角上的**刷新**按钮（再发一次只读 `GET /state`，失败静默、不轮询）；设置页第二张卡为指向官方子智能体页的引导卡，插件详情页保持只读状态（0.4.0 已取代，见上方「变更」）。
 - 归档：自动计时器调用 `archiveSession` 时传 `stopActivity:false`，插件不再背着用户让宿主停活动；手动 `/leader close` 仍传 `stopActivity:true`。同一 child id 的并发归档复用同一次宿主调用。
 - `/leader status` 与 `GET /state` 报的 `activeCount` 改为按父会话分别记账，每个会话只看到自己名下的活跃直接子代理（进程级总数只保留给审计台账）。
 - `runs.json` 台账写入每个带 session id 的已跟踪 run；原先固定截断 50 行的逻辑已移除，启动时的空闲扫描能看到完整的已跟踪集合。
