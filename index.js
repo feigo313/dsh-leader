@@ -7,7 +7,7 @@
  * 3. tools/pre-execute 调用级审计/软拒：读 exec.arguments.prompt 并解析 [ROUTE] 头；
  *    不改写参数、不摘工具、不冒充物理限制（PLAN §4.3 / §7）。
  *    同一 hook 内还有「主代理自我执行检测」（docs/SELF-EXEC-DESIGN.md）：根会话未派活时
- *    累计两条线——变更路径（selfExecCheck，默认 enforce）与连续读/跑（selfExecReadRun，默认 audit）；
+ *    累计两条线——变更路径（selfExecCheck，默认 enforce）与连续读/跑（selfExecReadRun，默认 enforce）；
  *    两条线各有独立配置，audit 记账 / enforce 触线即拒。
  *    W1：模型声明了思考档位（宿主 llm.resolveModelInfo → reasoning.efforts）时，[ROUTE]/实际参数的
  *    effort 必须落在声明内；读不到声明就按未声明处理，绝不编造可选档位。

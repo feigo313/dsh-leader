@@ -4,6 +4,12 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.4.1 (2026-11-28)
+
+### Fixed
+
+- `[ROUTE]` / `[SLICE-n]` field names were language-locked to Chinese (`形态` / `理由` / `写入范围` / `产出` / `验收`) while the English contract (`protocol.default.md`) declares `form` / `reason` / `write-scope` / `output` / `acceptance`; dispatch headers written from the English contract were rejected as "missing fields". The parser now accepts both spellings and normalizes them to the same keys (`owner` / `scope` / `model` / `effort` are language-neutral and unchanged). Mixed-language headers pass, required-field checks stay strict, and duplicate declarations are still rejected. Patch release: 0.4.1.
+
 ## 0.4.0 (2026-11-28)
 
 ### Added

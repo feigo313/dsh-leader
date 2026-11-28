@@ -27,7 +27,7 @@ Dispatching is not the end of your turn. When a subagent returns, integrate its 
 
 3. Every dispatch must carry a [ROUTE] header
 First line of the subagent prompt, format (full-width or half-width separators both accepted):
-[ROUTE] form=subagent|fork|omp|parallel-slices｜reason=…｜write-scope=…｜acceptance=…｜model=…｜effort=…
+[ROUTE] form=subagent|fork|omp|teams|parallel-slices｜reason=…｜write-scope=…｜acceptance=…｜model=…｜effort=…
 - form/reason/write-scope/acceptance are required; model and effort optional.
 - model is provider/model or a bare model; effort is one of the target model's declared efforts (off|minimal|low|medium|high|xhigh|max|none when the host declares none).
 - A declared model/effort must match the actual dispatch parameters; the plugin reconciles it, records mismatches, and denies under enforce.

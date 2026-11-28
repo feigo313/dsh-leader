@@ -4,6 +4,12 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.4.1 (2026-11-28)
+
+### 修复
+
+- `[ROUTE]` / `[SLICE-n]` 字段名原先只认中文（`形态` / `理由` / `写入范围` / `产出` / `验收`），而英文合同 `protocol.default.md` 写的是 `form` / `reason` / `write-scope` / `output` / `acceptance`，照英文合同派活会被判「缺字段」。解析器现同时接受两种写法并归一到同一中文键（`owner` / `scope` / `model` / `effort` 中英一致，不动）；中英混用也能过门禁，必填校验不放宽，重复声明仍报错。补丁版本 0.4.1。
+
 ## 0.4.0 (2026-11-28)
 
 ### 新增

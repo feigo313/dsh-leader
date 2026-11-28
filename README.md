@@ -14,7 +14,7 @@ The injected text is a contract for how the main agent divides work. Its main po
 
 - **Role.** The main agent is the leader of this session: understand the goal, plan, slice the work, dispatch, audit, integrate, report. Implementation work goes to subagents by default; the leader edits only what cannot be split.
 - **When to delegate.** Any of: two or more files; three or more tool calls of research, verification, or debugging; independent branches that can run in parallel; more than 200 lines of code or heavy reading; more than one deliverable.
-- **The `[ROUTE]` header.** Every dispatch prompt opens with `[ROUTE] 形态=…｜理由=…｜写入范围=…｜验收=…`. The four field names are fixed Chinese words, because the gate parses them literally; the values are free text. `model=` and `effort=` are optional.
+- **The `[ROUTE]` header.** Every dispatch prompt opens with a `[ROUTE]` header. Field names may be Chinese or English — `form`/`reason`/`write-scope`/`output`/`acceptance` map to `形态`/`理由`/`写入范围`/`产出`/`验收` — the gate normalizes aliases before parsing them literally; values are free text. `model=` and `effort=` are optional.
 - **Slicing.** Parallel work is split into non-overlapping slices. One owner per output path; public files (README, package.json, entry files, lock files) are handled once; every slice carries its own acceptance criteria.
 - **Verification separation.** Whoever wrote the code does not sign it off. The host has no verifier role, so sign-off is one ordinary peer subagent whose prompt constrains it to read-only work and a pass/fail verdict plus evidence; the leader may also check the diff, the numbers, and the rollback path directly.
 - **Never idle.** A returned subagent is integrated and the remaining work is re-examined for further parallel slices; waiting with free capacity is a contract violation, not patience.
@@ -111,6 +111,7 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 | `archiveOnComplete` | `true` | Archive a finished subagent after the reuse window with `stopActivity:false` (reversible) |
 | `reuseWindowMinutes` | `15` | Only applies when `archiveOnComplete=true` |
 | `teamArchiveOnRetire` | `false` | Archive a retired team member (listens to `agent_teams_remove_member`; skips when no id resolves) |
+| `teamNotice` | `auto` | `auto` / `off`: when the host team switch is off or unreadable, `auto` appends one reminder line to the contract; `off` never probes or appends |
 | `watchdog.enabled` | `true` | Event listening (0 tokens) |
 | `watchdog.silentMinutes` | `10` | Silence threshold |
 | `auditLogMaxMB` | `5` | `audit.jsonl` rotation limit (current plus two archives) |
@@ -146,7 +147,7 @@ Both are cached by mtime+size. Edits apply on the next turn; no restart.
 
 ## Audit and state files
 
-- `$DSH_HOME/dsh-leader/audit.jsonl`: append-only JSONL, rotated by `auditLogMaxMB` (current plus two archives). Events: `dispatch`, `route-gate`, `slice-conflict`, `subagent-start`, `subagent-end`, `session-disposed`, `team-retire`, `archive`, `watchdog`, `degraded`, `self-execution`. Append failures are counted independently and exposed as `GET /state` → `auditCounts.auditWriteFailures`.
+- `$DSH_HOME/dsh-leader/audit.jsonl`: append-only JSONL, rotated by `auditLogMaxMB` (current plus two archives). Events: `dispatch`, `route-gate`, `slice-conflict`, `subagent-start`, `subagent-end`, `session-disposed`, `team-retire`, `team-unavailable`, `archive`, `watchdog`, `degraded`, `self-execution`. Append failures are counted independently and exposed as `GET /state` → `auditCounts.auditWriteFailures`.
 - `$DSH_HOME/dsh-leader/session-state.json`: per-session switches (atomic writes).
 - `$DSH_HOME/dsh-leader/runs.json`: tracked-subagent ledger for the startup idle sweep; every tracked run with a session id is written (no fixed row cap).
 

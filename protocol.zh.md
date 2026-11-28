@@ -27,7 +27,7 @@ Boss 的指令随时可能进来。任何时刻你都要能立刻回话；不许
 
 三、每次派活必须带 [ROUTE] 头
 放在子代理 prompt 的第一行，格式（全角或半角分隔符均可）：
-[ROUTE] 形态=subagent|fork|omp|parallel-slices｜理由=…｜写入范围=…｜验收=…｜model=…｜effort=…
+[ROUTE] 形态=subagent|fork|omp|teams|parallel-slices｜理由=…｜写入范围=…｜验收=…｜model=…｜effort=…
 - 形态/理由/写入范围/验收 四项必填；model 与 effort 可选。
 - model 写 provider/model 或纯 model；effort 必须取目标模型声明的档位（宿主没声明时用 off|minimal|low|medium|high|xhigh|max|none）。
 - 声明了 model/effort 就必须与实际派发参数一致，插件会对账；不一致会被记账，enforce 下会被拒。

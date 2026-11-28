@@ -112,7 +112,7 @@
 ### 6. 审计（PLAN §4.8）
 
 - <code>$DSH_HOME/dsh-leader/audit.jsonl</code>：append-only JSONL，自动补 ts，按 <code>auditLogMaxMB</code> 轮转（当前 + 2 份归档）。
-- 事件：<code>dispatch</code>、<code>route-gate</code>、<code>slice-conflict</code>、<code>subagent-start</code>、<code>subagent-end</code>、<code>session-disposed</code>、<code>team-retire</code>、<code>archive</code>、<code>watchdog</code>、<code>degraded</code>、<code>self-execution</code>。审计追加失败独立计数，经 <code>GET /state</code> 的 <code>auditCounts.auditWriteFailures</code> 暴露。
+- 事件：<code>dispatch</code>、<code>route-gate</code>、<code>slice-conflict</code>、<code>subagent-start</code>、<code>subagent-end</code>、<code>session-disposed</code>、<code>team-retire</code>、<code>team-unavailable</code>、<code>archive</code>、<code>watchdog</code>、<code>degraded</code>、<code>self-execution</code>。审计追加失败独立计数，经 <code>GET /state</code> 的 <code>auditCounts.auditWriteFailures</code> 暴露。
 - 所有失败路径统一 <code>event:"degraded"</code>（<code>where</code> / <code>message</code> / 上下文）；审计自身失败只计数，绝不抛。
 
 ### 7. 验收口径（PLAN §6）

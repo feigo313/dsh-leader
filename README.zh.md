@@ -14,7 +14,7 @@
 
 - **角色**：本会话主代理是 leader——理解目标、定计划、切片、派活、审计、整合、汇报；实现类工作默认交给子代理，只有切不开的部分才自己动手。
 - **什么时候必须派**：要改 ≥2 个文件；需要 ≥3 次工具调用的调研、验证或排障；有可并行的独立分支；预计产出 >200 行代码或要大量读取；交付物 >1 个。
-- **`[ROUTE]` 头**：每次派活的 prompt 第一行是 `[ROUTE] 形态=…｜理由=…｜写入范围=…｜验收=…`。四个字段名是固定的中文词（门禁按字面解析），值可自由书写；`model=` 与 `effort=` 可选。
+- **`[ROUTE]` 头**：每次派活的 prompt 第一行是 `[ROUTE]` 头。字段名中文或英文均可——`form`/`reason`/`write-scope`/`output`/`acceptance` 对应 `形态`/`理由`/`写入范围`/`产出`/`验收`——门禁先归一别名再按字面解析，值可自由书写；`model=` 与 `effort=` 可选。
 - **切片**：并行只切互不相交的片。同一产物路径只允许一个 owner；公共文件（README、package.json、入口文件、锁文件）单点处理；每片自带验收。
 - **验收分离**：写代码的不给自己签字。宿主没有 verifier 角色，验收就是一个普通平级 worker 子代理，仅用 prompt 约束它只读并返回 pass/fail＋证据；leader 也可亲自核对 diff、数字与回滚路径。
 - **不许干等**：子代理回报后立刻整合，并重新看剩余工作还有没有能并行切的片；有容量还空转算违约。
@@ -106,6 +106,7 @@
 | `archiveOnComplete` | `true` | 完成后按复用窗口自动归档，传 `stopActivity:false`（可逆） |
 | `reuseWindowMinutes` | `15` | 仅 `archiveOnComplete=true` 时生效 |
 | `teamArchiveOnRetire` | `false` | 团队退役后归档（监听 `agent_teams_remove_member`；id 解析不到则跳过） |
+| `teamNotice` | `auto` | `auto` / `off`：宿主团队开关关闭或读不到时，`auto` 在合同后追加一行提醒；`off` 不探测、不追加 |
 | `watchdog.enabled` | `true` | 事件监听（0 token） |
 | `watchdog.silentMinutes` | `10` | 静默阈值 |
 | `auditLogMaxMB` | `5` | `audit.jsonl` 轮转上限（当前 + 2 份归档） |
@@ -141,7 +142,7 @@
 
 ## 审计与状态文件
 
-- `$DSH_HOME/dsh-leader/audit.jsonl`：append-only JSONL，按 `auditLogMaxMB` 轮转（当前 + 2 份归档）。事件：`dispatch`、`route-gate`、`slice-conflict`、`subagent-start`、`subagent-end`、`session-disposed`、`team-retire`、`archive`、`watchdog`、`degraded`、`self-execution`。追加失败独立计数，经 `GET /state` 的 `auditCounts.auditWriteFailures` 暴露。
+- `$DSH_HOME/dsh-leader/audit.jsonl`：append-only JSONL，按 `auditLogMaxMB` 轮转（当前 + 2 份归档）。事件：`dispatch`、`route-gate`、`slice-conflict`、`subagent-start`、`subagent-end`、`session-disposed`、`team-retire`、`team-unavailable`、`archive`、`watchdog`、`degraded`、`self-execution`。追加失败独立计数，经 `GET /state` 的 `auditCounts.auditWriteFailures` 暴露。
 - `$DSH_HOME/dsh-leader/session-state.json`：会话级开关（原子写）。
 - `$DSH_HOME/dsh-leader/runs.json`：已跟踪子代理台账，供启动时空闲扫描使用；每个带 session id 的已跟踪 run 都会写入（不再固定截断行数）。
 
