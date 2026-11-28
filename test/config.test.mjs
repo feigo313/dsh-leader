@@ -22,6 +22,7 @@ test('默认值与 PLAN §4.1 表格一致', () => {
     reuseWindowMinutes: 15,
     teamArchiveOnRetire: false,
     teamNotice: 'auto',
+    showInputToggle: true,
     watchdog: { enabled: true, silentMinutes: 10 },
     auditLogMaxMB: 5,
   })
@@ -59,6 +60,7 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     reuseWindowMinutes: 0,
     teamArchiveOnRetire: true,
     teamNotice: 'auto',
+    showInputToggle: true,
     watchdog: { enabled: false, silentMinutes: 0 },
     auditLogMaxMB: 0.25,
   })
@@ -168,6 +170,17 @@ test('未知键保留不报错', () => {
   assert.equal(cfg.futureFlag, 42)
   assert.deepEqual(cfg.nestedUnknown, { a: 1 })
   assert.equal(cfg.routeGate, 'audit')
+})
+
+test('showInputToggle：布尔项只认真布尔，默认 true，与 enabled 互不影响', () => {
+  assert.equal(normalizeConfig({}).showInputToggle, true)
+  assert.equal(normalizeConfig({ showInputToggle: false }).showInputToggle, false)
+  for (const bad of ['false', 0, 1, null, {}, []]) {
+    assert.equal(normalizeConfig({ showInputToggle: bad }).showInputToggle, true, String(bad))
+  }
+  const cfg = normalizeConfig({ showInputToggle: false, enabled: false })
+  assert.equal(cfg.showInputToggle, false)
+  assert.equal(cfg.enabled, false, '可见性开关不改插件启停')
 })
 
 test('非法入参（null/数组/字符串）返回默认配置', () => {

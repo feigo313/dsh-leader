@@ -110,6 +110,7 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 | `routeHeaderRequired` | `true` | The contract requires a `[ROUTE]` header on every dispatch; the gate always parses it, and this key does not change the decision |
 | `archiveOnComplete` | `true` | Archive a finished subagent after the reuse window with `stopActivity:false` (reversible) |
 | `reuseWindowMinutes` | `15` | Only applies when `archiveOnComplete=true` |
+| `showInputToggle` | `true` | Whether the input-bar robot button is rendered (UI visibility only — it does not enable/disable the plugin; clicking that button still toggles per-session orchestration via `POST /api/session`) |
 | `teamArchiveOnRetire` | `false` | Archive a retired team member (listens to `agent_teams_remove_member`; skips when no id resolves) |
 | `teamNotice` | `auto` | `auto` / `off`: when the host team switch is off or unreadable, `auto` appends one reminder line to the contract; `off` never probes or appends |
 | `watchdog.enabled` | `true` | Event listening (0 tokens) |

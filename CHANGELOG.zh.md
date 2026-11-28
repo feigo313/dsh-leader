@@ -4,6 +4,13 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.4.2 (2026-11-28)
+
+### 新增
+
+- 设置页新增「输入栏开关显示」卡片与 `showInputToggle` 开关（PATCH `/dsh-leader/api/config`，默认 `true`）。它只控制注入到 `conversation.input.left` 的机器人按钮是否渲染，**不**控制插件启停；点击该按钮仍通过 `POST /api/session` 切换会话级插件启停。
+- 输入栏机器人图标由 14×14 放大到 18×18，按钮由 26×26 放大到 28×28；`0 0 16 16` viewBox 不变，图标按比例放大。
+
 ## 0.4.1 (2026-11-28)
 
 ### 修复

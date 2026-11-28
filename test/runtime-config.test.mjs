@@ -338,6 +338,21 @@ test('get() 返回全新对象，改它不污染下一次读取', (t) => {
   assert.equal(second.order, DEFAULT_CONFIG.order)
 })
 
+test('patch：showInputToggle 只写可见性键，不影响 enabled', (t) => {
+  const file = tempConfigFile(t)
+  const store = createRuntimeConfig({ baseConfig: { enabled: true }, filePath: file })
+  const result = store.patch({ showInputToggle: false })
+  assert.equal(result.ok, true)
+  assert.equal(result.config.showInputToggle, false)
+  assert.equal(result.config.enabled, true, '可见性开关不改插件启停')
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).config, { showInputToggle: false })
+  const bad = store.patch({ showInputToggle: 'no' })
+  assert.equal(bad.ok, false)
+  assert.ok(bad.errors.some((message) => message.includes('showInputToggle')))
+  assert.equal(store.get().showInputToggle, false, '非法值不落盘')
+  assert.equal(store.unset(['showInputToggle']).config.showInputToggle, DEFAULT_CONFIG.showInputToggle)
+})
+
 test('runtimeConfigPath 跟随 DSH_HOME', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-leader-home-'))
   const previous = process.env.DSH_HOME

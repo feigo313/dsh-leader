@@ -156,6 +156,7 @@ test('GET /state：默认状态是完整可断言对象', async (t) => {
   assert.equal(json.routeGate, 'audit')
   assert.equal(json.routeModelCheck, 'audit')
   assert.equal(json.archiveOnComplete, true)
+  assert.equal(json.showInputToggle, true)
   assert.equal(json.reuseWindowMinutes, 15)
   assert.deepEqual(json.watchdog, { enabled: true, silentMinutes: 10 })
   assert.equal(json.auditLogMaxMB, 5)
@@ -717,6 +718,25 @@ test('pre-execute 读实时 routeGate：audit → enforce → off', async (t) =>
   await call(route, { method: 'PATCH', url: api('/config'), body: { routeGate: 'off' } })
   assert.equal((await h.runtime.preExecute(exec, next)).kind, 'allow')
   assert.equal(allowed, allowedBefore + 1)
+})
+
+test('PATCH /config showInputToggle：只改输入栏按钮可见性，不改插件启停或会话状态', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const before = await call(route, { url: api('/session?sessionId=s-1') })
+  const patched = await call(route, { method: 'PATCH', url: api('/config'), body: { showInputToggle: false } })
+  assert.equal(patched.status, 200)
+  assert.equal(patched.json.ok, true)
+  assert.equal(patched.json.config.showInputToggle, false)
+  assert.equal(patched.json.config.enabled, true, 'plugin enabled unchanged')
+  const state = await call(route, { url: api('/state') })
+  assert.equal(state.json.showInputToggle, false)
+  assert.equal(state.json.enabled, true)
+  const after = await call(route, { url: api('/session?sessionId=s-1') })
+  assert.deepEqual(after.json, before.json, 'session orchestration untouched by visibility PATCH')
+  const bad = await call(route, { method: 'PATCH', url: api('/config'), body: { showInputToggle: 'no' } })
+  assert.equal(bad.status, 400)
+  assert.ok(bad.json.errors.some((message) => message.includes('showInputToggle')))
 })
 
 test('真实 HTTP 冒烟：200/404/400 与 64KB 上限（loopback 全链路）', async (t) => {

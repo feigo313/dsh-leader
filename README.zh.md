@@ -105,6 +105,7 @@
 | `routeHeaderRequired` | `true` | 合同要求每次派活带 `[ROUTE]`；门禁始终解析，此键不改变判定 |
 | `archiveOnComplete` | `true` | 完成后按复用窗口自动归档，传 `stopActivity:false`（可逆） |
 | `reuseWindowMinutes` | `15` | 仅 `archiveOnComplete=true` 时生效 |
+| `showInputToggle` | `true` | 是否渲染输入栏机器人按钮（仅 UI 可见性，不控制插件启停；点击该按钮仍通过 `POST /api/session` 切换会话级编排） |
 | `teamArchiveOnRetire` | `false` | 团队退役后归档（监听 `agent_teams_remove_member`；id 解析不到则跳过） |
 | `teamNotice` | `auto` | `auto` / `off`：宿主团队开关关闭或读不到时，`auto` 在合同后追加一行提醒；`off` 不探测、不追加 |
 | `watchdog.enabled` | `true` | 事件监听（0 token） |

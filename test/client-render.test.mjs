@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { DEFAULT_CONFIG } from "../lib/config.js"
 
 const CLIENT = fileURLToPath(new URL("../client.js", import.meta.url))
 
@@ -19,6 +20,7 @@ const STATE = {
   dispatchModel: null,
   dispatchEffort: null,
   archiveOnComplete: true,
+  showInputToggle: true,
   reuseWindowMinutes: 15,
   activeCount: 2,
   auditCounts: { entries: 7 },
@@ -199,6 +201,7 @@ function loadClient(document, locale = "en", pluginNavigation, navigation) {
     throw new Error("unexpected require: " + name)
   })
   const slots = {}
+  const metas = {}
   module.apply({
     locale: {
       getSnapshot: () => ({ active: locale, locales: ["en", locale], revision: 1 }),
@@ -208,6 +211,7 @@ function loadClient(document, locale = "en", pluginNavigation, navigation) {
       inject: (name, callback) => {
         const registered = callback()
         slots[name] = registered.component
+        metas[name] = registered.meta
       },
       register: (meta, component) => ({ meta, component }),
       entries: (name) => (navigation && typeof navigation.entries === "function" ? navigation.entries(name) : []),
@@ -215,7 +219,7 @@ function loadClient(document, locale = "en", pluginNavigation, navigation) {
     pluginNavigation: pluginNavigation,
     layout: navigation ? navigation.layout : undefined,
   })
-  return { runtime, slots, injected: document.injected }
+  return { runtime, slots, metas, injected: document.injected }
 }
 
 function setupClient(t, options = {}) {
@@ -245,6 +249,7 @@ function serveApi(t, options = {}) {
   const configQueue = []
   const resetQueue = []
   const gates = []
+  let sessionValue = "session" in options ? options.session : { enabled: true, overridden: false }
   let stateValue = "state" in options ? options.state : STATE
   const modelsValue = "models" in options ? options.models : MODELS
   const answer = (value) => {
@@ -271,6 +276,14 @@ function serveApi(t, options = {}) {
       const next = configQueue.length > 0 ? configQueue.shift() : { ok: true, config: {}, errors: [] }
       return answer(next)
     }
+    if (target.indexOf("/session") !== -1) {
+      if (target.endsWith("/session") && init && init.method === "POST") {
+        const body = JSON.parse(init.body || "{}")
+        const next = "sessionPost" in options ? options.sessionPost : { ok: true, sessionId: body.sessionId, enabled: body.enabled, overridden: true }
+        return answer(typeof next === "function" ? next(body) : next)
+      }
+      return answer(sessionValue)
+    }
     if (gates.length > 0) await gates.shift().promise
     if (stateQueue.length > 0) stateValue = stateQueue.shift()
     return answer(stateValue)
@@ -287,6 +300,9 @@ function serveApi(t, options = {}) {
       gates.push(gate)
       return () => gate.release()
     },
+    sessionCalls: () => calls.filter((call) => call.url.indexOf("/session") !== -1),
+    postSessionCalls: () => calls.filter((call) => call.url.endsWith("/session") && call.init && call.init.method === "POST"),
+    enqueueSession: (value) => { sessionValue = value },
     stateCalls: () => calls.filter((call) => call.url.endsWith("/state")),
     modelCalls: () => calls.filter((call) => call.url.endsWith("/models")),
     configCalls: () => calls.filter((call) => call.url.endsWith("/config")),
@@ -349,6 +365,8 @@ const tierLabelOf = (card, tier) => oneAttr(card, "data-dsh-leader-tier", tier)
 const radioOf = (label) => findAll(label, (node) => node.type === "input" && node.props.type === "radio")[0]
 const switchInputOf = (card) => findAll(oneAttr(card, "data-dsh-leader-archive", "switch"), (node) => node.type === "input")[0]
 const windowInputOf = (card) => oneAttr(card, "data-dsh-leader-window", "input")
+const uiSwitchOf = (card) => findAll(oneAttr(card, "data-dsh-leader-ui", "switch"), (node) => node.type === "input")[0]
+const titleRowOf = (card, scope) => oneAttr(card, "data-dsh-leader-" + scope, "title-row")
 
 const DETAIL_PROPS = { subject: { kind: "item", id: "dsh-leader" } }
 
@@ -358,12 +376,12 @@ async function mount(t, options = {}) {
   const client = setupClient(t, { locale: options.locale, pluginNavigation: options.pluginNavigation, navigation: options.navigation })
   const render = () => client.runtime.render(client.slots["plugins.detail.section"], DETAIL_PROPS)
   const tree = await render()
-  return { server, runtime: client.runtime, slots: client.slots, injected: client.injected, tree, render }
+  return { server, runtime: client.runtime, slots: client.slots, metas: client.metas, injected: client.injected, tree, render }
 }
 
 /* —— 页面注册与卡片顺序 —— */
 
-test("插件详情页：只注册 plugins.detail.section，引导卡 + 两张配置卡按顺序", async (t) => {
+test("插件详情页：只注册 plugins.detail.section，引导卡 + 三张配置卡按顺序", async (t) => {
   const mounted = await mount(t)
   assert.equal(mounted.slots["settings.section"], undefined, "the settings section is gone")
   assert.equal(mounted.slots["settings.section.icon"], undefined, "no settings nav icon is registered")
@@ -375,7 +393,7 @@ test("插件详情页：只注册 plugins.detail.section，引导卡 + 两张配
   assert.equal(page.props["data-dsh-leader-settings"], "settings", "scoped style hook sits on the page")
   assert.deepEqual(
     cardsOf(tree).map((card) => card.props["data-dsh-leader-card"]),
-    ["guide", "governance", "archive"],
+    ["guide", "ui", "governance", "archive"],
   )
   assert.equal(attrCount(tree, "data-dsh-leader-card", "concurrency"), 0, "concurrency slider card is gone")
   assert.equal(attrCount(tree, "data-dsh-leader-card", "model"), 0, "model dropdown card is gone")
@@ -625,6 +643,8 @@ test("卡2：四键不是任何预设 → 不选中，并提示自定义组合",
 test("卡3：开关开、窗口可用，说明带当前分钟数", async (t) => {
   const mounted = await mount(t)
   const card = cardOf(mounted.tree, "archive")
+  assert.equal(findAll(titleRowOf(card, "archive"), (node) => node.props && node.props["data-dsh-leader-archive"] === "switch").length, 1, "archive switch sits in the title row")
+  assert.equal(attrCount(card, "data-dsh-leader-row", "archive"), 0, "no separate control row in the body")
   const desc = oneAttr(card, "data-dsh-leader-archive-desc", "desc")
   assert.match(textOf(desc), /Keeps completed subagents for 15 min/)
   const toggle = switchInputOf(card)
@@ -728,6 +748,40 @@ test("卡3：回车提交窗口，两个键各写各的", async (t) => {
 
 /* —— 卡 4：并发 —— */
 
+test("默认态：showInputToggle 出厂默认与 UI 开关均为开", async (t) => {
+  assert.equal(DEFAULT_CONFIG.showInputToggle, true, "factory default is visible")
+  const mounted = await mount(t)
+  const card = cardOf(mounted.tree, "ui")
+  assert.equal(uiSwitchOf(card).props.checked, true)
+  assert.equal(uiSwitchOf(card).props.disabled, false)
+})
+
+test("卡4：显示输入栏开关默认开，关闭只写 showInputToggle 一个键", async (t) => {
+  const mounted = await mount(t)
+  let tree = await mounted.render()
+  const card = cardOf(tree, "ui")
+  assert.match(textOf(card), /Only controls whether the robot button in the input bar is shown/)
+  assert.match(textOf(card), /clicking that button still toggles the plugin/)
+  assert.equal(uiSwitchOf(card).props.checked, true)
+  assert.equal(findAll(titleRowOf(card, "ui"), (node) => node.props && node.props["data-dsh-leader-ui"] === "switch").length, 1, "ui switch sits in the title row")
+  assert.equal(attrCount(card, "data-dsh-leader-row", "ui"), 0, "no separate control row in the body")
+  assert.equal(attrCount(card, "data-dsh-leader-rule", "ui"), 0, "no decorative divider under the ui switch")
+  assert.equal(findAll(card, (node) => node.type === "span" && node.props.style && node.props.style.height === 20).length, 0, "no decorative tag bar after the switch")
+
+  mounted.server.enqueueConfig({ ok: true, config: { showInputToggle: false }, errors: [] })
+  await uiSwitchOf(card).props.onChange()
+  await flush()
+  tree = await mounted.render()
+
+  const calls = mounted.server.configCalls()
+  assert.equal(calls.length, 1)
+  assert.deepEqual(JSON.parse(calls[0].init.body), { showInputToggle: false })
+  assert.equal(mounted.server.postSessionCalls().length, 0, "visibility setting never writes /session")
+  const again = cardOf(tree, "ui")
+  assert.equal(uiSwitchOf(again).props.checked, false)
+  assert.equal(findAll(again, (node) => node.type === "span" && node.props.style && node.props.style.height === 20).length, 0, "still no tag bar after the write")
+})
+
 /* —— 写失败、刷新、样式、双语 —— */
 
 test("治理写失败：只出错误行，徽标不回退", async (t) => {
@@ -770,12 +824,13 @@ test("无定时器：页面不轮询", async (t) => {
   assert.deepEqual(timers.scheduled(), [])
 })
 
-test("中文 locale：引导卡、门禁、归档全部中文", async (t) => {
+test("中文 locale：引导卡、门禁、归档、输入栏显示卡全部中文", async (t) => {
   const mounted = await mount(t, { locale: "zh-CN" })
   const tree = mounted.tree
   const guide = cardOf(tree, "guide")
   const gov = cardOf(tree, "governance")
   const archive = cardOf(tree, "archive")
+  const ui = cardOf(tree, "ui")
 
   assert.match(textOf(guide), /子智能体设置/)
   assert.match(textOf(oneAttr(guide, "data-dsh-leader-guide", "desc")), /子代理递归深度、并行数量、子代理模型都在 DSH 官方「子智能体」页设置；设置一次，全工作区生效。/)
@@ -786,7 +841,10 @@ test("中文 locale：引导卡、门禁、归档全部中文", async (t) => {
   assert.match(textOf(archive), /子代理归档/)
   assert.match(textOf(oneAttr(archive, "data-dsh-leader-archive-desc", "desc")), /保留 15 分钟/)
   assert.equal(tagTextOf(archive), "开")
-  assert.doesNotMatch(textOf(tree), /Subagent Settings|Governance Strength|Gate Strictness|Subagent Archive/)
+  assert.match(textOf(ui), /输入栏开关显示/)
+  assert.match(textOf(oneAttr(ui, "data-dsh-leader-ui", "desc")), /只控制输入栏机器人按钮是否显示，不影响插件启停/)
+  assert.equal(uiSwitchOf(ui).props.checked, true)
+  assert.doesNotMatch(textOf(tree), /Subagent Settings|Governance Strength|Gate Strictness|Subagent Archive|Input-bar Toggle Visibility/)
 })
 
 test("状态卡信息区已整块移除，门禁强度卡仍展示四键映射", async (t) => {
@@ -818,5 +876,154 @@ test("归档开关：开态为中性深色，不含绿色 token，靠旋钮位�
   for (const value of Object.values(track.props.style).concat(Object.values(knob.props.style), Object.values(tag.props.style))) {
     assert.doesNotMatch(String(value), /success|2EA043|46,160,67|green/i, "no green token in on-state")
   }
+})
+/* —— 输入栏一键启停（conversation.input.left） —— */
+
+async function mountInput(t, options = {}) {
+  const server = serveApi(t, options)
+  const client = setupClient(t, { locale: options.locale })
+  const props = "sessionId" in options ? { sessionId: options.sessionId } : {}
+  const render = (override) => client.runtime.render(client.slots["conversation.input.left"], override || props)
+  return { server, client, render, tree: await render() }
+}
+const toggleOf = (tree) => oneAttr(tree, "data-dsh-leader-input", "orchestration")
+
+test("输入栏开关：注册在 conversation.input.left，id/order 正确且带机器人图标", async (t) => {
+  const mounted = await mountInput(t, { sessionId: "s-1", session: { enabled: false, overridden: false } })
+  assert.ok(mounted.client.slots["conversation.input.left"], "composer slot is registered")
+  assert.equal(mounted.client.metas["conversation.input.left"].id, "dsh-leader-toggle")
+  assert.equal(mounted.client.metas["conversation.input.left"].order, 10, "first occupant after the permission slot")
+  assert.equal(mounted.client.metas["plugins.detail.section"].id, "dsh-leader", "detail page registration untouched")
+  const button = toggleOf(mounted.tree)
+  assert.equal(button.type, "button")
+  assert.equal(findAll(button, (node) => node.type === "svg").length, 1, "one inline robot icon")
+  assert.equal(button.props["aria-pressed"], "false")
+})
+
+test("输入栏开关：开态淡蓝圆角底无边框线，关态纯灰图标无背景", async (t) => {
+  const mounted = await mountInput(t, { sessionId: "s-on", session: { enabled: true, overridden: true } })
+  const onButton = toggleOf(mounted.tree)
+  mounted.server.enqueueSession({ enabled: false, overridden: false })
+  const offButton = toggleOf(await mounted.render({ sessionId: "s-off" }))
+  assert.equal(onButton.props["data-dsh-leader-toggle-state"], "on")
+  assert.equal(offButton.props["data-dsh-leader-toggle-state"], "off")
+  assert.equal(onButton.props.style.color, "#2F62F0", "on icon uses the theme accent")
+  assert.equal(offButton.props.style.color, "var(--dsw-alias-label-tertiary, rgba(127,127,127,0.8))", "off icon is grey")
+  assert.equal(onButton.props.style.border, "none", "no border line on the on state")
+  assert.equal(onButton.props.style.background, "var(--dsw-alias-bg-accent-subtle, rgba(47,98,240,0.12))", "on state uses a subtle theme-blue wash")
+  assert.equal(onButton.props.style.borderRadius, 7, "the wash is rounded")
+  assert.equal(offButton.props.style.border, "none", "no border on the off state")
+  assert.equal(offButton.props.style.background, "none", "off state stays a bare grey icon")
+  assert.notEqual(onButton.props.style.background, offButton.props.style.background)
+  const onIcon = oneAttr(onButton, "data-dsh-leader-toggle-icon", "robot")
+  const offIcon = oneAttr(offButton, "data-dsh-leader-toggle-icon", "robot")
+  assert.equal(onIcon.type, "svg")
+  assert.equal(offIcon.type, "svg")
+  assert.equal(findAll(onIcon, (node) => node.props && node.props.stroke === "currentColor").length >= 2, true, "icon inherits the button color")
+  assert.equal(onIcon.children.length, offIcon.children.length, "same robot icon in both states")
+  for (const value of Object.values(onButton.props.style)) {
+    assert.doesNotMatch(String(value), /success|2EA043|46,160,67|green/i, "on state never uses green")
+  }
+})
+
+test("输入栏开关：点击 POST /session 并即时切换状态", async (t) => {
+  const mounted = await mountInput(t, { sessionId: "s-click", session: { enabled: false, overridden: false } })
+  await toggleOf(mounted.tree).props.onClick()
+  await flush()
+  const tree = await mounted.render()
+  const posts = mounted.server.postSessionCalls()
+  assert.equal(posts.length, 1, "one write per click")
+  assert.equal(posts[0].url, "/dsh-leader/api/session")
+  assert.equal(posts[0].init.method, "POST")
+  assert.deepEqual(JSON.parse(posts[0].init.body), { sessionId: "s-click", enabled: true })
+  assert.equal(mounted.server.configCalls().length, 0, "input button never writes visibility config")
+  assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "on")
+  assert.equal(toggleOf(tree).props.title, "Leader ON")
+})
+
+test("输入栏开关：showInputToggle=false 时按钮不渲染，且不碰会话启停", async (t) => {
+  const mounted = await mountInput(t, {
+    sessionId: "s-hidden",
+    state: Object.assign({}, STATE, { showInputToggle: false }),
+    session: { enabled: true, overridden: false },
+  })
+  assert.equal(mounted.tree, null, "the input-bar button is not rendered")
+  assert.equal(attrCount(mounted.tree, "data-dsh-leader-input", "orchestration"), 0)
+  assert.equal(mounted.server.stateCalls().length, 1, "visibility is read from /state")
+  assert.equal(mounted.server.sessionCalls().length, 1, "session state is still read normally")
+  assert.equal(mounted.server.postSessionCalls().length, 0)
+  assert.equal(mounted.server.configCalls().length, 0, "hiding the button writes nothing")
+})
+
+test("输入栏开关：showInputToggle=true 时照常渲染，点击仍走 POST /session", async (t) => {
+  const mounted = await mountInput(t, {
+    sessionId: "s-visible",
+    state: Object.assign({}, STATE, { showInputToggle: true }),
+    session: { enabled: false, overridden: false },
+  })
+  const button = toggleOf(mounted.tree)
+  assert.equal(button.type, "button")
+  await button.props.onClick()
+  await flush()
+  const tree = await mounted.render()
+  const posts = mounted.server.postSessionCalls()
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].url, "/dsh-leader/api/session")
+  assert.deepEqual(JSON.parse(posts[0].init.body), { sessionId: "s-visible", enabled: true })
+  assert.equal(mounted.server.configCalls().length, 0, "the button never writes visibility config")
+  assert.equal(toggleOf(tree).props.title, "Leader ON")
+})
+
+test("输入栏开关：机器人图标放大到 18×18，viewBox 仍为 0 0 16 16", async (t) => {
+  const mounted = await mountInput(t, { sessionId: "s-icon", session: { enabled: true, overridden: false } })
+  const button = toggleOf(mounted.tree)
+  const icon = oneAttr(button, "data-dsh-leader-toggle-icon", "robot")
+  assert.ok(icon.props.width >= 18, "icon width >= 18")
+  assert.ok(icon.props.height >= 18, "icon height >= 18")
+  assert.equal(icon.props.viewBox, "0 0 16 16")
+  assert.equal(button.props.style.width, 28, "button grew to fit the icon")
+  assert.equal(button.props.style.height, 28)
+})
+
+test("输入栏开关：中文 hover 提示随开关切换", async (t) => {
+  const mounted = await mountInput(t, { locale: "zh-CN", sessionId: "s-zh-on", session: { enabled: true, overridden: false } })
+  assert.equal(toggleOf(mounted.tree).props.title, "Leader ON")
+  assert.equal(toggleOf(mounted.tree).props["aria-label"], "Leader ON")
+  mounted.server.enqueueSession({ enabled: false, overridden: true })
+  const tree = await mounted.render({ sessionId: "s-zh-off" })
+  assert.equal(toggleOf(tree).props.title, "Leader OFF")
+  assert.equal(toggleOf(tree).props["aria-label"], "Leader OFF")
+})
+
+test("输入栏开关：英文 hover 提示随开关切换", async (t) => {
+  const mounted = await mountInput(t, { sessionId: "s-en-on", session: { enabled: true, overridden: false } })
+  assert.equal(toggleOf(mounted.tree).props.title, "Leader ON")
+  mounted.server.enqueueSession({ enabled: false, overridden: true })
+  const tree = await mounted.render({ sessionId: "s-en-off" })
+  assert.equal(toggleOf(tree).props.title, "Leader OFF")
+})
+
+test("输入栏开关：没有 sessionId 不渲染也不发请求", async (t) => {
+  const mounted = await mountInput(t, {})
+  assert.equal(mounted.tree, null)
+  assert.equal(mounted.server.sessionCalls().length, 0)
+})
+
+test("输入栏开关：读取失败时隐藏按钮，不抛错也不污染设置页", async (t) => {
+  const mounted = await mountInput(t, { sessionId: "s-read", session: new Error("nope") })
+  assert.equal(mounted.tree, null, "hidden on a failed read")
+  assert.equal(mounted.server.sessionCalls().length, 1)
+})
+
+test("输入栏开关：写入失败回滚到原状态，不抛错", async (t) => {
+  const mounted = await mountInput(t, {
+    sessionId: "s-write",
+    session: { enabled: true, overridden: false },
+    sessionPost: new Error("boom"),
+  })
+  await toggleOf(mounted.tree).props.onClick()
+  await flush()
+  const tree = await mounted.render()
+  assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "on", "failed write restores the previous state")
 })
 

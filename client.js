@@ -2,8 +2,8 @@
  * dsh-leader — Client half.
  *
  * One surface: the plugin detail section (plugins.detail.section). It holds
- * one guide card plus two writable cards: Gate Strictness and Subagent Archive.
- * Reads happen once on mount.
+ * one guide card plus three writable cards: Gate Strictness, Subagent Archive
+ * and Input-bar Toggle Visibility. Reads happen once on mount.
  *
  * Every write goes through the host HTTP API under /dsh-leader/api; no JSX, no
  * imports, no build. Styling is inline on the host's --dsw-alias-* tokens plus
@@ -141,6 +141,15 @@ window.__ModuleLoader__.load({
       "archive.offHint": m(
         "重新打开「完成即归档」后此窗口才生效。",
         "Turn Archive on complete back on to apply this window."),
+
+      /* Card 4 — input-bar button visibility (UI only, never plugin on/off). */
+      "ui.title": m("输入栏开关显示", "Input-bar Toggle Visibility"),
+      "ui.desc": m(
+        "只控制输入栏机器人按钮是否显示，不影响插件启停；点击那个按钮仍是会话级插件开关。",
+        "Only controls whether the robot button in the input bar is shown; it does not affect plugin on/off — clicking that button still toggles the plugin for the session."),
+      "ui.toggle": m("显示输入栏开关", "Show input-bar toggle"),
+      "ui.shown": m("显示", "Shown"),
+      "ui.hidden": m("隐藏", "Hidden"),
     }
 
     const isZh = (snapshot) => {
@@ -193,6 +202,7 @@ window.__ModuleLoader__.load({
       accent: "#2F62F0",
       accentSoft: "rgba(47,98,240,0.08)",
       accentFill: "rgba(47,98,240,0.10)",
+      accentWash: "var(--dsw-alias-bg-accent-subtle, rgba(47,98,240,0.12))",
       danger: "var(--dsw-alias-state-error-primary, #C0392B)",
       success: "var(--dsw-alias-state-success-primary, #2EA043)",
     }
@@ -273,6 +283,8 @@ window.__ModuleLoader__.load({
       numInput: { width: 76, height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.text, fontFamily: "inherit", fontSize: 12.5, fontVariantNumeric: "tabular-nums", boxSizing: "border-box" },
       numInputDisabled: { width: 76, height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.faint, fontFamily: "inherit", fontSize: 12.5, fontVariantNumeric: "tabular-nums", boxSizing: "border-box", cursor: "not-allowed", opacity: 0.65 },
       unit: { fontSize: 12, color: C.faint },
+      inputToggle: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", width: 28, height: 28, padding: 0, border: "none", background: "none", color: C.faint, fontFamily: "inherit", lineHeight: 1, cursor: "pointer" },
+      inputToggleOn: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", width: 28, height: 28, padding: 0, border: "none", borderRadius: 7, background: C.accentWash, color: C.accent, fontFamily: "inherit", lineHeight: 1, cursor: "pointer" },
       secondary: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", height: 24, padding: "0 10px", flex: "0 0 auto", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, fontFamily: "inherit", fontSize: 12, lineHeight: "20px", cursor: "pointer", whiteSpace: "nowrap" },
       secondaryBusy: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", height: 24, padding: "0 10px", flex: "0 0 auto", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.faint, fontFamily: "inherit", fontSize: 12, lineHeight: "20px", cursor: "default", opacity: 0.65, whiteSpace: "nowrap" },
     }
@@ -339,6 +351,90 @@ window.__ModuleLoader__.load({
 
     const modeTone = (mode) => (mode === "enforce" ? "warn" : mode === "audit" ? "info" : "off")
 
+    /* Composer toggle: session-scoped slots receive sessionId as a standard
+       prop from ui-session. State comes from /session; a failed read hides the
+       button and a failed write rolls the optimistic state back, so composer
+       input never breaks because this switch broke. */
+    function SessionOrchestrationToggle(props) {
+      const t = props.t
+      const sessionId = props.sessionId
+      const validSession = typeof sessionId === "string" && sessionId.trim().length > 0
+      const [enabled, setEnabled] = useState(null)
+      const [readFailed, setReadFailed] = useState(false)
+      const [showToggle, setShowToggle] = useState(true)
+      const seq = useRef(0)
+
+      useEffect(() => {
+        if (!validSession) return undefined
+        const own = ++seq.current
+        let live = true
+        setReadFailed(false)
+        ;(async () => {
+          try {
+            const body = await requestJson("/session?sessionId=" + encodeURIComponent(sessionId), undefined, t)
+            if (!live || own !== seq.current) return
+            setEnabled(body.enabled === true)
+          } catch (error) {
+            if (live && own === seq.current) setReadFailed(true)
+          }
+        })()
+        return () => { live = false }
+      }, [sessionId, validSession, t])
+
+      /* Visibility is UI-only: /state.showInputToggle (default true) decides
+         whether this button renders at all. It never reads or writes the
+         session/plugin enabled state — that stays in /session below. */
+      useEffect(() => {
+        if (!validSession) return undefined
+        let live = true
+        ;(async () => {
+          try {
+            const body = await requestJson("/state", undefined, t)
+            if (live && typeof body.showInputToggle === "boolean") setShowToggle(body.showInputToggle)
+          } catch (error) {
+            /* A failed visibility read keeps the button visible (factory default). */
+          }
+        })()
+        return () => { live = false }
+      }, [validSession, t])
+
+      if (!validSession || readFailed || enabled === null || showToggle !== true) return null
+
+      const toggle = async () => {
+        const next = !enabled
+        const own = ++seq.current
+        setEnabled(next)
+        try {
+          const body = await requestJson("/session", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ sessionId: sessionId, enabled: next }),
+          }, t)
+          if (own !== seq.current) return
+          if (typeof body.enabled === "boolean") setEnabled(body.enabled)
+        } catch (error) {
+          if (own === seq.current) setEnabled(!next)
+        }
+      }
+
+      const title = enabled ? "Leader ON" : "Leader OFF"
+      return h("button", {
+        type: "button",
+        "data-dsh-leader-input": "orchestration",
+        "data-dsh-leader-toggle-state": enabled ? "on" : "off",
+        title: title,
+        "aria-label": title,
+        "aria-pressed": enabled ? "true" : "false",
+        style: enabled ? S.inputToggleOn : S.inputToggle,
+        onClick: () => { toggle() },
+      },
+      h("svg", { viewBox: "0 0 16 16", width: 18, height: 18, "aria-hidden": "true", focusable: "false", "data-dsh-leader-toggle-icon": "robot" },
+        h("path", { d: "M8 1.5v2.2M4.6 3.2 5.6 5", fill: "none", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" }),
+        h("rect", { x: 3.2, y: 5, width: 9.6, height: 7.3, rx: 2.2, fill: "none", stroke: "currentColor", strokeWidth: 1.4 }),
+        h("circle", { cx: 6, cy: 8.6, r: 0.9, fill: "currentColor" }),
+        h("circle", { cx: 10, cy: 8.6, r: 0.9, fill: "currentColor" })))
+    }
+
     function LeaderPluginPage(props) {
       const t = props.t
       const [stateData, setStateData] = useState(null)
@@ -350,12 +446,13 @@ window.__ModuleLoader__.load({
       /* /state feeds the writable cards; they keep optimistic picks in
          archive/window and reconcile them from the PATCH response. */
       const [archiveOn, setArchiveOn] = useState(null)
+      const [showInputToggle, setShowInputToggle] = useState(null)
       const [windowMinutes, setWindowMinutes] = useState(DEFAULT_REUSE_MINUTES)
       const [windowDraft, setWindowDraft] = useState(String(DEFAULT_REUSE_MINUTES))
       const [saving, setSaving] = useState(null)
       const [saveError, setSaveError] = useState(null)
       const savingRef = useRef(null)
-      const saveSeq = useRef({ governance: 0, archive: 0, window: 0 })
+      const saveSeq = useRef({ governance: 0, archive: 0, window: 0, ui: 0 })
 
       const loadState = useCallback(async () => {
         const seq = ++stateSeq.current
@@ -369,6 +466,9 @@ window.__ModuleLoader__.load({
           /* 回填可写值；正在保存的字段不回填，免得刷新把刚改的值顶回服务端旧值。 */
           if (savingRef.current !== "archive" && typeof data.archiveOnComplete === "boolean") {
             setArchiveOn(data.archiveOnComplete)
+          }
+          if (savingRef.current !== "ui" && typeof data.showInputToggle === "boolean") {
+            setShowInputToggle(data.showInputToggle)
           }
           if (savingRef.current !== "window") {
             const minutes = typeof data.reuseWindowMinutes === "number" && Number.isFinite(data.reuseWindowMinutes)
@@ -463,6 +563,35 @@ window.__ModuleLoader__.load({
         } catch (error) {
           if (seq === saveSeq.current[field]) {
             setArchiveOn(previous)
+            setSaveError({ field: field, message: messageOf(error, t) })
+          }
+        } finally {
+          endSave(field, seq)
+        }
+      }
+
+      /* Card 4: visibility only — PATCH showInputToggle, never /session. */
+      const saveShowInputToggle = async () => {
+        if (showInputToggle === null) return
+        const field = "ui"
+        const seq = beginSave(field)
+        const previous = showInputToggle
+        const next = !previous
+        setShowInputToggle(next)
+        try {
+          const body = await requestJson("/config", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ showInputToggle: next }),
+          }, t)
+          if (seq !== saveSeq.current[field]) return
+          const config = configOf(body)
+          if (config !== null && typeof config.showInputToggle === "boolean") {
+            setShowInputToggle(config.showInputToggle)
+          }
+        } catch (error) {
+          if (seq === saveSeq.current[field]) {
+            setShowInputToggle(previous)
             setSaveError({ field: field, message: messageOf(error, t) })
           }
         } finally {
@@ -648,15 +777,14 @@ window.__ModuleLoader__.load({
 
       const archiveCard = h("div", { style: S.card, "data-dsh-leader-card": "archive" },
         h("div", { style: S.headerBlock },
-          h("h3", { style: S.cardTitle }, t("archive.title")),
+          h("div", { style: S.titleRow, "data-dsh-leader-archive": "title-row" },
+            h("h3", { style: S.cardTitle }, t("archive.title")),
+            archiveSwitch,
+            archiveTag),
           archiveDescription,
           archiveAlert),
         h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "archive" }),
         h("div", { style: S.cardBody, "aria-busy": controlsBusy ? "true" : undefined },
-          h("div", { style: S.controlRow, "data-dsh-leader-row": "archive" },
-            h("span", { style: S.controlLabel }, t("archive.toggle")),
-            archiveSwitch,
-            archiveTag),
           windowRow,
           archiveHint))
 
@@ -676,12 +804,41 @@ window.__ModuleLoader__.load({
           h("p", { style: S.cardDesc, "data-dsh-leader-guide": "desc" }, t("guide.desc")),
           h("p", { style: S.noteSpaced, "data-dsh-leader-guide": "risk" }, t("guide.risk"))))
 
+      /* ---------- Card 4: Input-bar toggle visibility ---------- */
+      const uiKnown = showInputToggle !== null
+      const uiOn = showInputToggle === true
+      const uiSwitch = h("span", { style: S.switch, "data-dsh-leader-ui": "switch" },
+        h("input", {
+          type: "checkbox",
+          role: "switch",
+          checked: uiOn,
+          disabled: controlsBusy || !uiKnown,
+          "aria-label": t("ui.toggle"),
+          "data-dsh-leader-ui-toggle": "input",
+          style: S.switchInput,
+          onChange: () => { saveShowInputToggle() },
+        }),
+        h("span", { style: uiOn ? S.switchTrackOn : S.switchTrack, "aria-hidden": "true", "data-dsh-leader-switch-track": "track" }),
+        h("span", { style: uiOn ? S.switchKnobOn : S.switchKnob, "aria-hidden": "true" }))
+
+      const uiAlert = saveError !== null && saveError.field === "ui"
+        ? h("div", { role: "alert", style: S.cardAlert, "data-dsh-leader-save-error": "ui" }, saveError.message)
+        : null
+      const uiCard = h("div", { style: S.card, "data-dsh-leader-card": "ui" },
+        h("div", { style: S.headerBlock },
+          h("div", { style: S.titleRow, "data-dsh-leader-ui": "title-row" },
+            h("h3", { style: S.cardTitle }, t("ui.title")),
+            uiSwitch),
+          h("p", { style: S.cardDesc, "data-dsh-leader-ui": "desc" }, t("ui.desc")),
+          uiAlert))
+
       return h("section", {
         style: S.page,
         "data-dsh-leader-page": "plugins-detail",
         "data-dsh-leader-settings": "settings",
       },
       guideCard,
+      uiCard,
       govCard,
       archiveCard)
     }
@@ -785,6 +942,13 @@ window.__ModuleLoader__.load({
           try { openList() } catch (err) { /* Nothing left; never break the page. */ }
         }
         const BoundPluginSection = LocaleBound(LeaderPluginSection, { openSubagent: openSubagent })
+
+        const BoundSessionToggle = LocaleBound(SessionOrchestrationToggle)
+        ctx.slots.inject("conversation.input.left", () => ctx.slots.register({
+          name: "conversation.input.left",
+          id: "dsh-leader-toggle",
+          order: 10,
+        }, BoundSessionToggle))
 
         ctx.slots.inject("plugins.detail.section", () => ctx.slots.register({
           name: "plugins.detail.section",

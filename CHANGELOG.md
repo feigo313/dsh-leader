@@ -4,6 +4,13 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.4.2 (2026-11-28)
+
+### Added
+
+- Settings page has an "Input-bar Toggle Visibility" card with a `showInputToggle` switch (PATCH `/dsh-leader/api/config`, default `true`). It only controls whether the robot button injected into `conversation.input.left` is rendered; it does **not** enable or disable the plugin. Clicking that button still toggles plugin orchestration for the session through `POST /api/session`.
+- Enlarged the input-bar robot icon from 14×14 to 18×18 and the button from 26×26 to 28×28; the `0 0 16 16` viewBox is unchanged, so the icon scales up proportionally.
+
 ## 0.4.1 (2026-11-28)
 
 ### Fixed
