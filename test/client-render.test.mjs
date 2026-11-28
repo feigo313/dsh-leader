@@ -186,7 +186,7 @@ function createDocumentStub() {
   return document
 }
 
-function loadClient(document, locale = "en", pluginNavigation) {
+function loadClient(document, locale = "en", pluginNavigation, navigation) {
   const source = readFileSync(CLIENT, "utf8")
   let captured = null
   const windowStub = { __ModuleLoader__: { load: (module) => { captured = module } } }
@@ -210,8 +210,10 @@ function loadClient(document, locale = "en", pluginNavigation) {
         slots[name] = registered.component
       },
       register: (meta, component) => ({ meta, component }),
+      entries: (name) => (navigation && typeof navigation.entries === "function" ? navigation.entries(name) : []),
     },
     pluginNavigation: pluginNavigation,
+    layout: navigation ? navigation.layout : undefined,
   })
   return { runtime, slots, injected: document.injected }
 }
@@ -222,7 +224,7 @@ function setupClient(t, options = {}) {
   globalThis.document = document
   let client
   try {
-    client = loadClient(document, options.locale, options.pluginNavigation)
+    client = loadClient(document, options.locale, options.pluginNavigation, options.navigation)
   } catch (error) {
     globalThis.document = previousDocument
     throw error
@@ -353,7 +355,7 @@ const DETAIL_PROPS = { subject: { kind: "item", id: "dsh-leader" } }
 /* One mount + one server per test. render() re-renders with the same props. */
 async function mount(t, options = {}) {
   const server = serveApi(t, options)
-  const client = setupClient(t, { locale: options.locale, pluginNavigation: options.pluginNavigation })
+  const client = setupClient(t, { locale: options.locale, pluginNavigation: options.pluginNavigation, navigation: options.navigation })
   const render = () => client.runtime.render(client.slots["plugins.detail.section"], DETAIL_PROPS)
   const tree = await render()
   return { server, runtime: client.runtime, slots: client.slots, injected: client.injected, tree, render }
@@ -432,6 +434,75 @@ test("引导卡：pluginNavigation 存在但无 openList 方法时按钮隐藏",
   const mounted = await mount(t, { pluginNavigation: {} })
   assert.equal(attrCount(cardOf(mounted.tree, "guide"), "data-dsh-leader-guide", "open"), 0)
   assert.match(textOf(cardOf(mounted.tree, "guide")), /Subagent Settings/)
+})
+
+test("引导卡：内部导航可用时一步直达子智能体详情（item/subagent + installed + plugins 面板）", async (t) => {
+  const calls = []
+  const navigation = {
+    entries: (name) => (name === "main"
+      ? [{ options: { key: "plugins" }, store: { create: () => ({
+        actions: {
+          setTab: (tab) => { calls.push(["setTab", tab]) },
+          setView: (view) => { calls.push(["setView", view]) },
+        },
+      }) } }]
+      : []),
+    layout: { selectPanel: (id) => { calls.push(["selectPanel", id]) } },
+  }
+  let fallback = 0
+  const mounted = await mount(t, {
+    pluginNavigation: { openList: () => { fallback += 1 } },
+    navigation,
+  })
+  const button = oneAttr(cardOf(mounted.tree, "guide"), "data-dsh-leader-guide", "open")
+  await button.props.onClick()
+  assert.deepEqual(calls, [
+    ["setTab", "installed"],
+    ["setView", { kind: "item", id: "subagent" }],
+    ["selectPanel", "plugins"],
+  ], "direct jump calls every navigation step")
+  assert.equal(fallback, 0, "no fallback when the direct path succeeds")
+})
+
+test("引导卡：内部导航任一环节缺失时静默回退 openList，不抛错", async (t) => {
+  const cases = [
+    { name: "no slots entry", entries: () => [] },
+    { name: "entry without store", entries: () => [{ options: { key: "plugins" } }] },
+    { name: "store without create", entries: () => [{ options: { key: "plugins" }, store: {} }] },
+    { name: "actions missing", entries: () => [{ options: { key: "plugins" }, store: { create: () => ({}) } }] },
+    { name: "setView throws", entries: () => [{ options: { key: "plugins" }, store: { create: () => ({
+      actions: { setTab() {}, setView() { throw new Error("boom") } },
+    }) } }] },
+    { name: "layout missing", entries: () => [{ options: { key: "plugins" }, store: { create: () => ({
+      actions: { setTab() {}, setView() {} },
+    }) } }], noLayout: true },
+  ]
+  for (const item of cases) {
+    let calls = 0
+    const navigation = {
+      entries: item.entries,
+      layout: item.noLayout ? undefined : { selectPanel: () => {} },
+    }
+    const mounted = await mount(t, {
+      pluginNavigation: { openList: () => { calls += 1 } },
+      navigation,
+    })
+    const button = oneAttr(cardOf(mounted.tree, "guide"), "data-dsh-leader-guide", "open")
+    await button.props.onClick()
+    assert.equal(calls, 1, item.name + ": openList called exactly once")
+  }
+})
+
+test("引导卡：pluginNavigation 完全不可用时，即便内部导航可用按钮仍隐藏", async (t) => {
+  const actions = { setTab: () => {}, setView: () => {} }
+  const navigation = {
+    entries: (name) => (name === "main"
+      ? [{ options: { key: "plugins" }, store: { create: () => ({ actions }) } }]
+      : []),
+    layout: { selectPanel: () => {} },
+  }
+  const mounted = await mount(t, { navigation })
+  assert.equal(attrCount(cardOf(mounted.tree, "guide"), "data-dsh-leader-guide", "open"), 0)
 })
 
 /* —— 卡 2：治理强度 —— */

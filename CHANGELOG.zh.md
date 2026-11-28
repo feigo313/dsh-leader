@@ -4,21 +4,24 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
-## 0.3.x (2026-11-28)
+## 0.4.0 (2026-11-28)
+
+### 新增
+
+- 子代理设置引导卡（设置页首位）：一张只读卡说明子代理递归深度、并行数量与允许模型统一在 DSH 官方「子智能体」页配置，附加并行成本 / token 与套餐额度提醒；提供「打开插件页」按钮：宿主内部导航可用时一步直达官方子智能体页，否则回退打开 Plugins 面板。宿主没有导航服务时按钮自动隐藏，只保留文字指引。
 
 ### 变更
 
-- 作废「理想化工作组」角色设定。对照宿主源码核验（`docs/VERIFY-GROUP-REALITY.md`）：宿主只有平级 subagent，没有 verifier 角色、没有物理组，watchdog 只是插件的 `setInterval` 静默告警计时器、不是 agent。合同、README 与设计文档统一改为：验收＝一个普通 worker 子代理，仅用 prompt 约束它只读并返回 pass/fail＋证据，宿主不强制角色。切片、`[ROUTE]` 头、派活形态路由、自我执行门禁、`routeModelCheck` 声明/实际对账、可用性优先全部保留不变。子代理深度、并发数与允许模型改由 DSH 官方子智能体页设置，插件不再自建并发上限、派活门禁或默认模型接管。
+- 删除插件侧并发滑杆（`concurrencyLimit`）、派活上限死门（`dispatchCapGate` / `dispatchCapMode`）、默认模型接管链（`dispatchModel` / `dispatchEffort` / `dispatchModelRequired`）以及孤儿键（`parallelFirst` / `sliceGroupSize` / `maxActiveSubagents`）；角色设定废止；切片编排正文保留。
 
-### 修正
+### 保留
 
-- 0.2.0 历史条目中「容量按波次计算」「组大小」的措辞改为「并发由宿主管理、插件不再算容量」。
+- `routeModelCheck` 对 `[ROUTE]` 声明的 model/effort 对账仍在（`off` / `audit` / `enforce`）。
 
 ## 0.3.0 (2026-11-28)
 
 ### Added
 
-- 子代理设置引导卡：一张卡说明子代理递归深度 / 并行数 / 允许模型在 DSH 官方子智能体页设置，并提供打开插件页按钮；插件只附加并行成本 / 配额提醒，不再自建并发滑杆、派活门禁或默认模型接管。
 - `/state` 新增门禁与派活统计。`stats` 增加 `dispatchCount`（进入 `[ROUTE]` 判定链的派活调用次数，含 `route-gate` / `model-check` 被拒）、`deniesByGate`（固定四键：`route-gate`、`slice-conflict`、`self-execution`、`model-check`）、`subagentEnds` 与 `avgSubagentMs`（没有真实结束记录时为 `null`），与 `activeCount` 并列。全部为进程内内存计数：不回放 `audit.jsonl`，重启归零。
 - 拒绝理由补窗口余量。`selfExecReadRun` 拒绝时写明当前窗口已放行 `X/Y` 次；取得到最早一次放行时刻时，再写距释放约几分钟，判定逻辑不变。
 - 自执行分类器快照测试。`test/self-exec.snapshot.test.mjs` 对 48 条样本分类，并与 golden 文件比对；golden 只锁 `classification` / `pathsCount` / `reasonKind` 三个字段，路径文本故意不入快照，漂移时打印 diff 表。分类覆盖下限保证样本被删不会让快照静默缩小。

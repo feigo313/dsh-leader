@@ -660,17 +660,17 @@ window.__ModuleLoader__.load({
           windowRow,
           archiveHint))
 
-      const openList = props.openList
+      const openSubagent = props.openSubagent
       const guideCard = h("div", { style: S.card, "data-dsh-leader-card": "guide" },
         h("div", { style: S.headerBlock },
           h("div", { style: S.titleRow },
             h("h3", { style: S.cardTitle }, t("guide.title")),
-            typeof openList === "function"
+            typeof openSubagent === "function"
               ? h("button", {
                 type: "button",
                 "data-dsh-leader-guide": "open",
                 style: S.secondary,
-                onClick: () => { openList() },
+                onClick: () => { openSubagent() },
               }, t("guide.open"))
               : null),
           h("p", { style: S.cardDesc, "data-dsh-leader-guide": "desc" }, t("guide.desc")),
@@ -725,7 +725,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ["slots", "locale", "pluginNavigation"],
+      inject: ["slots", "locale", "pluginNavigation", "layout"],
       apply(ctx) {
         if (typeof document !== "undefined") ensureStyles(document)
         const readLocale = () => {
@@ -757,7 +757,34 @@ window.__ModuleLoader__.load({
         const openList = ctx.pluginNavigation && typeof ctx.pluginNavigation.openList === "function"
           ? () => ctx.pluginNavigation.openList()
           : undefined
-        const BoundPluginSection = LocaleBound(LeaderPluginSection, { openList: openList })
+        /* Undocumented internal coupling with ui-plugin-manager: the official
+           pluginNavigation only has openList/openBundle and cannot open an item.
+           Reach the page's live navigation store through the 'main' slot; any
+           upstream change to the key, store shape or view union may break this,
+           so every step is guarded and silently degrades to openList(). */
+        const openSubagent = openList === undefined ? undefined : () => {
+          try {
+            const entries = ctx.slots && typeof ctx.slots.entries === "function"
+              ? ctx.slots.entries("main") : []
+            const entry = Array.isArray(entries)
+              ? entries.find((candidate) => candidate && candidate.options && candidate.options.key === "plugins")
+              : undefined
+            const store = entry && entry.store
+            const navigation = store && typeof store.create === "function" ? store.create() : undefined
+            const actions = navigation && navigation.actions
+            const layout = ctx.layout
+            if (!actions || typeof actions.setTab !== "function" || typeof actions.setView !== "function"
+              || !layout || typeof layout.selectPanel !== "function") throw new Error("plugins navigation unavailable")
+            actions.setTab("installed")
+            actions.setView({ kind: "item", id: "subagent" })
+            layout.selectPanel("plugins")
+            return
+          } catch (err) {
+            /* Silent by design: fall through to the documented half-step. */
+          }
+          try { openList() } catch (err) { /* Nothing left; never break the page. */ }
+        }
+        const BoundPluginSection = LocaleBound(LeaderPluginSection, { openSubagent: openSubagent })
 
         ctx.slots.inject("plugins.detail.section", () => ctx.slots.register({
           name: "plugins.detail.section",

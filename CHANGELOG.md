@@ -4,21 +4,24 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
-## 0.3.x (2026-11-28)
+## 0.4.0 (2026-11-28)
+
+### Added
+
+- Subagent settings guide card (first card on the settings page): one read-only card explains that subagent recursion depth, concurrency and allowed models are configured in DSH's official Subagent page, adds a parallel cost / token and subscription-plan quota reminder, and offers an Open Plugins button that opens the official Subagent page directly when the host's internal navigation is available and falls back to the Plugins panel otherwise. When no navigation service is available, the button hides itself and only the written guidance remains.
 
 ### Changed
 
-- Role-setting language retired. Verification against the host source (`docs/VERIFY-GROUP-REALITY.md`) confirms the host exposes only peer subagents: there is no verifier kind, no physical group, and the watchdog is a plugin `setInterval` silence timer, not an agent. The contracts, README and design docs now describe acceptance as one ordinary worker subagent constrained by a read-only prompt that returns pass/fail plus evidence; the plugin does not enforce that role. Slicing, `[ROUTE]` headers, dispatch form routing, self-execution gates, `routeModelCheck` declaration reconciliation and availability-first remain unchanged. Subagent depth, concurrency and allowed models are now configured in DSH's official Subagent page; the plugin no longer owns a concurrency cap, a dispatch gate, or a default-model takeover.
+- Removed the plugin-side concurrency slider (`concurrencyLimit`), the dispatch cap gate (`dispatchCapGate` / `dispatchCapMode`), the default-model takeover chain (`dispatchModel` / `dispatchEffort` / `dispatchModelRequired`) and the orphaned keys (`parallelFirst` / `sliceGroupSize` / `maxActiveSubagents`). The role-setting design is retired; the slicing contract text is kept.
 
-### Fixed
+### Kept
 
-- Historical 0.2.0 wording that described capacity as "computed in waves" and listed "group size" as a settings-card control now describes host-managed concurrency with no plugin capacity formula.
+- `routeModelCheck` still reconciles the model/effort declared in `[ROUTE]` headers against each dispatch (`off` / `audit` / `enforce`).
 
 ## 0.3.0 (2026-11-28)
 
 ### Added
 
-- Subagent settings guide card: one card explains that subagent depth / concurrency / allowed models are configured in DSH's official Subagent page, with a button that opens the Plugins panel; the plugin adds a parallel cost/quota reminder and no longer owns a separate concurrency slider, dispatch gate, or default-model takeover.
 - Gate and dispatch stats on `/state`. `stats` now carries `dispatchCount` (dispatch calls that entered the `[ROUTE]` decision chain, including `route-gate` / `model-check` denials), `deniesByGate` (always the same four keys: `route-gate`, `slice-conflict`, `self-execution`, `model-check`), `subagentEnds` and `avgSubagentMs` (`null` until a subagent actually ends), next to `activeCount`. Everything is process memory: nothing is replayed from `audit.jsonl`, and a restart starts from zero.
 - Window headroom in deny reasons. A `selfExecReadRun` rejection now states how many run actions the current window has allowed (`X/Y`) and, when the earliest allowed call is known, roughly how many minutes remain before a slot frees; the decision itself does not change.
 - Self-execution classifier snapshot test. `test/self-exec.snapshot.test.mjs` classifies 48 samples against a golden file that locks only `classification`, `pathsCount` and `reasonKind`; path text is deliberately not in the snapshot, and drift fails with a diff table. Per-category minimums keep a deleted sample from silently shrinking the snapshot.
