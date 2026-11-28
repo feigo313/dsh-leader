@@ -12,7 +12,8 @@
  *    另有「派活默认模型接管」（0.3，docs/DISPATCH-MODEL.md）：dispatchModel / dispatchEffort 非空时
  *    在合同末尾追加接管段，dispatchModelRequired 决定 [ROUTE] 缺声明/写错时记账还是拒。
  *    另有「活跃子代理上限」（0.3，docs/DISPATCH-CAP.md）：dispatchCapMode 决定本会话活跃子代理
- *    达到 maxActiveSubagents 时，新建派活是记账放行（audit）还是直接拒（enforce）。
+ *    达插件软限额 concurrencyLimit 时，新建派活是记账放行（audit）还是直接拒（enforce）；
+ *    concurrencyLimit=null（默认/不设置）则完全不拦，走原版 dsh。宿主上限只作提示，不封顶插件。
  *    W3：上限不再永久缓存——宿主 settings.describe() 每次都读实时配置，门禁/状态读按 5s TTL 重探；
  *    读不到宿主值时回退 config 镜像值并如实标注来源（capSource）。
  *    W1：模型声明了思考档位（宿主 llm.resolveModelInfo → reasoning.efforts）时，[ROUTE]/实际参数的
@@ -55,7 +56,7 @@ import {
   resolveTeamService,
 } from './lib/team-availability.js'
 import { createScopeRegistry, normalizeScope, overlaps, PUBLIC_FILES } from './lib/slices.js'
-import { planWaves } from './lib/capacity.js'
+import { checkConcurrencyLimit } from './lib/capacity.js'
 
 export const name = 'dsh-leader'
 export const inject = ['systemPrompt']
@@ -617,12 +618,12 @@ export function createLeaderRuntime(options = {}) {
   }
 
   /**
-   * 上限明细（D2/W3 + 插件并发限额）：
-   *   hostLimit   = 宿主 settings 值；读不到回退 config.maxActiveSubagents（宿主默认 8 的镜像）
-   *   pluginLimit = concurrencyLimit ?? null（null = 跟随宿主上限）
-   *   effective   = min(hostLimit, pluginLimit ?? hostLimit) —— 插件限额不得高于宿主上限
+   * 软限额明细（Boss 2026-11-28）：
+   *   hostLimit   = 宿主 settings 值（读不到回退 config 镜像）；只作提示，不封顶插件
+   *   pluginLimit = concurrencyLimit（null = 不设置 / 不拦，走原版 dsh）
+   *   effective   = pluginLimit ?? hostLimit（展示用；null 时插件不拦，宿主可能仍拦）
    * @returns {{ effective: number, hostLimit: number, hostSource: 'host-settings'|'config',
-   *   configured: number, pluginLimit: number|null, clamped: boolean }}
+   *   configured: number, pluginLimit: number|null, clamped: boolean, soft: boolean }}
    */
   function dispatchCapDetail() {
     const hostValue = probeHostCap()
@@ -632,20 +633,21 @@ export function createLeaderRuntime(options = {}) {
     const hostLimit = hostKnown ? hostValue : configured
     const pluginRaw = cfg().concurrencyLimit
     const pluginLimit = Number.isInteger(pluginRaw) && pluginRaw > 0 ? pluginRaw : null
-    const effective = pluginLimit === null ? hostLimit : Math.min(hostLimit, pluginLimit)
+    const effective = pluginLimit === null ? hostLimit : pluginLimit
     return {
       effective,
       hostLimit,
       hostSource: hostKnown ? 'host-settings' : 'config',
       configured,
       pluginLimit,
-      clamped: pluginLimit !== null && pluginLimit > hostLimit,
+      clamped: false,
+      soft: pluginLimit !== null,
     }
   }
 
   /**
-   * 生效的活跃子代理上限（D2/W3）：宿主真值（读不到则 config 镜像）先被插件限额 clamp，
-   * 门禁与容量计算都用这个值；source 始终标宿主值来源（host-settings / config）。
+   * 生效的派活软限额展示值：设置了 concurrencyLimit 时就是它；未设置时展示宿主上限（提示用）。
+   * 门禁实际是否拦只看 concurrencyLimit，不看这个展示值。
    */
   function resolveDispatchCap() {
     const detail = dispatchCapDetail()
@@ -971,29 +973,15 @@ export function createLeaderRuntime(options = {}) {
     return Number.isInteger(last) && last > 0 ? last : null
   }
 
-  /** 容量/波次（PLAN §4.5）：只读展示，不占槽位、不拦派活；maxActiveOverride 传生效上限（D2）。 */
-  function capacityPlan(sliceCount, maxActiveOverride) {
+  /** 活跃 agent 软限额状态：只读展示，不占槽位、不拦派活。 */
+  function capacityPlan(sessionId) {
     try {
       const config = cfg()
-      // 没显式传生效上限时也按 clamp 后的生效值算，别退回被限额压住的配置值。
-      const maxActive = Number.isInteger(maxActiveOverride) && maxActiveOverride > 0
-        ? maxActiveOverride
-        : resolveDispatchCap().limit || config.maxActiveSubagents
-      return planWaves({
-        sliceCount,
-        groupSize: config.sliceGroupSize,
-        maxActive,
-        reserve: 2,
-      })
+      const active = activeCountForParent(sessionId)
+      return checkConcurrencyLimit({ active, limit: config.concurrencyLimit })
     } catch (error) {
       degrade('capacity', error)
-      return {
-        fits: false,
-        reason: '容量计算失败',
-        workersPerWave: 0,
-        verifiersPerWave: 0,
-        waves: 0,
-      }
+      return { limited: false, limit: null, active: 0, atLimit: false, reason: '容量计算失败' }
     }
   }
 
@@ -1002,17 +990,10 @@ export function createLeaderRuntime(options = {}) {
     const cap = resolveDispatchCap()
     const maxActive = cap.limit
     const capOrigin = cap.source === 'host-settings' ? '宿主设置' : '配置文件'
-    const sliceCount = sessionSliceCount(sessionId)
-    const capacity = sliceCount === null ? null : capacityPlan(sliceCount, maxActive)
-    const capacityLine = sliceCount === null
-      ? '  容量：活跃 ' + json.activeCount + '/' + maxActive
-        + '；切片数 -；每波 -（reserve 2）'
-      : capacity.fits
-        ? '  容量：活跃 ' + json.activeCount + '/' + maxActive
-          + '；切片数 ' + sliceCount
-          + '；每波 ' + capacity.workersPerWave + ' worker + ' + capacity.verifiersPerWave
-          + ' verifier（reserve 2）'
-        : '  容量：无可行解（' + (capacity.reason ?? '未知') + '）；切片数 ' + sliceCount
+    const soft = checkConcurrencyLimit({ active: json.activeCount, limit: cfg().concurrencyLimit })
+    const capacityLine = '  并发：活跃 ' + json.activeCount
+      + (soft.limited ? '；插件软限额 ' + soft.limit + (soft.atLimit ? '（已达限，不再新建）' : '') : '；插件不设限（走原版 dsh）')
+      + '；宿主上限（提示）' + maxActive
     return [
       'Leader 合同状态',
       '  开关：' + (json.enabled ? '开' : '关') + '（来源：' + json.source + '）',
@@ -1022,7 +1003,7 @@ export function createLeaderRuntime(options = {}) {
       '  活跃子代理：' + json.activeCount,
       '  派活上限：' + maxActive + '（' + (cfg().dispatchCapMode === 'audit' ? 'audit：只记账' : 'enforce：达上限拒新建')
         + '；来源：' + capOrigin
-        + (Number.isInteger(cfg().concurrencyLimit) ? '；插件限额 ' + cfg().concurrencyLimit : '')
+        + (Number.isInteger(cfg().concurrencyLimit) ? '；插件软限额 ' + cfg().concurrencyLimit : '；插件不设限')
         + '）',
       '  watchdog：告警 ' + state.watchdogAlerts + '；异常结束 ' + state.abnormalEnds,
       capacityLine,
@@ -1929,24 +1910,25 @@ export function createLeaderRuntime(options = {}) {
   }
 
   /**
-   * 活跃子代理上限（docs/DISPATCH-CAP.md）：
-   * - 只数本会话（派活发起方的 session id）名下的活跃直接子代理，口径与 /leader status 一致
-   *   （依赖宿主 subagent/start 带 parentSessionId；不带的 start 不占任何会话的槽）；
-   * - 低于上限直接放行；dispatchCapMode=enforce 拒这一次新建，audit 只记 dispatch-cap 后放行；
-   * - 只拦新建派活（subagent / subagent_fork / subagent_omp）；send_message 复用不受限。
+   * 活跃 agent 软限额（Boss 2026-11-28）：
+   * - concurrencyLimit=null（不设置）→ 插件完全不拦，走原版 dsh；
+   * - 设置为 N → 只数本会话活跃直接子代理（依赖宿主 subagent/start 带 parentSessionId）；
+   *   active >= N 时 dispatchCapMode=enforce 拒新建，audit 只记 dispatch-cap 后放行；
+   * - 宿主上限只作提示，不封顶插件；只拦新建派活，send_message 复用不受限。
    */
   function dispatchCapGate(tool, sessionId) {
     try {
       if (typeof sessionId !== 'string' || sessionId.length === 0) return null
       const live = cfg()
-      const cap = dispatchCapDetail()
-      const limit = cap.effective
-      if (!Number.isInteger(limit) || limit <= 0) return null
+      const pluginRaw = live.concurrencyLimit
+      // 不设置（null / 非法）→ 不拦，走原版 dsh。
+      if (!Number.isInteger(pluginRaw) || pluginRaw <= 0) return null
       const active = activeCountForParent(sessionId)
-      if (active < limit) return null
+      if (active < pluginRaw) return null
       const mode = live.dispatchCapMode === 'audit' ? 'audit' : 'enforce'
       const denied = mode === 'enforce'
       if (denied) noteDeny('dispatch-cap')
+      const cap = dispatchCapDetail()
       record({
         event: 'dispatch-cap',
         gate: mode,
@@ -1955,35 +1937,27 @@ export function createLeaderRuntime(options = {}) {
         ok: !denied,
         denied,
         active,
-        limit,
+        limit: pluginRaw,
         capSource: cap.hostSource,
         configuredLimit: cap.configured,
         hostLimit: cap.hostLimit,
-        pluginLimit: cap.pluginLimit,
+        pluginLimit: pluginRaw,
         totalActive: state.activeCount,
       })
-      return denied ? { kind: 'deny', reason: dispatchCapDenyReason(active, cap) } : null
+      return denied ? { kind: 'deny', reason: dispatchCapDenyReason(active, pluginRaw) } : null
     } catch (error) {
       degrade('dispatch-cap', error)
       return null
     }
   }
 
-  /** 达上限的拒绝理由：写明插件限额 / 宿主上限与 active，给可执行出路，并点明 /leader reset 不放宽此门。 */
-  function dispatchCapDenyReason(active, detail) {
-    const origin = detail.hostSource === 'host-settings' ? '宿主设置' : '配置文件'
-    const scope = detail.pluginLimit === null
-      ? '宿主上限 ' + detail.hostLimit
-      : '插件限额 ' + detail.pluginLimit + ' / 宿主上限 ' + detail.hostLimit
-    return '活跃子代理已达上限 ' + detail.effective + '（' + scope + '；来源：' + origin
-      + '；本会话活跃 ' + active + '/' + detail.effective + '）：不再新建。'
+  /** 达软限额的拒绝理由：写明插件软限额与 active，给复用/关闭出路，并点明 /leader reset 不放宽此门。 */
+  function dispatchCapDenyReason(active, limit) {
+    return '活跃 agent 已达插件软限额 ' + limit + '（本会话活跃 ' + active + '/' + limit + '）：不再新建。'
       + '请 send_message 复用已有子代理，或 /leader close 关闭空闲的再派；'
-      + (detail.hostSource === 'host-settings'
-        ? '宿主设置（设置 → 子代理 → 最大活跃子代理数；settings 的 subagent.maxActiveSubagents）才是硬容量，'
-          + '插件限额不得高于它；宿主值 5 秒内跟随。'
-        : '确需扩容：宿主设置可读时以宿主为准；读不到时改 $DSH_HOME/dsh-leader/config.json 的 '
-          + 'maxActiveSubagents（或 PATCH /dsh-leader/api/config），它只是宿主默认值 8 的镜像。')
-      + '/leader reset 不适用此门：它只重置会话开关，不释放名额、也不改上限。'
+      + '调大或不设置软限额请改 $DSH_HOME/dsh-leader/config.json 的 concurrencyLimit'
+      + '（或 PATCH /dsh-leader/api/config；null = 不设置，不拦）。'
+      + '/leader reset 不适用此门：它只重置会话开关，不释放名额、也不改限额。'
   }
 
   /** tools/pre-execute：派活门禁 + 主代理自我执行检测（selfExecCheck）。 */
@@ -2946,11 +2920,11 @@ function createFallbackRuntime(config) {
     archiveIdle: async () => ({ archived: 0, failed: 0, unresolved: 0 }),
     waitForStartupScan: () => Promise.resolve({ archived: 0, failed: 0, unresolved: 0 }),
     capacity: () => ({
-      fits: false,
+      limited: false,
+      limit: null,
+      active: 0,
+      atLimit: false,
       reason: '运行期初始化失败',
-      workersPerWave: 0,
-      verifiersPerWave: 0,
-      waves: 0,
     }),
     startWatchdog: () => () => {},
     setWorkspaceRegistry: () => {},

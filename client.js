@@ -2,8 +2,8 @@
  * dsh-leader — Client half.
  *
  * One surface: the plugin detail section (plugins.detail.section). It holds
- * the read-only status card with its single manual refresh, then Subagent
- * Model, Governance Strength, Archive and Concurrency.
+ * the read-only status card with its single manual refresh, then the agent
+ * count slider, Subagent Model, Governance Strength and Archive.
  *
  * Every write goes through the host HTTP API under /dsh-leader/api; no JSX, no
  * imports, no build. Styling is inline on the host's --dsw-alias-* tokens plus
@@ -59,6 +59,9 @@ window.__ModuleLoader__.load({
       dispatchCapMode: "gate.dispatchCapMode",
     }
     const DEFAULT_REUSE_MINUTES = 15
+    /* Native range cannot express "unlimited": 1..32 ticks plus an explicit
+       "not set" option (null, selected by default). 32 is a scale, not a cap. */
+    const CONCURRENCY_SLIDER_MAX = 32
     const MIN_REUSE_MINUTES = 1
     const MAX_REUSE_MINUTES = 120
     const MODES = ["off", "audit", "enforce"]
@@ -102,7 +105,7 @@ window.__ModuleLoader__.load({
       "action.refresh": m("刷新", "Refresh"),
       "action.refreshing": m("刷新中", "Refreshing"),
 
-      /* Card 1 — Subagent Model. */
+      /* Card 2 — Agent count slider (above Subagent Model). */
       "model.title": m("子代理模型", "Subagent Model"),
       "model.tag": m("默认继承", "Inherited by default"),
       "model.tip.lead": m(
@@ -129,7 +132,7 @@ window.__ModuleLoader__.load({
         "选项（以及宿主提供时的成本倍率）同源自宿主模型列表；allow-list（“允许 Agent 为子智能体选择模型”）为空或关闭时此行隐藏，不渲染死控件。思考等级按所选模型自己的声明渲染，未声明则隐藏等级行，不写死枚举。每次选择只写一个键（dispatchModel / dispatchEffort），走 PATCH /config。",
         "Options — and cost multipliers when the host supplies them — mirror the host model list; when the allow-list (“Allow the agent to choose models for subagents”) is empty or off, this row hides instead of rendering a dead control. Effort levels render from the selected model's own declaration — models without one hide the effort row; nothing is hard-coded. Each choice writes exactly one key (dispatchModel / dispatchEffort) via PATCH /config."),
 
-      /* Card 2 — Governance Strength. */
+      /* Card 3 — Governance Strength. */
       "gov.title": m("治理强度", "Governance Strength"),
       "gov.desc": m(
         "一个旋钮控制五个门禁键：选档后下方映射随之变化。",
@@ -143,15 +146,15 @@ window.__ModuleLoader__.load({
       "gov.custom": m("自定义组合：选一档统一五个键。", "Custom mix: pick a tier to normalize all five keys."),
       "gov.mapped": m("映射的门禁键", "Mapped gate keys"),
       "gov.note": m(
-        "高级阈值（selfExecRunThreshold / selfExecRunWindowMinutes 等）在 config.json，此处不给控件；并发限额与宿主硬容量见「并发」卡。",
-        "Fine-grained overrides (selfExecRunThreshold, selfExecRunWindowMinutes, …) live in config.json — no controls here. The concurrency limit and the host's hard capacity live in the Concurrency card."),
+        "高级阈值（selfExecRunThreshold / selfExecRunWindowMinutes 等）在 config.json，此处不给控件；agent 数量软限额见「同时开启的 agent 数量」卡。",
+        "Fine-grained overrides (selfExecRunThreshold, selfExecRunWindowMinutes, …) live in config.json — no controls here. The agent count soft limit lives in the Agent Count Limit card."),
       "gate.routeGate": m("路由门禁", "Route gate"),
       "gate.routeModelCheck": m("模型/等级核对", "Model & effort check"),
       "gate.selfExecCheck": m("自行变更门禁", "Self-change gate"),
       "gate.selfExecReadRun": m("连读运行门禁", "Read & run gate"),
       "gate.dispatchCapMode": m("派活上限模式", "Dispatch cap mode"),
 
-      /* Card 3 — Archive. */
+      /* Card 4 — Archive. */
       "archive.title": m("归档", "Archive"),
       "archive.desc": m(
         "已完成的子代理保留 %s 分钟后自动归档，归档前可复用。",
@@ -166,21 +169,22 @@ window.__ModuleLoader__.load({
         "重新打开「完成即归档」后此窗口才生效。",
         "Turn Archive on complete back on to apply this window."),
 
-      /* Card 4 — Concurrency. */
-      "conc.title": m("并发", "Concurrency"),
+      /* Card 1 — Agent count soft limit (rendered above Model). */
+      "conc.title": m("同时开启的 agent 数量", "Agent Count Limit"),
       "conc.desc": m(
-        "同时开启的 agent 数量。插件限额不会超过宿主上限，宿主设置才是硬容量。",
-        "How many subagents may run at once. The plugin limit never exceeds the host cap; the host setting is the hard capacity."),
+        "用多少由你决定：1 到 %s，或选「不设置」。设一个上限可让闲置 agent 被复用。",
+        "You decide how many: 1 to %s, or choose “Not set”. A cap lets idle agents get reused."),
       "conc.label": m("同时开启的 agent", "Simultaneous agents"),
-      "conc.aria": m("同时开启的 agent 数量，1 到宿主上限", "Simultaneous agents, 1 to the host cap"),
-      "conc.readout": m("生效 %s / 宿主上限 %s", "Effective %s / host cap %s"),
-      "conc.followHost": m("跟随宿主上限", "Follow host"),
+      "conc.aria": m("同时开启的 agent 数量，1 到 %s；不设置则不拦", "Simultaneous agents, 1 to %s; not set means no plugin block"),
+      "conc.readout": m("插件软限额 %s；宿主上限 %s（仅供参考）", "Plugin soft limit %s; host cap %s (reference only)"),
+      "conc.unset": m("不设置", "Not set"),
+      "conc.followHost": m("不设置（不拦）", "Not set (no block)"),
       "conc.note": m(
-        "插件限额不会超过宿主上限，宿主设置才是硬容量；选「跟随宿主上限」即删除插件限额。",
-        "The plugin limit never exceeds the host cap; the host setting is the hard capacity. “Follow host” removes the plugin limit."),
-      "conc.unavailable": m(
-        "宿主上限不可用：/state 未给出 hostMaxActiveSubagents，暂不显示并发滑块。",
-        "Host cap unavailable: /state does not report hostMaxActiveSubagents, so the concurrency slider stays hidden."),
+        "不设上限＝插件不拦截，但也不会复用已有子代理；每次派活都新拉一个 agent，任务一多就容易无限堆积、造成卡顿。建议设一个上限，让闲置 agent 被复用。",
+        "No limit: the plugin won't block or reuse existing subagents — every dispatch spawns a fresh agent, so busy stretches pile up and lag. Set a cap so idle agents get reused."),
+      "conc.scaleNote": m(
+        "滑块刻度 1..%s 只是常用范围；设到 %s 时若宿主上限更低，由宿主先拦。",
+        "The 1..%s scale is just a convenient range; if the host cap is lower, the host blocks first."),
     }
 
     const isZh = (snapshot) => {
@@ -494,7 +498,8 @@ window.__ModuleLoader__.load({
       const [windowMinutes, setWindowMinutes] = useState(DEFAULT_REUSE_MINUTES)
       const [windowDraft, setWindowDraft] = useState(String(DEFAULT_REUSE_MINUTES))
       const [concurrencyLimit, setConcurrencyLimit] = useState(null)
-      const [concurrencyDraft, setConcurrencyDraft] = useState("")
+      // "unset" = 不设置（null，默认选中）；numeric string = 1..32 刻度值。
+      const [concurrencyDraft, setConcurrencyDraft] = useState("unset")
       const [effectiveMax, setEffectiveMax] = useState(null)
       const [saving, setSaving] = useState(null)
       const [saveError, setSaveError] = useState(null)
@@ -527,18 +532,13 @@ window.__ModuleLoader__.load({
             setWindowMinutes(minutes)
             setWindowDraft(String(minutes))
           }
-          /* 并发：硬上限只认 hostMaxActiveSubagents；读不到就隐藏滑块，不拿
-             effectiveMaxActiveSubagents 冒充宿主上限。 */
+          /* 并发软限额：null = 不设置（默认）；设置值按 1..32 刻度展示，超出刻度仍如实显示数值。 */
           if (savingRef.current !== "concurrency") {
             const hostMax = positiveIntOrNull(data.hostMaxActiveSubagents)
             const limit = positiveIntOrNull(data.concurrencyLimit)
             setConcurrencyLimit(limit)
             setEffectiveMax(numberOrNull(data.effectiveMaxActiveSubagents))
-            if (hostMax === null) {
-              setConcurrencyDraft("")
-            } else {
-              setConcurrencyDraft(String(limit === null ? hostMax : Math.min(limit, hostMax)))
-            }
+            setConcurrencyDraft(limit === null ? "unset" : String(Math.min(CONCURRENCY_SLIDER_MAX, limit)))
           }
         } catch (error) {
           if (seq !== stateSeq.current) return
@@ -743,35 +743,32 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /* Card 4: the slider max is the host cap, never a number of our own.
-         One PATCH writes concurrencyLimit; null means "follow the host". */
+      /* Card 1: the slider scale is 1..32 (a scale, not a cap); "unset" writes null.
+         Host cap is reference only — the plugin never clamps the user's choice. */
       const saveConcurrency = async (raw) => {
         if (savingRef.current !== null) return
-        const hostMax = positiveIntOrNull(stateData && stateData.hostMaxActiveSubagents)
-        if (hostMax === null) return
         const parsed = Number.parseInt(String(raw), 10)
-        const fallback = concurrencyLimit === null ? hostMax : Math.min(concurrencyLimit, hostMax)
-        const clamped = Number.isFinite(parsed) ? Math.min(hostMax, Math.max(1, parsed)) : fallback
-        setConcurrencyDraft(String(clamped))
-        if (concurrencyLimit === null ? clamped === hostMax : clamped === concurrencyLimit) return
+        const next = Number.isFinite(parsed) ? Math.min(CONCURRENCY_SLIDER_MAX, Math.max(1, parsed)) : null
+        const fallback = concurrencyLimit === null ? "unset" : String(Math.min(CONCURRENCY_SLIDER_MAX, concurrencyLimit))
+        setConcurrencyDraft(next === null ? "unset" : String(next))
+        if (concurrencyLimit === next) return
         const field = "concurrency"
         const seq = beginSave(field)
         try {
           const body = await requestJson("/config", {
             method: "PATCH",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ concurrencyLimit: clamped }),
+            body: JSON.stringify({ concurrencyLimit: next }),
           }, t)
           if (seq !== saveSeq.current[field]) return
           const config = configOf(body)
-          const value = config !== null ? positiveIntOrNull(config.concurrencyLimit) : null
-          const next = value === null ? clamped : Math.min(value, hostMax)
-          setConcurrencyLimit(next)
-          setConcurrencyDraft(String(next))
-          setEffectiveMax(next)
+          const stored = config !== null ? positiveIntOrNull(config.concurrencyLimit) : null
+          setConcurrencyLimit(stored)
+          setConcurrencyDraft(stored === null ? "unset" : String(Math.min(CONCURRENCY_SLIDER_MAX, stored)))
+          if (stored !== null) setEffectiveMax(stored)
         } catch (error) {
           if (seq === saveSeq.current[field]) {
-            setConcurrencyDraft(String(fallback))
+            setConcurrencyDraft(fallback)
             setSaveError({ field: field, message: messageOf(error, t) })
           }
         } finally {
@@ -779,10 +776,8 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const followHostCap = async () => {
-        if (savingRef.current !== null) return
-        const hostMax = positiveIntOrNull(stateData && stateData.hostMaxActiveSubagents)
-        if (hostMax === null || concurrencyLimit === null) return
+      const unsetConcurrency = async () => {
+        if (savingRef.current !== null || concurrencyLimit === null) return
         const field = "concurrency"
         const seq = beginSave(field)
         try {
@@ -793,8 +788,7 @@ window.__ModuleLoader__.load({
           }, t)
           if (seq !== saveSeq.current[field]) return
           setConcurrencyLimit(null)
-          setConcurrencyDraft(String(hostMax))
-          setEffectiveMax(hostMax)
+          setConcurrencyDraft("unset")
         } catch (error) {
           if (seq === saveSeq.current[field]) setSaveError({ field: field, message: messageOf(error, t) })
         } finally {
@@ -1121,65 +1115,64 @@ window.__ModuleLoader__.load({
           windowRow,
           archiveHint))
 
-      /* ---------- Card 4: Concurrency ---------- */
+      /* ---------- Card 1: Agent count soft limit (above Subagent Model) ---------- */
       const hostMax = positiveIntOrNull(data && data.hostMaxActiveSubagents)
-      const shownLimit = hostMax === null ? null : (concurrencyLimit === null ? hostMax : Math.min(concurrencyLimit, hostMax))
-      const fallbackLimit = shownLimit === null ? "" : String(shownLimit)
+      const unset = concurrencyLimit === null
+      const shownValue = unset ? "" : String(Math.min(CONCURRENCY_SLIDER_MAX, concurrencyLimit))
       const effectiveValue = numberOrNull(effectiveMax)
-        ?? (hostMax === null ? null : (concurrencyLimit === null ? hostMax : Math.min(concurrencyLimit, hostMax)))
-      const followDisabled = controlsBusy || concurrencyLimit === null
+        ?? (unset ? hostMax : concurrencyLimit)
+      const unsetDisabled = controlsBusy || unset
       const concurrencyAlert = saveError !== null && saveError.field === "concurrency"
         ? h("div", { role: "alert", style: S.cardAlert, "data-dsh-leader-save-error": "concurrency" }, saveError.message)
         : null
-      const concurrencyControl = hostMax === null
-        ? h("p", { style: S.note, "data-dsh-leader-concurrency-note": "unavailable" }, t("conc.unavailable"))
-        : h("div", { style: S.controlRow, "data-dsh-leader-row": "concurrency" },
-          h("span", { style: S.controlLabel }, t("conc.label")),
-          h("input", {
-            type: "range",
-            min: 1,
-            max: hostMax,
-            step: 1,
-            value: concurrencyDraft === "" ? String(hostMax) : concurrencyDraft,
-            disabled: controlsBusy,
-            "aria-label": t("conc.aria"),
-            "data-dsh-leader-concurrency": "range",
-            "data-dsh-leader-ctl": "range",
-            style: controlsBusy ? S.rangeDisabled : S.range,
-            onChange: (event) => {
-              const raw = Number.parseInt(String(event && event.target ? event.target.value : ""), 10)
-              if (!Number.isFinite(raw)) return
-              setConcurrencyDraft(String(Math.min(hostMax, Math.max(1, raw))))
-            },
-            onPointerUp: () => { saveConcurrency(concurrencyDraft) },
-            onKeyUp: () => { saveConcurrency(concurrencyDraft) },
-            onBlur: () => { saveConcurrency(concurrencyDraft) },
-          }),
-          h("span", { style: S.valueBadge, "data-dsh-leader-concurrency-value": "value" },
-            concurrencyDraft === "" ? String(hostMax) : concurrencyDraft))
-      const concurrencyMeta = hostMax === null
-        ? null
-        : h("div", { style: S.metaRow },
-          h("span", { style: S.readout, "data-dsh-leader-concurrency-readout": "readout" },
-            fillAll(t("conc.readout"), [effectiveValue === null ? fallbackLimit : effectiveValue, hostMax])),
-          h("button", {
-            type: "button",
-            "data-dsh-leader-concurrency": "follow",
-            disabled: followDisabled,
-            style: followDisabled ? S.secondaryBusy : S.secondary,
-            onClick: () => { followHostCap() },
-          }, t("conc.followHost")))
+      // "unset" is an independent option above the range; when selected the slider sits at its minimum tick.
+      const sliderValue = concurrencyDraft === "unset" ? "1" : concurrencyDraft
+      const concurrencyControl = h("div", { style: S.controlRow, "data-dsh-leader-row": "concurrency" },
+        h("span", { style: S.controlLabel }, t("conc.label")),
+        h("input", {
+          type: "range",
+          min: 1,
+          max: CONCURRENCY_SLIDER_MAX,
+          step: 1,
+          value: sliderValue,
+          disabled: controlsBusy,
+          "aria-label": fillCopy(t("conc.aria"), CONCURRENCY_SLIDER_MAX),
+          "data-dsh-leader-concurrency": "range",
+          "data-dsh-leader-ctl": "range",
+          style: controlsBusy ? S.rangeDisabled : S.range,
+          onChange: (event) => {
+            const raw = Number.parseInt(String(event && event.target ? event.target.value : ""), 10)
+            if (!Number.isFinite(raw)) return
+            setConcurrencyDraft(String(Math.min(CONCURRENCY_SLIDER_MAX, Math.max(1, raw))))
+          },
+          onPointerUp: () => { saveConcurrency(concurrencyDraft) },
+          onKeyUp: () => { saveConcurrency(concurrencyDraft) },
+          onBlur: () => { saveConcurrency(concurrencyDraft) },
+        }),
+        h("span", { style: S.valueBadge, "data-dsh-leader-concurrency-value": "value" },
+          concurrencyDraft === "unset" ? t("conc.unset") : concurrencyDraft))
+      const concurrencyMeta = h("div", { style: S.metaRow },
+        h("button", {
+          type: "button",
+          "data-dsh-leader-concurrency": "unset",
+          disabled: unsetDisabled,
+          style: unsetDisabled ? S.secondaryBusy : S.secondary,
+          onClick: () => { unsetConcurrency() },
+        }, t("conc.followHost")),
+        h("span", { style: S.readout, "data-dsh-leader-concurrency-readout": "readout" },
+          fillAll(t("conc.readout"), [unset ? t("conc.unset") : (effectiveValue ?? shownValue), hostMax === null ? DASH : hostMax])))
 
       const concurrencyCard = h("div", { style: S.card, "data-dsh-leader-card": "concurrency" },
         h("div", { style: S.headerBlock },
           h("h3", { style: S.cardTitle }, t("conc.title")),
-          h("p", { style: S.cardDesc }, t("conc.desc")),
+          h("p", { style: S.cardDesc }, fillCopy(t("conc.desc"), CONCURRENCY_SLIDER_MAX)),
           concurrencyAlert),
         h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "concurrency" }),
         h("div", { style: S.cardBody, "aria-busy": controlsBusy ? "true" : undefined },
-          concurrencyControl,
           concurrencyMeta,
-          h("p", { style: S.noteSpaced }, t("conc.note"))))
+          concurrencyControl,
+          h("p", { style: S.noteSpaced }, t("conc.note")),
+          h("p", { style: S.note }, fillCopy(t("conc.scaleNote"), CONCURRENCY_SLIDER_MAX))))
 
       return h("section", {
         style: S.page,
@@ -1187,10 +1180,10 @@ window.__ModuleLoader__.load({
         "data-dsh-leader-settings": "settings",
       },
       statusCard,
+      concurrencyCard,
       modelCard,
       govCard,
-      archiveCard,
-      concurrencyCard)
+      archiveCard)
     }
 
     function isLeaderSubject(subject) {

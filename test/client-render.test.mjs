@@ -378,7 +378,7 @@ test("插件详情页：只注册 plugins.detail.section，状态卡 + 四张配
   assert.equal(page.props["data-dsh-leader-settings"], "settings", "scoped style hook sits on the page")
   assert.deepEqual(
     cardsOf(tree).map((card) => card.props["data-dsh-leader-card"]),
-    ["card", "model", "governance", "archive", "concurrency"],
+    ["card", "concurrency", "model", "governance", "archive"],
   )
   assert.equal(cardOf(tree, "card").props["data-dsh-leader-status"], "readonly")
 
@@ -392,7 +392,10 @@ test("插件详情页：只注册 plugins.detail.section，状态卡 + 四张配
   assert.equal(textOf(cardOf(tree, "model")).includes("Subagent Model"), true)
   assert.equal(textOf(cardOf(tree, "governance")).includes("Governance Strength"), true)
   assert.equal(textOf(cardOf(tree, "archive")).includes("Archive"), true)
-  assert.equal(textOf(cardOf(tree, "concurrency")).includes("Concurrency"), true)
+  assert.equal(textOf(cardOf(tree, "concurrency")).includes("Agent Count Limit"), true)
+  // Boss 定稿：滑杆卡必须在模型卡正上方。
+  const cardNames = cardsOf(tree).map((card) => card.props["data-dsh-leader-card"])
+  assert.ok(cardNames.indexOf("concurrency") < cardNames.indexOf("model"), "slider card sits above model card")
 })
 
 test("插件详情页：非 dsh-leader 主体不渲染任何内容", async (t) => {
@@ -814,36 +817,43 @@ test("卡3：回车提交窗口，两个键各写各的", async (t) => {
 
 /* —— 卡 4：并发 —— */
 
-test("卡4：滑块 1..宿主上限，跟随宿主时生效值=宿主上限", async (t) => {
+test("卡1：默认不设置（null）选中，滑杆 1..32 刻度，宿主上限仅供参考", async (t) => {
   const mounted = await mount(t, { state: HOST_STATE })
   const card = cardOf(mounted.tree, "concurrency")
-  assert.match(textOf(card), /How many subagents may run at once/)
+  assert.match(textOf(card), /You decide how many/)
   const range = oneAttr(card, "data-dsh-leader-concurrency", "range")
   assert.equal(range.type, "input")
   assert.equal(range.props.type, "range")
   assert.equal(range.props.min, 1)
-  assert.equal(range.props.max, 8, "max comes from hostMaxActiveSubagents")
+  assert.equal(range.props.max, 32, "scale is 1..32, not the host cap")
   assert.equal(range.props.step, 1)
-  assert.equal(range.props.value, "8")
-  assert.match(textOf(oneAttr(card, "data-dsh-leader-concurrency-readout", "readout")), /Effective 8 \/ host cap 8/)
-  assert.equal(oneAttr(card, "data-dsh-leader-concurrency", "follow").props.disabled, true, "already following the host cap")
-  assert.match(textOf(card), /hard capacity/, "the copy says the host cap is the hard limit")
+  assert.equal(range.props.value, "1", "slider sits at minimum while 'Not set' is selected")
+  assert.equal(range.props.disabled, false, "slider is the way to choose a cap")
+  assert.equal(textOf(oneAttr(card, "data-dsh-leader-concurrency-value", "value")), "Not set")
+  assert.match(textOf(oneAttr(card, "data-dsh-leader-concurrency-readout", "readout")), /Plugin soft limit Not set; host cap 8/)
+  assert.equal(oneAttr(card, "data-dsh-leader-concurrency", "unset").props.disabled, true, "already unset")
+  // Boss 定稿文案：中文/英文按 locale 单选，声明不设上限的后果与设上限的好处。
+  const helper = findAll(card, (node) => node.props && node.props["data-dsh-leader-note"] !== undefined)
+  assert.ok(textOf(card).includes("No limit: the plugin won't block or reuse existing subagents"), "final helper copy present")
+  assert.ok(textOf(card).includes("Set a cap so idle agents get reused"), "final helper copy present")
+  assert.doesNotMatch(textOf(card), /hard capacity/)
 })
 
-test("卡4：/state 的 concurrencyLimit 作为滑块初值", async (t) => {
+test("卡1：/state 的 concurrencyLimit 作为滑杆初值，25 等超过 8 不被 host 封顶", async (t) => {
   const mounted = await mount(t, {
-    state: Object.assign({}, HOST_STATE, { concurrencyLimit: 2, effectiveMaxActiveSubagents: 2 }),
+    state: Object.assign({}, HOST_STATE, { concurrencyLimit: 25, effectiveMaxActiveSubagents: 25 }),
   })
   const card = cardOf(mounted.tree, "concurrency")
-  assert.equal(oneAttr(card, "data-dsh-leader-concurrency", "range").props.value, "2")
-  assert.match(textOf(oneAttr(card, "data-dsh-leader-concurrency-readout", "readout")), /Effective 2 \/ host cap 8/)
-  assert.equal(oneAttr(card, "data-dsh-leader-concurrency", "follow").props.disabled, false)
+  assert.equal(oneAttr(card, "data-dsh-leader-concurrency", "range").props.value, "25")
+  assert.match(textOf(oneAttr(card, "data-dsh-leader-concurrency-readout", "readout")), /Plugin soft limit 25; host cap 8/)
+  assert.equal(oneAttr(card, "data-dsh-leader-concurrency", "unset").props.disabled, false)
 })
 
-test("卡4：拖动不写，松手 PATCH concurrencyLimit；跟随宿主写 null", async (t) => {
+test("卡1：拖动不写，松手 PATCH concurrencyLimit；不设置写 null", async (t) => {
   const mounted = await mount(t, { state: HOST_STATE })
   let tree = await mounted.render()
 
+  // 从「不设置」点击范围滑杆：先选值，再松手写入。
   oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "range")
     .props.onChange({ target: { value: "3" } })
   tree = await mounted.render()
@@ -856,34 +866,32 @@ test("卡4：拖动不写，松手 PATCH concurrencyLimit；跟随宿主写 null
   tree = await mounted.render()
   assert.equal(mounted.server.configCalls().length, 1)
   assert.deepEqual(JSON.parse(mounted.server.configCalls()[0].init.body), { concurrencyLimit: 3 })
-  assert.match(textOf(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency-readout", "readout")), /Effective 3 \/ host cap 8/)
-  assert.equal(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "follow").props.disabled, false)
+  assert.match(textOf(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency-readout", "readout")), /Plugin soft limit 3; host cap 8/)
+  assert.equal(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "unset").props.disabled, false)
 
   mounted.server.enqueueConfig({ ok: true, config: { concurrencyLimit: null }, errors: [] })
-  await oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "follow").props.onClick()
+  await oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "unset").props.onClick()
   await flush()
   tree = await mounted.render()
   assert.deepEqual(JSON.parse(mounted.server.configCalls()[1].init.body), { concurrencyLimit: null })
-  assert.equal(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "range").props.value, "8")
-  assert.match(textOf(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency-readout", "readout")), /Effective 8 \/ host cap 8/)
+  assert.equal(textOf(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency-value", "value")), "Not set")
+  assert.match(textOf(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency-readout", "readout")), /Plugin soft limit Not set; host cap 8/)
 })
 
-test("卡4：输入永不超过宿主上限；宿主上限缺失时隐藏滑块并说明", async (t) => {
+test("卡1：输入最多到 32 刻度；宿主上限缺失仍显示滑杆（不依赖 hostMaxActiveSubagents）", async (t) => {
   const mounted = await mount(t, { state: HOST_STATE })
   let tree = await mounted.render()
   oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "range")
     .props.onChange({ target: { value: "99" } })
   tree = await mounted.render()
   const range = oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "range")
-  assert.equal(range.props.value, "8", "clamped to the host cap")
-  assert.equal(range.props.max, 8)
+  assert.equal(range.props.value, "32", "clamped to visible scale 32")
+  assert.equal(range.props.max, 32)
 
-  const hidden = await mount(t)
-  const card = cardOf(hidden.tree, "concurrency")
-  assert.equal(attrCount(card, "data-dsh-leader-concurrency", "range"), 0, "no slider without a host cap")
-  const note = oneAttr(card, "data-dsh-leader-concurrency-note", "unavailable")
-  assert.match(textOf(note), /hostMaxActiveSubagents/)
-  assert.equal(findAll(hidden.tree, (node) => node.props.role === "alert").length, 0, "a missing cap is not an error")
+  const noHost = await mount(t)
+  const card = cardOf(noHost.tree, "concurrency")
+  assert.equal(attrCount(card, "data-dsh-leader-concurrency", "range"), 1, "slider renders without host cap")
+  assert.equal(findAll(noHost.tree, (node) => node.props.role === "alert").length, 0, "missing host cap is not an error")
 })
 
 /* —— 写失败、刷新、样式、双语 —— */
@@ -976,6 +984,8 @@ test("中文 locale：三卡标题、档位、归档与跟随文案全部中文"
   assert.doesNotMatch(textOf(model), /Follow the leader/)
 
   const conc = cardOf(tree, "concurrency")
-  assert.match(textOf(conc), /并发/)
-  assert.match(textOf(oneAttr(conc, "data-dsh-leader-concurrency-note", "unavailable")), /hostMaxActiveSubagents/, "Chinese locale keeps the technical key")
+  assert.match(textOf(conc), /同时开启的 agent 数量/)
+  assert.match(textOf(conc), /不设上限＝插件不拦截，但也不会复用已有子代理/, "Boss final Chinese helper copy")
+  assert.match(textOf(conc), /建议设一个上限，让闲置 agent 被复用/, "Boss final Chinese helper copy")
+  assert.doesNotMatch(textOf(conc), /No limit: the plugin won't block/, "no English mixed in Chinese locale")
 })

@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 圆角徽章（60×60，2px 透明边） | 插件在列表里的「工牌位」 | 与 `dsh-structured` 的既有图标同一套容器语言，换主题不漏底 |
 | 上扬的楔（圆头折线） | 主代理：发号施令的那一个 | 楔＝前进队形的锋尖；不是箭头，不指向「上传/跳转」 |
-| 三枚等距竖格 | 被切片派出去的活 | 等宽等距＝编制，不是图表；三格＝一组（默认 `sliceGroupSize` = 5，图标不写数字） |
+| 三枚等距竖格 | 被切片派出去的活 | 等宽等距＝派出去的几片活，不是图表、不是编制；三格只是造型（图标不写数字） |
 | 令蓝 `#2F62F0` | 指挥/主操作 | 5.09:1 vs 白、3.65:1 vs 深底，两端都能立住 |
 
 一句话边界：**图标不承载状态**（开关、失败、容量都不进口径图标），状态只在设置卡与文案里表达。
@@ -170,8 +170,8 @@ render(32, ROOT / "assets" / "icon-32.png")
 ├──────────────────────────────────────────────────────────────────────┤
 │ 3  并行优先                                               开关 + 数值 │
 │    打开后：能切就并行，更快，也更费 token                             │
-│    [ ] 并行优先（默认关）              切片组 ≤ [ 5 ]                │
-│    每波 5 片 + 1 验收 = 6 槽，余 2 槽留给重试（宿主上限 8）           │
+│    [ ] 并行优先（默认关）              并发上限 [ 不设上限 ]          │
+│    不设上限＝插件不拦截，但也不复用已有子代理；每次派活都新拉一个     │
 │    ⓘ 每一片都是一次完整对话：片越多，token 越贵。开关本身不花钱      │
 ├──────────────────────────────────────────────────────────────────────┤
 │ 4  回收与归档                                             开关 + 数值 │
@@ -218,9 +218,9 @@ render(32, ROOT / "assets" / "icon-32.png")
 | 头 | Leader · 项目大管家 | 根会话主代理只统筹、切片、派活、验收、收口 | 图标 32px + 状态徽标（只读） | `enabled` + 注入结果 |
 | 1 | 当前状态 | 这一轮注入了什么、读的是哪份文本 | 只读状态块 + 「复制指纹」按钮 | 注入结果（根/子、来源路径、行数、`order`、指纹） |
 | 2 | 派活门禁 | 只验头在不在，验不了话真不真 | **三态分段**（off / audit / enforce）+ **开关** | `routeGate`、`routeHeaderRequired` |
-| 3 | 并行优先 | 打开后更快，也更费 token | **开关** + **数值**（切片组 ≤ N）+ 只读容量行 | `parallelFirst`、`sliceGroupSize`、`maxActiveSubagents` |
+| 3 | 并行优先 | 打开后更快，也更费 token | **开关** + **并发上限滑杆**（默认不设上限）+ 只读容量行 | `parallelFirst`、`concurrencyLimit`、`maxActiveSubagents` |
 | 4 | 回收与归档 | 默认不自动归档；归档只收卡片 | **开关** + **数值**（联动禁用）+ **开关** | `archiveOnComplete`、`reuseWindowMinutes`、`teamArchiveOnRetire` |
-| 5 | 监控与审计 | 监听不花 token，提醒才计费 | **开关** + **数值** + **数值** + 只读路径 + **按钮** | `watchdog.enabled`、`watchdog.silentMinutes`、`auditLogMaxMB` |
+| 5 | 监控与审计 | 静默告警计时器不花 token，提醒才计费 | **开关** + **数值** + **数值** + 只读路径 + **按钮** | `watchdog.enabled`、`watchdog.silentMinutes`、`auditLogMaxMB` |
 | 6 | 合同文本 | 优先读用户覆盖，改完下一轮生效 | 只读预览 + **按钮组**（编辑/恢复出厂/打开文件） | `$DSH_HOME/dsh-leader/protocol.md` → 包内 `protocol.default.md` |
 | 7 | 兜底命令 | 设置页失效时，在会话里直接敲 | 只读代码块 + 「复制」 | `/leader status\|show\|on\|off\|close\|reset` |
 | 脚 | 版本 / 文档 / 反馈 | — | 链接 | `package.json` |
@@ -233,9 +233,9 @@ render(32, ROOT / "assets" / "icon-32.png")
 | `routeGate` | 三态分段 | `audit` | `off` / `audit` / `enforce` | 非法值一律显示 `audit`；选 `enforce` 时展开黄色提示条 |
 | `routeHeaderRequired` | 开关 | `true` | 开 / 关 | 关掉后合同不再要求 `[ROUTE]` 头，门禁退化为只记冲突 |
 | `parallelFirst` | 开关 | `false` | 开 / 关 | 关时 3 区其余控件仍可见但置灰（0 成本预览） |
-| `sliceGroupSize` | 数值（步进器） | `5` | 1–10 整数 | 非正整数回落 5；改值要同步重算容量行 |
-| `maxActiveSubagents` | 数值 + 只读注解 | `8` | ≥1 整数 | 宿主读不到时的**镜像回退值**；宿主设置可读时以宿主为准，改它不会让宿主多放行；容量行按 `w+ceil(w/g)+reserve ≤ N` 现算 |
-| `concurrencyLimit` | 滑块（1..宿主上限） | `null` | 1–4096 或 `null` | 插件侧同时开启的 agent 数，**只能调低**：生效值 = min(宿主上限, 限额)；滑块最大值取 `/state.hostMaxActiveSubagents`，不写死 32 |
+| `sliceGroupSize` | 数值（步进器） | `5` | 1–10 整数 | 容量展示用的分组宽度（纯算式，不建物理组）；非正整数回落 5 |
+| `maxActiveSubagents` | 只读注解 | `8` | ≥1 整数 | 宿主活跃子代理上限读不到时的**回退镜像值**；宿主设置可读时以宿主为准 |
+| `concurrencyLimit` | 滑块（软限额刻度 1–4096） | `null` | 1–4096 或 `null` | 插件侧同时开启 agent 数的**软限额**：设了就按它拦、不封顶、不压低；`null`＝不设置、插件不拦（走原版 dsh）；宿主上限只作参考读数，不参与限额计算；默认 `null` 保持选中态 |
 | `archiveOnComplete` | 开关 | `false` | 开 / 关 | **关时 `reuseWindowMinutes` 整行置灰**并注明「需上方打开」 |
 | `reuseWindowMinutes` | 数值 | `15` | ≥0（分钟） | 仅在自动归档开启时生效 |
 | `teamArchiveOnRetire` | 开关 | `false` | 开 / 关 | 与上两项独立 |
@@ -298,9 +298,14 @@ render(32, ROOT / "assets" / "icon-32.png")
 
 配套容量行（现算，不写死）：
 
-> **每波 5 片 + 1 验收 = 6 槽，余 2 槽留给重试（宿主上限 8）。**
+> **不设上限时插件不拦截，但每次派活都新拉一个 agent；任务一多容易无限堆积、造成卡顿。建议设一个上限，让闲置 agent 被复用。**
 
-规则：`parallelFirst` 为关时也要显示这条提示的**淡色版**（不藏），避免用户以为「关着就没成本」；数字由 `planWaves()` 出，不允许手写。
+并发上限滑杆 helper（按 `ctx.locale` 单选，不中英混排；原样落地）：
+
+> 中文：「不设上限＝插件不拦截，但也不会复用已有子代理；每次派活都新拉一个 agent，任务一多就容易无限堆积、造成卡顿。建议设一个上限，让闲置 agent 被复用。」
+> English: "No limit: the plugin won't block or reuse existing subagents — every dispatch spawns a fresh agent, so busy stretches pile up and lag. Set a cap so idle agents get reused."
+
+默认 `concurrencyLimit=null`＝不设上限，保持选中态。规则：`parallelFirst` 为关时也要显示「更快、更费 token」提示的淡色版（不藏），避免用户以为「关着就没成本」。
 
 ### 5.4 归档与「卡片不可消除」
 

@@ -4,6 +4,17 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.3.x (2026-11-28)
+
+### 变更
+
+- 作废「理想化工作组」角色设定。对照宿主源码核验（`docs/VERIFY-GROUP-REALITY.md`）：宿主只有平级 subagent，没有 verifier 角色、没有物理组，watchdog 只是插件的 `setInterval` 静默告警计时器、不是 agent。合同、README 与设计文档统一改为：验收＝一个普通 worker 子代理，仅用 prompt 约束它只读并返回 pass/fail＋证据，宿主不强制角色。切片、`[ROUTE]` 头、派活形态路由、自我执行门禁、派活模型/effort 对账、可用性优先全部保留不变。`planWaves()` 明确为只读容量展示：不建组、不设 verifier、不分波。
+- 并发上限滑杆 helper 文案（设置卡内，按 `ctx.locale` 单选，原样落地）：「不设上限＝插件不拦截，但也不会复用已有子代理；每次派活都新拉一个 agent，任务一多就容易无限堆积、造成卡顿。建议设一个上限，让闲置 agent 被复用。」`concurrencyLimit=null` 仍为默认并保持选中态；README 与 UI 规范同口径。
+
+### 修正
+
+- 0.2.0 历史条目中「容量按波次计算」「组大小」的措辞改为「容量只读展示、不建组、不分波」。
+
 ## 0.3.0 (2026-11-28)
 
 ### Added
@@ -168,11 +179,11 @@ dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准
 - **根会话合同注入**：根会话 system prompt 注入可编辑的 Leader 合同；<code>origin=subagent</code>、<code>delegationDepth&gt;0</code>、有 <code>parentSession(Id)</code> 的会话一律不注入。合同文本外置：<code>$DSH_HOME/dsh-leader/protocol.md</code> 优先，包内 <code>protocol.default.md</code> 兜底，按 mtime+size 热读。
 - **[ROUTE] / [SLICE-n] 派活头**：<code>tools/pre-execute</code> 解析 <code>subagent</code> / <code>subagent_fork</code> / <code>subagent_omp</code> 的 prompt；<code>routeGate</code> 支持 <code>off</code> / <code>audit</code> / <code>enforce</code>，<code>enforce</code> 对缺头或坏格式返回调用级 <code>deny</code>。
 - **模型 / 推理等级对账**：解析出 <code>[ROUTE]</code> 的 <code>model=</code> / <code>effort=</code> 后，与实际派发参数（<code>provider</code> / <code>model</code> / <code>reasoning_effort</code>）逐项比对；<code>routeModelCheck</code> 支持 <code>off</code> / <code>audit</code> / <code>enforce</code>，默认 <code>audit</code>。<code>off</code> 不核对；<code>audit</code> 只把 <code>declared</code> / <code>actual</code> / <code>mismatches</code> 记进 <code>dispatch</code> 事件；<code>enforce</code> 不一致时返回调用级 <code>deny</code>，只拒这一次调用，不改参数、不摘工具。未声明字段不算错；<code>model</code> 接受 <code>provider/model</code> 与纯 <code>model</code>，<code>effort</code> 比较忽略大小写与首尾空白。
-- **切片冲突检测**：会话级 scope 表，同一产物路径只允许一个 owner，公共文件（README / package.json / index.js / 锁文件）默认单 owner；<code>enforce</code> 下冲突整次拒绝，<code>audit</code> 下只记 <code>conflictCount</code>；容量按 <code>sliceGroupSize</code> / <code>maxActiveSubagents</code> 计算波次。
+- **切片冲突检测**：会话级 scope 表，同一产物路径只允许一个 owner，公共文件（README / package.json / index.js / 锁文件）默认单 owner；<code>enforce</code> 下冲突整次拒绝，<code>audit</code> 下只记 <code>conflictCount</code>；容量按 <code>sliceGroupSize</code> / <code>maxActiveSubagents</code> 只读展示（不建组、不分波）。
 - **生命周期与归档**：<code>subagent/start</code> / <code>subagent/end</code> 记账（runId、子会话 id、父会话 id、stopReason、耗时）；<code>/leader close &lt;agent&gt;</code> 调 <code>workspaceRegistry.archiveSession</code>；<code>archiveOnComplete=true</code> 时按 <code>reuseWindowMinutes</code> 计时归档；<code>session/disposed</code> 归档已跟踪的直接子代理；<code>teamArchiveOnRetire=true</code> 时在 <code>agent_teams_remove_member</code> 成功后归档，解析不到 session id 记 <code>degraded</code> 跳过。
 - **审计**：<code>$DSH_HOME/dsh-leader/audit.jsonl</code>，append-only JSONL，10 类事件（<code>dispatch</code> / <code>route-gate</code> / <code>slice-conflict</code> / <code>subagent-start</code> / <code>subagent-end</code> / <code>session-disposed</code> / <code>team-retire</code> / <code>archive</code> / <code>watchdog</code> / <code>degraded</code>），按 <code>auditLogMaxMB</code> 轮转（当前 + 2 份归档）；审计自身失败只计数，不抛。
 - **<code>/leader</code> 命令**：<code>status</code> / <code>show</code> / <code>on</code> / <code>off</code> / <code>close &lt;agent&gt;</code> / <code>reset</code>；<code>status</code> 末行输出固定 7 字段机器可读 JSON。
-- **设置页与 HTTP API**：宿主 <code>settings.section</code>（「Leader 合同」）提供状态卡、总开关、routeGate、并行优先、复用窗口 / 组大小 / watchdog 阈值、合同文本预览与编辑、恢复出厂、模型/推理等级核对下拉（<code>off</code> / <code>audit</code> / <code>enforce</code>）、子代理模型只读说明；loopback 路由 <code>GET /dsh-leader/api/state</code>、<code>PATCH /config</code>、<code>GET|PUT|DELETE /protocol</code>、<code>GET|POST /session</code>（方法白名单、请求体 ≤64KB、统一 JSON 错误）。
+- **设置页与 HTTP API**：宿主 <code>settings.section</code>（「Leader 合同」）提供状态卡、总开关、routeGate、并行优先、复用窗口 / 容量展示 / 静默告警阈值、合同文本预览与编辑、恢复出厂、模型/推理等级核对下拉（<code>off</code> / <code>audit</code> / <code>enforce</code>）、子代理模型只读说明；loopback 路由 <code>GET /dsh-leader/api/state</code>、<code>PATCH /config</code>、<code>GET|PUT|DELETE /protocol</code>、<code>GET|POST /session</code>（方法白名单、请求体 ≤64KB、统一 JSON 错误）。
 - **运行期配置层**：<code>$DSH_HOME/dsh-leader/config.json</code> 优先于 cordis 配置、再优先于出厂默认；mtime+size 热读，tmp+rename 原子写；删掉该文件即回到 cordis 配置。
 - **图标**：新增 <code>assets/icon.svg</code> / <code>icon-mono.svg</code> / <code>icon-32.png</code> / <code>icon-64.png</code> / <code>icon-180.png</code>（180px 市场卡片图，由 <code>icon.svg</code> 矢量渲染），<code>package.json</code> 的 <code>icon</code> 指向 <code>assets/icon.svg</code>。
 

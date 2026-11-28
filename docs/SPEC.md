@@ -59,15 +59,15 @@
 | <code>order</code> | <code>8000</code> | section 顺序 |
 | <code>routeGate</code> | <code>audit</code> | <code>off</code> 不解析 / <code>audit</code> 记账放行 / <code>enforce</code> 缺头或切片冲突 deny |
 | <code>parallelFirst</code> | <code>false</code> | 已归一与暴露；v0.2 无行为接线（合同文本未按此插值） |
-| <code>sliceGroupSize</code> | <code>5</code> | 容量展示：每波 worker/verifier 计算 |
+| <code>sliceGroupSize</code> | <code>5</code> | 容量展示用的分组宽度（纯算式，不建物理组） |
 | <code>maxActiveSubagents</code> | <code>8</code> | 宿主活跃子代理上限读不到时的回退镜像：容量展示 + 派活门禁（见 §4 与 [`docs/DISPATCH-CAP.md`](DISPATCH-CAP.md)） |
-| <code>concurrencyLimit</code> | <code>null</code> | 插件侧同时开启的 agent 数（1–4096）；只能把宿主上限调低，生效值 = min(宿主上限, 限额)，<code>null</code>＝跟随宿主 |
+| <code>concurrencyLimit</code> | <code>null</code> | 插件侧同时开启 agent 数的软限额（1–4096）；<code>null</code>＝不设置、插件不拦（走原版 dsh），设为 N 则达 N 拦；生效值 = <code>pluginLimit ?? hostLimit</code>，宿主上限只作参考读数，不封顶、不压低 |
 | <code>dispatchCapMode</code> | <code>enforce</code> | 达上限时 <code>audit</code> 只记账 / <code>enforce</code> 拒这一次新建 |
 | <code>routeHeaderRequired</code> | <code>true</code> | 已归一与暴露；v0.2 门禁始终解析，未按此键改变判定 |
 | <code>archiveOnComplete</code> | <code>true</code> | <code>subagent/end</code> 后是否计时自动归档（自动归档调用传 <code>stopActivity:false</code>） |
 | <code>reuseWindowMinutes</code> | <code>15</code> | 自动归档延迟（仅 <code>archiveOnComplete=true</code>） |
 | <code>teamArchiveOnRetire</code> | <code>false</code> | 团队退役后归档：监听 <code>agent_teams_remove_member</code> 成功，id 解析不到则记 degraded 跳过 |
-| <code>watchdog.enabled</code> | <code>true</code> | 是否启动静默 watchdog |
+| <code>watchdog.enabled</code> | <code>true</code> | 是否启动静默告警计时器（非 agent） |
 | <code>watchdog.silentMinutes</code> | <code>10</code> | 静默阈值 |
 | <code>auditLogMaxMB</code> | <code>5</code> | audit.jsonl 轮转上限（当前 + 2 份归档） |
 
@@ -103,7 +103,7 @@
 - <code>enforce</code>：先只读预检（本次全部声明，全有或全无），冲突整次 deny，不做半登记；已派出的不撤销（F15）。
 - <code>audit</code>：与 enforce 共用声明表，能登记就登记，冲突只记 <code>conflictCount</code>。
 - 无 <code>[SLICE-n]</code> 时按 <code>[ROUTE]</code> 的「写入范围」登记 <code>route#turn</code>；写入范围支持顿号/逗号/分号分隔多路径。
-- 容量：<code>planWaves</code> 以 <code>maxActiveSubagents</code>（8）、reserve 2、<code>sliceGroupSize</code>（5）算每波 <code>w + ceil(w/groupSize)</code>；<code>/leader status</code> 展示「活跃/上限、切片数、每波 worker + verifier」。切片数取本会话已登记 scope 数，其次最近一次派活的切片数，都没有显示 <code>-</code>；watchdog 是 0 token 监听，不占槽位。同一个 <code>maxActiveSubagents</code> 也是派活门禁的上限：本会话活跃直接子代理达上限时按 <code>dispatchCapMode</code>（默认 <code>enforce</code>）先于宿主拒这一次新建（<code>audit</code> 只记 <code>dispatch-cap</code>），<code>send_message</code> 不在门禁内。
+- 容量：<code>planWaves</code> 是只读展示，按 <code>maxActiveSubagents</code>（8）、<code>sliceGroupSize</code>（5）算「每波能放几片」；不建组、不派活、不占槽位、不拦派活。它算出的 worker/verifier/reserve/wave 只是数字，宿主没有 verifier 角色、没有物理组、没有波次编排。<code>/leader status</code> 展示「活跃/上限、切片数」。切片数取本会话已登记 scope 数，其次最近一次派活的切片数，都没有显示 <code>-</code>；watchdog 是 0 token 静默告警计时器，不占槽位、不做判决。同一个 <code>maxActiveSubagents</code> 也是派活门禁的上限：本会话活跃直接子代理达上限时按 <code>dispatchCapMode</code>（默认 <code>enforce</code>）先于宿主拒这一次新建（<code>audit</code> 只记 <code>dispatch-cap</code>），<code>send_message</code> 不在门禁内。
 
 ### 5. 生命周期（PLAN §4.6）
 
@@ -112,7 +112,7 @@
 - 团队退役：<code>teamArchiveOnRetire=true</code> 时才注册 <code>tools/post-execute</code> 监听（false 时零注册、调用链零副作用）；在 <code>agent_teams_remove_member</code> 成功后，用参数/结果或 <code>session/event</code> 的 <code>team/member</code> 映射解析子会话 id 后归档；解析不到记 <code>degraded</code>（<code>team-retire-unresolved</code>）并跳过，不猜。监听器只包自己的旁路逻辑，<code>next()</code> 原样返回，下游监听器异常照常传播，不吞成 accept。
 - 归档服务通过 <code>ctx.inject(['workspaceRegistry'])</code> 可选获取；缺失/失败记 <code>degraded</code> 并跳过，不抛。
 - <code>stopReason !== 'completed'</code> 计入 <code>abnormalEnds</code> 并落 audit。
-- watchdog：<code>silentMinutes</code> 内无活动且 <code>activeCount&gt;0</code> → 记 <code>event:"watchdog"</code>、<code>watchdogAlerts++</code>；v0.2 没有可确认的「安全注入提醒」API，只记账不注入。
+- watchdog：插件内的静默告警计时器（<code>setInterval</code>），<code>silentMinutes</code> 内无活动且 <code>activeCount&gt;0</code> → 记 <code>event:"watchdog"</code>、<code>watchdogAlerts++</code>；不是 agent，不做判决。v0.2 没有可确认的「安全注入提醒」API，只记账不注入。
 
 ### 6. 审计（PLAN §4.8）
 

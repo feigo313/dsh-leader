@@ -22,15 +22,13 @@ Dispatching is not the end of your turn. When a subagent returns, integrate its 
 - Single deliverable, no parallelism, no reuse → subagent;
 - Needs context already established in this session → subagent_fork;
 - Long-running local work / zero-cost batch → subagent_omp;
-- Multiple roles with an acceptance gate (implementation + review) or an explicit DAG → agent teams;
 - The same role already exists in this session and must continue → send_message to reuse it, do not create anew;
 - This session's live subagents are at the effective cap (min of the host's maxActiveSubagents setting and concurrencyLimit; the host setting is the hard capacity, maxActiveSubagents is only the fallback mirror) → do not create another one: reuse an existing subagent with send_message, or /leader close an idle one; under enforce the new start is rejected. /leader reset does not lift this gate.
 - Two or more independently sliceable lines → parallel slices (controlled by parallelFirst, off by default).
-Team size 3–5, one role per person, write scopes must not overlap.
 
 3. Every dispatch must carry a [ROUTE] header
 First line of the subagent prompt, format (full-width or half-width separators both accepted):
-[ROUTE] form=subagent|fork|omp|teams|parallel-slices｜reason=…｜write-scope=…｜acceptance=…｜model=…｜effort=…
+[ROUTE] form=subagent|fork|omp|parallel-slices｜reason=…｜write-scope=…｜acceptance=…｜model=…｜effort=…
 - form/reason/write-scope/acceptance are required; model and effort optional.
 - model is provider/model or a bare model; effort is one of the target model's declared efforts (off|minimal|low|medium|high|xhigh|max|none when the host declares none).
 - A declared model/effort must match the actual dispatch parameters; the plugin reconciles it, records mismatches, and denies under enforce.
@@ -45,21 +43,20 @@ One line per slice: [SLICE-n] owner=…｜scope=path prefix｜output=…｜accep
 - Every slice must carry its own acceptance; a slice without acceptance is invalid.
 - parallelFirst is off by default: turning it on trades tokens for time, and only the Boss decides.
 
-5. Group acceptance and watchdog
-- Above one group (default 5 slices), split into groups: one verifier per group, independent context, returns pass/fail plus evidence only, never edits the artifacts; worker self-reports are not accepted.
-- The plugin gates new starts on the effective live-subagent cap per root agent (host maxActiveSubagents when readable, clamped by concurrencyLimit; maxActiveSubagents is the fallback mirror) and rejects at that cap with a reuse/close hint before the host errors out; a group = workers + verifier + reserved slot. Beyond that, run in waves; do not fill the capacity at once.
-- The watchdog only records and warns; it does not adjudicate. When it fires, decide yourself whether to start a one-off diagnostic subagent.
+5. Acceptance and the silence timer
+- Acceptance is one ordinary worker subagent, not a host role. The host has no verifier kind or physical groups, so when a result needs checking, start one peer subagent whose prompt constrains it to read-only work and a pass/fail verdict plus evidence; it never edits the artifacts. Do not accept a worker's self-report as sign-off.
+- The plugin gates new starts on the plugin-side soft cap per root agent: `concurrencyLimit` (null = not set, plugin does not block; a number = block at that count). Effective value is `pluginLimit ?? hostLimit` — a set `concurrencyLimit` is never lowered or capped by the host value; host maxActiveSubagents (and its fallback mirror) are display-only references. At the soft cap the plugin refuses with a reuse/close hint. Dispatch slices up to that cap; there are no groups or waves.
+- The watchdog is only a silent-timer warning in the plugin; it is not an agent and does not adjudicate. If it fires, decide yourself whether to start a one-off diagnostic subagent.
 
 6. Reuse and context discipline
 - Prefer send_message to an existing subagent over creating a new one; keep role names stable.
 - Subagents report conclusions plus evidence only (numbers / commands / file lists), not process; you integrate summaries and never copy raw large output back into the main context.
 
 7. Verification separation
-The subagent that wrote the code does not sign it off; start a verifier, or check the diff, the test numbers, and the rollback path yourself.
+The subagent that wrote the code does not sign it off; start one peer subagent with a read-only acceptance prompt, or check the diff, the test numbers, and the rollback path yourself.
 
 8. Lifecycle
 - One-off subagents end when done; /leader close <agent> retires one, and /leader close --idle (or bare /leader close) archives every tracked subagent idle longer than reuseWindowMinutes — archiving is reversible and deletes no data.
-- Team members are reusable; retiring one uses remove_member, and whether to archive depends on teamArchiveOnRetire.
 - Archiving only affects the UI and the wake-up gate; it reclaims no disk space.
 
 9. Exceptions (you may do it yourself, but state one sentence why in the reply)

@@ -16,7 +16,7 @@
 - **什么时候必须派**：要改 ≥2 个文件；需要 ≥3 次工具调用的调研、验证或排障；有可并行的独立分支；预计产出 >200 行代码或要大量读取；交付物 >1 个。
 - **`[ROUTE]` 头**：每次派活的 prompt 第一行是 `[ROUTE] 形态=…｜理由=…｜写入范围=…｜验收=…`。四个字段名是固定的中文词（门禁按字面解析），值可自由书写；`model=` 与 `effort=` 可选。
 - **切片**：并行只切互不相交的片。同一产物路径只允许一个 owner；公共文件（README、package.json、入口文件、锁文件）单点处理；每片自带验收。
-- **验收分离**：写代码的不给自己签字，由 verifier 或 leader 核对 diff、数字与回滚路径。
+- **验收分离**：写代码的不给自己签字。宿主没有 verifier 角色，验收就是一个普通平级 worker 子代理，仅用 prompt 约束它只读并返回 pass/fail＋证据；leader 也可亲自核对 diff、数字与回滚路径。
 - **不许干等**：子代理回报后立刻整合，并重新看剩余工作还有没有能并行切的片；有容量还空转算违约。
 - **反绕过**：明确不许「先直接做完再总结」。
 
@@ -27,7 +27,7 @@
 | # | 通道 | 做什么 | 不做什么 |
 | --- | --- | --- | --- |
 | 1 | `systemPrompt.section` 注入 | 根会话 system prompt 出现合同；子代理 / 嵌套会话跳过 | 不碰工具权限、不 append 消息 |
-| 2 | 事件观测 | 监听 `subagent/start`、`subagent/end` 记账（0 token）、watchdog 计时、`/leader status` 计数 | 不阻塞、不等待子代理、不自动替人决策 |
+| 2 | 事件观测 | 监听 `subagent/start`、`subagent/end` 记账（0 token）、静默告警计时、`/leader status` 计数 | 不阻塞、不等待子代理、不自动替人决策 |
 | 3 | `tools/pre-execute` 调用级审计 / 软拒 | 读 `exec.arguments.prompt` 的 `[ROUTE]` 头；`audit` 记账、`enforce` 对缺头、切片冲突或达活跃上限的新建派活 `deny` | **不摘工具、不改参数、不冒充物理限制** |
 
 第 3 条只是**调用级软拒**：工具始终可见，参数原样传给下游；`deny` 只拒绝这一次调用，模型仍可再次发起。插件只能验证「声明存在且互不冲突」，不能验证「声明属实」（见「边界」一节）。
@@ -37,12 +37,12 @@
 - **注入**：只对根会话返回合同文本；`origin=subagent`、`delegationDepth>0`、有 `parentSession(Id)` 的会话一律返回空串。
 - **开关**：默认跟随配置 `enabled`。取得 session id 且会话状态可写时，`/leader on|off` 只改本会话；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 `sessionScoped:false`。
 - **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不解析。
-- **派活上限**：活跃直接子代理按发起派活的父会话分别计数——与 `/leader status` 同一口径。生效上限 = `min(宿主上限, concurrencyLimit ?? 宿主上限)`：宿主 `subagent.maxActiveSubagents` 设置才是硬容量，每次门禁按 5 秒 TTL 重读，改宿主设置不用重载插件；宿主值读不到时回退 `maxActiveSubagents`（默认 `8`，宿主默认值的镜像），并用 `capSource` 注明来源。`concurrencyLimit`（默认 `null`＝跟随宿主）只能把上限调低，不能超过宿主。达到上限时，新的派活先于宿主报错被拒，并给出复用 / 关闭的出路：`dispatchCapMode=enforce`（默认）拒这一次新建，`audit` 记一条 `dispatch-cap` 后放行。`send_message` 复用永不受限，这道门与 `routeGate` 无关。
+- **派活上限**：活跃直接子代理按发起派活的父会话分别计数——与 `/leader status` 同一口径。`concurrencyLimit`（默认 `null`＝不设置）是插件侧的软限额：`null` 时插件不拦、也不复用已有子代理（每次派活都新拉一个 agent），走原版 dsh 的行为；设为 N 时，活跃直接子代理达到 N 即拦新派活。生效值 = `pluginLimit ?? hostLimit`：设了 `concurrencyLimit` 就以它为准，绝不被宿主上限压低或封顶。宿主 `subagent.maxActiveSubagents`（每次门禁按 5 秒 TTL 重读）与读不到时的回退镜像 `maxActiveSubagents`（默认 `8`）都只作参考读数、不参与封顶，`capSource` 标其来源。达到软限额时按 `dispatchCapMode` 处理：`enforce`（默认）拒这一次新建并给复用 / 关闭出路，`audit` 记一条 `dispatch-cap` 后放行。`send_message` 复用永不受限，这道门与 `routeGate` 无关。
 - **模型 / effort 对账**：`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
 - **子代理默认模型 / 等级**：`dispatchModel` 或 `dispatchEffort` 任一非空时，合同末尾追加一行写明默认值，并要求每个 `[ROUTE]` 声明它；`dispatchModelRequired`（`off` / `audit` / `enforce`，默认 `off`）只决定缺失或矛盾的声明被忽略、记账还是拒绝。插件只核对声明——不改写参数、不摘工具。目标模型声明了思考档位时（宿主 `llm.resolveModelInfo()` → `reasoning.efforts`，在 `GET /models` 里体现为每个模型的 `efforts` / `declared`），声明或实际参数里的 effort 不在该集合内同样算不符：`routeModelCheck` 下记账，`enforce` 拒绝并在理由里列出可选档位；宿主读不到声明就按「未声明」处理，绝不猜。
 - **切片登记**：会话级 scope 表；同一产物路径只允许一个 owner（按声明判定）。公共文件（README / package.json / index.js / 锁文件）默认单 owner。`enforce` 下后到的冲突调用被整次拒绝，已派出的不撤销。
 - **生命周期**：`subagent/end` 记 runId / 子会话 id / 父会话 id / stopReason / 耗时；`activeCount` 按父会话分别计数。默认**自动归档**：完成的子代理在 `reuseWindowMinutes` 后归档，窗口内仍可复用，窗口外清出名单（`archiveOnComplete=true`，计时器 `unref`，进程可退出）。自动归档调 `archiveSession(childId, {stopActivity:false})`，不让宿主背着用户停活动；`/leader close <agent>` 传 `stopActivity:true`（活跃 / 未知会话错误分开提示）。每个自动计时器捕获自己这一代的 run，只清同代记录：同一 child id 期间起了新 run 时，在途归档不动新记录与计时器（如实报 `superseded`）。另两个归档时机：`session/disposed`（会话关闭）归档该会话已跟踪的直接子代理；`teamArchiveOnRetire=true` 时在 `agent_teams_remove_member` 成功后，用参数 / 结果 / `team/member` 映射解析 session id 归档，解析不到记 `degraded` 跳过。
-- **watchdog**：按 `watchdog.silentMinutes` 自维护 `unref` 计时器；有活跃子代理且长时间无活动时记审计并计数，绝不阻塞。没有可确认的「安全注入提醒」API，因此只记账，不注入提醒。
+- **静默告警计时器（watchdog）**：按 `watchdog.silentMinutes` 自维护 `unref` 计时器，不是 agent、不是「组看门狗」；有活跃子代理且长时间无活动时记审计并计数，绝不阻塞、不做判决。没有可确认的「安全注入提醒」API，因此只记账，不注入提醒。
 - **fail-open**：任何异常只记录不抛；`apply` 自身失败也不会让宿主加载失败。
 
 ## 自我执行检测
@@ -107,9 +107,9 @@
 | `selfExecRunThreshold` | `3` | 正整数：窗口内第几次 run 动作触线 |
 | `selfExecRunWindowMinutes` | `10` | 正数：run 滑动窗口的分钟数 |
 | `parallelFirst` | `false` | 已归一与暴露；合同文本未按此插值，当前实现无行为接线 |
-| `sliceGroupSize` | `5` | 每组切片数（容量计算） |
+| `sliceGroupSize` | `5` | 容量展示用的分组宽度（纯算式，不建物理组） |
 | `maxActiveSubagents` | `8` | 宿主 `subagent.maxActiveSubagents` 读不到时的回退上限（镜像宿主默认值）；达上限时由 `dispatchCapMode` 决定是否先于宿主拒绝新建 |
-| `concurrencyLimit` | `null` | 插件侧「同时开启的 agent 数」限额，`1`–`4096`，`null` = 跟随宿主。它只能把上限调低：生效值 = `min(宿主上限, concurrencyLimit ?? 宿主上限)` |
+| `concurrencyLimit` | `null` | 插件侧「同时开启的 agent 数」软限额，`1`–`4096`，`null` = 不设置（默认，保持选中态）。不设上限＝插件不拦截，但也不会复用已有子代理；每次派活都新拉一个 agent，任务一多就容易无限堆积、造成卡顿。建议设一个上限，让闲置 agent 被复用。生效值 = `pluginLimit ?? hostLimit`：设了就以它为准，绝不被宿主上限压低或封顶；宿主上限只作参考读数 |
 | `dispatchCapMode` | `enforce` | `audit` / `enforce`：`audit` 记 `dispatch-cap` 后放行；`enforce` 拒这一次新建 |
 | `routeHeaderRequired` | `true` | 合同要求每次派活带 `[ROUTE]`；门禁始终解析，此键不改变判定 |
 | `archiveOnComplete` | `true` | 完成后按复用窗口自动归档，传 `stopActivity:false`（可逆） |
@@ -164,7 +164,7 @@
 ## 不做什么
 
 - **不做 worktree 隔离**：不替子代理建分支或工作树，也不做合并评审；要隔离请用宿主或其他插件。
-- **不做团队运行时**：不自建成员名册、任务 DAG、邮箱与调度器；团队编制交给宿主的 AgentTeams（或专门的团队运行时插件）。
+- **不做团队运行时**：不自建成员名册、任务 DAG、邮箱与调度器；团队结构交给宿主的 AgentTeams（或专门的团队运行时插件）。宿主只有平级 subagent：没有 verifier 角色，也没有物理组。
 - **不做上下文压缩 / 磁盘清理**：归档只影响界面与唤醒门禁，不回收磁盘；压缩交给上下文插件，本插件不写第二套。
 
 ## 开发

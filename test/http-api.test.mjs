@@ -280,7 +280,7 @@ test('GET /state：stats 随门禁拒绝与子代理结束增长（纯内存）'
 })
 
 test('GET /state：dispatch-cap 拒绝计入分账，理由写明 active/limit', async (t) => {
-  const h = harness(t, { config: { maxActiveSubagents: 1, dispatchCapMode: 'enforce' } })
+  const h = harness(t, { config: { concurrencyLimit: 1, dispatchCapMode: 'enforce' } })
   const route = prefixRoute(h.routes)
   const next = async () => ({ kind: 'allow' })
 
@@ -300,7 +300,7 @@ test('GET /state：dispatch-cap 拒绝计入分账，理由写明 active/limit',
     next,
   )
   assert.equal(denied.kind, 'deny')
-  assert.match(denied.reason, /活跃子代理已达上限 1/)
+  assert.match(denied.reason, /活跃 agent 已达插件软限额 1/)
   assert.match(denied.reason, /本会话活跃 1\/1/)
 
   const { json } = await call(route, { url: api('/state') })
@@ -555,14 +555,14 @@ test('PATCH /config：坏 JSON 与超大请求体都 400', async (t) => {
   assert.equal(empty.json.error.code, 'invalid_body')
 })
 
-test('concurrencyLimit：PATCH 校验 1..4096；/state 暴露限额、宿主上限与 clamp 后的生效值', async (t) => {
+test('concurrencyLimit：PATCH 校验 1..4096；/state 暴露软限额、宿主上限（不 clamp）', async (t) => {
   const h = harness(t, {
     settings: { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 8 } }] },
   })
   const route = prefixRoute(h.routes)
 
   const base = await call(route, { url: api('/state') })
-  assert.equal(base.json.concurrencyLimit, null, '默认跟随宿主上限')
+  assert.equal(base.json.concurrencyLimit, null, '默认不设置（不拦）')
   assert.equal(base.json.hostMaxActiveSubagents, 8)
   assert.equal(base.json.hostCapSource, 'host-settings')
   assert.equal(base.json.effectiveMaxActiveSubagents, 8)
@@ -571,7 +571,7 @@ test('concurrencyLimit：PATCH 校验 1..4096；/state 暴露限额、宿主上�
   assert.equal(set.status, 200)
   const state = await call(route, { url: api('/state') })
   assert.equal(state.json.concurrencyLimit, 3)
-  assert.equal(state.json.effectiveMaxActiveSubagents, 3, '插件限额低于宿主上限 → 生效 3')
+  assert.equal(state.json.effectiveMaxActiveSubagents, 3, '插件软限额 3')
   assert.equal(state.json.hostMaxActiveSubagents, 8, '宿主上限不被改写')
   assert.equal(state.json.capSource, 'host-settings')
 
@@ -579,7 +579,7 @@ test('concurrencyLimit：PATCH 校验 1..4096；/state 暴露限额、宿主上�
   assert.equal(clamp.status, 200)
   const clamped = await call(route, { url: api('/state') })
   assert.equal(clamped.json.concurrencyLimit, 32)
-  assert.equal(clamped.json.effectiveMaxActiveSubagents, 8, '插件限额高于宿主上限 → clamp 到宿主上限')
+  assert.equal(clamped.json.effectiveMaxActiveSubagents, 32, '插件软限额不按宿主上限 clamp')
 
   for (const bad of [0, -1, 1.5, 4097, '3']) {
     const rejected = await call(route, { method: 'PATCH', url: api('/config'), body: { concurrencyLimit: bad } })

@@ -99,14 +99,14 @@ test('默认上限 8（镜像宿主）、dispatchCapMode=enforce，非法值回�
   }
 })
 
-test('enforce：达到上限后第 9 个新建派活被拒，理由给出复用/关闭出路', async (t) => {
-  const h = harness(t)
+test('enforce：设置软限额 8 后第 9 个新建派活被拒，理由给出复用/关闭出路', async (t) => {
+  const h = harness(t, { concurrencyLimit: CAP })
   for (let n = 1; n <= CAP; n += 1) start(h, n)
 
   const { decision, nextCalls } = await gate(h)
   assert.equal(decision.kind, 'deny')
   assert.equal(nextCalls, 0, '被拒时不得继续派发')
-  assert.match(decision.reason, /已达上限 8/)
+  assert.match(decision.reason, /软限额 8/)
   assert.match(decision.reason, /send_message/)
   assert.match(decision.reason, /\/leader close/)
   assert.match(decision.reason, /\/leader reset 不适用此门/)
@@ -122,8 +122,18 @@ test('enforce：达到上限后第 9 个新建派活被拒，理由给出复用/
   assert.equal(row.tool, 'subagent')
 })
 
+test('不设置（null）：活跃再多也不拦，走原版 dsh', async (t) => {
+  const h = harness(t, { concurrencyLimit: null })
+  for (let n = 1; n <= 32; n += 1) start(h, n)
+  const { decision, nextCalls } = await gate(h)
+  assert.deepEqual(decision, { kind: 'allow' })
+  assert.equal(nextCalls, 1)
+  assert.equal(h.runtime.stats().deniedCount, 0)
+  assert.equal(h.runtime.readAudit().filter((e) => e.event === 'dispatch-cap').length, 0)
+})
+
 test('audit：达到上限只记账、照常放行', async (t) => {
-  const h = harness(t, { dispatchCapMode: 'audit' })
+  const h = harness(t, { dispatchCapMode: 'audit', concurrencyLimit: CAP })
   for (let n = 1; n <= CAP; n += 1) start(h, n)
 
   const { decision, nextCalls } = await gate(h, { tool: 'subagent_fork' })
@@ -140,7 +150,7 @@ test('audit：达到上限只记账、照常放行', async (t) => {
 })
 
 test('三个派活工具都在门内，send_message 复用不受限', async (t) => {
-  const h = harness(t)
+  const h = harness(t, { concurrencyLimit: CAP })
   for (let n = 1; n <= CAP; n += 1) start(h, n)
 
   for (const tool of ['subagent', 'subagent_fork', 'subagent_omp']) {
@@ -156,7 +166,7 @@ test('三个派活工具都在门内，send_message 复用不受限', async (t) 
 })
 
 test('subagent/end 释放名额；重复 end 不会多放一个', async (t) => {
-  const h = harness(t)
+  const h = harness(t, { concurrencyLimit: CAP })
   for (let n = 1; n <= CAP; n += 1) start(h, n)
   assert.equal((await gate(h)).decision.kind, 'deny')
 
@@ -172,7 +182,7 @@ test('subagent/end 释放名额；重复 end 不会多放一个', async (t) => {
 })
 
 test('活跃计数按 parentSessionId 过滤：别的会话不占本会话名额', async (t) => {
-  const h = harness(t)
+  const h = harness(t, { concurrencyLimit: CAP })
   for (let n = 1; n <= CAP; n += 1) start(h, n, 'other-root')
 
   const mine = await gate(h)
@@ -270,12 +280,14 @@ test('W3：宿主 settings 一直读不到不算降级（不刷 degraded）', (t
     '从未读到过就不是「降级」')
 })
 
-test('concurrencyLimit：生效上限 = min(宿主上限, 限额)，拒绝理由写明插件限额 / 宿主上限', async (t) => {
+test('concurrencyLimit：设置值直接作为软限额，不按宿主上限 clamp', async (t) => {
   const settings = { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 8 } }] }
   const runtime = runtimeHarness(t, { settings, config: { concurrencyLimit: 3 } })
   assert.deepEqual(runtime.dispatchCapInfo(), { limit: 3, source: 'host-settings', configured: 8 })
   assert.equal(runtime.dispatchCapDetail().pluginLimit, 3)
   assert.equal(runtime.dispatchCapDetail().hostLimit, 8)
+  assert.equal(runtime.dispatchCapDetail().clamped, false)
+  assert.equal(runtime.dispatchCapDetail().soft, true)
 
   for (let n = 1; n <= 3; n += 1) {
     runtime.onSubagentStart({ runId: 'run-' + n, id: 'child-' + n, parentSessionId: ROOT })
@@ -283,27 +295,27 @@ test('concurrencyLimit：生效上限 = min(宿主上限, 限额)，拒绝理由
   const { decision, nextCalls } = await gateRuntime(runtime)
   assert.equal(decision.kind, 'deny')
   assert.equal(nextCalls, 0)
-  assert.match(decision.reason, /已达上限 3/)
-  assert.match(decision.reason, /插件限额 3 \/ 宿主上限 8/)
+  assert.match(decision.reason, /软限额 3/)
 })
 
-test('concurrencyLimit：高于宿主上限时被 clamp（插件不能超过宿主容量）', async (t) => {
+test('concurrencyLimit：高于宿主上限不 clamp，宿主上限只作提示', async (t) => {
   const settings = { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 4 } }] }
   const runtime = runtimeHarness(t, { settings, config: { concurrencyLimit: 32 } })
   const detail = runtime.dispatchCapDetail()
   assert.equal(detail.hostLimit, 4)
   assert.equal(detail.pluginLimit, 32)
-  assert.equal(detail.effective, 4, 'clamp 到宿主上限')
-  assert.equal(detail.clamped, true)
-  assert.deepEqual(runtime.dispatchCapInfo(), { limit: 4, source: 'host-settings', configured: 8 })
+  assert.equal(detail.effective, 32, '不按宿主上限封顶')
+  assert.equal(detail.clamped, false)
+  assert.deepEqual(runtime.dispatchCapInfo(), { limit: 32, source: 'host-settings', configured: 8 })
 
-  for (let n = 1; n <= 4; n += 1) {
+  // 8 个活跃低于插件限额 32 → 不拦（宿主会拦，但插件不重复拦）。
+  for (let n = 1; n <= 8; n += 1) {
     runtime.onSubagentStart({ runId: 'run-' + n, id: 'child-' + n, parentSessionId: ROOT })
   }
-  assert.match((await gateRuntime(runtime)).decision.reason, /插件限额 32 \/ 宿主上限 4/)
+  assert.deepEqual((await gateRuntime(runtime)).decision, { kind: 'allow' })
 })
 
-test('concurrencyLimit：宿主上限下调后生效值跟着 clamp', (t) => {
+test('concurrencyLimit：宿主上限变化不影响插件软限额', (t) => {
   let stamp = 1_800_000_000_000
   let value = 8
   const settings = { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: value } }] }
@@ -312,8 +324,9 @@ test('concurrencyLimit：宿主上限下调后生效值跟着 clamp', (t) => {
 
   value = 2
   stamp += 6_000
-  assert.equal(runtime.dispatchCapInfo().limit, 2, '宿主降到 2 → 生效值跟到 2')
-  assert.equal(runtime.dispatchCapDetail().clamped, true)
+  assert.equal(runtime.dispatchCapInfo().limit, 3, '宿主降到 2 → 插件软限额仍是 3')
+  assert.equal(runtime.dispatchCapDetail().hostLimit, 2)
+  assert.equal(runtime.dispatchCapDetail().clamped, false)
 
   value = 32
   stamp += 6_000
@@ -321,7 +334,7 @@ test('concurrencyLimit：宿主上限下调后生效值跟着 clamp', (t) => {
   assert.equal(runtime.dispatchCapDetail().clamped, false)
 })
 
-test('concurrencyLimit：默认 null = 跟随宿主上限；非法值回落 null', () => {
+test('concurrencyLimit：默认 null = 不设置（不拦）；非法值回落 null', () => {
   assert.equal(DEFAULT_CONFIG.concurrencyLimit, null)
   assert.equal(normalizeConfig({}).concurrencyLimit, null)
   assert.equal(normalizeConfig({ concurrencyLimit: 6 }).concurrencyLimit, 6)
@@ -333,9 +346,9 @@ test('concurrencyLimit：默认 null = 跟随宿主上限；非法值回落 null
 
 test('运行期配置热生效：PATCH 上限 2 + audit 记账，再切 enforce 即拒', async (t) => {
   const h = harness(t)
-  const patched = h.runtime.patchConfig({ maxActiveSubagents: 2, dispatchCapMode: 'audit' })
+  const patched = h.runtime.patchConfig({ concurrencyLimit: 2, dispatchCapMode: 'audit' })
   assert.equal(patched.ok, true)
-  assert.equal(patched.config.maxActiveSubagents, 2)
+  assert.equal(patched.config.concurrencyLimit, 2)
   assert.equal(patched.config.dispatchCapMode, 'audit')
 
   start(h, 1)
@@ -359,39 +372,35 @@ test('/leader status 显示派活上限与当前模式', async (t) => {
     signal: new AbortController().signal,
   })
   assert.equal(result.kind, 'success')
-  assert.match(result.text, /派活上限：8（audit：只记账；来源：配置文件）/)
+  assert.match(result.text, /派活上限：8（audit：只记账；来源：配置文件；插件不设限）/)
 })
 
-test('宿主 settings 可读：生效上限用宿主值 4（优先于 config 8）', async (t) => {
-  const h = harness(t, {}, {
-    settings: { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 4 } }] },
-  })
+test('宿主 settings 可读但不设插件限额：不拦；设置软限额 4 则按 4 拦', async (t) => {
+  const settings = { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 4 } }] }
+  const h = harness(t, { concurrencyLimit: 4 }, { settings })
   assert.deepEqual(h.runtime.dispatchCapInfo(), { limit: 4, source: 'host-settings', configured: 8 })
 
   for (let n = 1; n <= 4; n += 1) start(h, n)
   const denied = await gate(h)
   assert.equal(denied.decision.kind, 'deny')
-  assert.match(denied.decision.reason, /已达上限 4/)
-  assert.match(denied.decision.reason, /宿主设置/)
+  assert.match(denied.decision.reason, /软限额 4/)
   const row = h.runtime.readAudit().find((entry) => entry.event === 'dispatch-cap')
   assert.equal(row.limit, 4)
   assert.equal(row.capSource, 'host-settings')
   assert.equal(row.configuredLimit, 8)
 })
 
-test('宿主值优先于 config 补丁：PATCH 到 2 也不改变生效上限', async (t) => {
-  const h = harness(t, {}, {
+test('插件软限额独立于宿主上限：宿主值变化不影响门禁', async (t) => {
+  const h = harness(t, { concurrencyLimit: 2 }, {
     settings: { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 4 } }] },
   })
-  assert.equal(h.runtime.patchConfig({ maxActiveSubagents: 2 }).ok, true)
-  assert.equal(h.runtime.dispatchCapInfo().limit, 4)
-  for (let n = 1; n <= 3; n += 1) start(h, n)
-  assert.equal((await gate(h)).decision.kind, 'allow')
-  start(h, 4)
+  assert.equal(h.runtime.patchConfig({ maxActiveSubagents: 1 }).ok, true)
+  assert.equal(h.runtime.dispatchCapInfo().limit, 2)
+  for (let n = 1; n <= 2; n += 1) start(h, n)
   assert.equal((await gate(h)).decision.kind, 'deny')
 })
 
-test('宿主 settings 读不到 / 非法：回退 config.maxActiveSubagents（默认 8）', async (t) => {
+test('宿主 settings 读不到 / 非法：展示回退 config 镜像；不设插件限额则不拦', async (t) => {
   const cases = [
     undefined,
     { describe: () => { throw new Error('boom') } },
@@ -406,6 +415,6 @@ test('宿主 settings 读不到 / 非法：回退 config.maxActiveSubagents（�
     assert.equal(h.runtime.dispatchCapInfo().source, 'config')
     assert.equal(h.runtime.dispatchCapInfo().limit, 8)
     for (let n = 1; n <= 8; n += 1) start(h, n)
-    assert.equal((await gate(h)).decision.kind, 'deny')
+    assert.equal((await gate(h)).decision.kind, 'allow')
   }
 })

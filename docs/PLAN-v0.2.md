@@ -15,10 +15,10 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 - Boss 的任务命令由 leader 开子 agent 去做；简单问题自己做，复杂问题必派。
 - 目的：省上下文窗口 + 子 agent 可复用。
 - leader 是**随时响应** Boss 的接口：可用性优先，不被长任务占死。
-- 子 agent ≠ subagent：subagent 一次性兵；团队子 agent 可复用编制。
+- 子 agent 都是平级 subagent；宿主不提供 verifier 角色或物理组，本插件不建组、不设 verifier kind。
 - 并行优先：可切片就并行，**默认关**（用户主动用 token 换效率）。
 - 并行＝任务切片（互不相交各写各的），不是同题多写。
-- 组＋验收：每 ≤5 片配 1 verifier，全局 1 watchdog；横向铺组扩容。
+- 验收：需要验收时起一个普通 worker 子代理，仅用 prompt 约束它只读并返回 pass/fail＋证据；宿主不强制角色。
 - non-goals：多模型赛马、同题多写、版本择优合并。
 
 ## 2. 已核实事实（rev2 勘误）
@@ -47,8 +47,8 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 2. **派活可审计**：每次派活调用（`subagent` / `subagent_fork` / `subagent_omp`）的 `prompt` 参数必须带 `[ROUTE]` 头（形态/理由/写入范围/验收）。插件从 `exec.arguments.prompt` 解析——这是**实际派发内容**，不是助手正文，无法用「另说一句话」蒙混。已知边界：只能验「声明存在且互不冲突」，不能验「声明属实」。
 3. **切片不打架**：会话级声明表；同一产物路径只允许一个 owner（按声明判定，不是事实判定）。后到的冲突调用被拒（允许部分派出，并在返回里说明「已派出 N 条、拒绝 M 条」）。
 4. **不主动套娃**：默认深度 1；若用户把 maxDepth 调到 >1，合同仍禁止子代理再派。
-5. **组验收**：每 ≤5 片配 1 verifier；verifier 独立上下文、只回结论与证据、不改产物。
-6. **watchdog**：被动监听 0 token；升级提醒按次计费（文档如实写）。
+5. **验收**：起一个普通平级 worker 子代理，仅用 prompt 约束它只读并返回 pass/fail＋证据、不改产物；不接受 worker 自报签字。
+6. **watchdog**：插件内的静默告警计时器（setInterval），0 token，只记审计事件、不做判决；升级提醒按次计费（文档如实写）。
 7. **回收＝界面管理**：默认**不自动归档**；只在显式 `/leader close`、团队退役、或会话关闭时归档；归档可逆，归档后唤醒被拒。磁盘清理不在插件职责内。
 8. **可见**：设置页显示生效状态、来源、三态计数、容量（活跃/上限）。
 9. **非目标**：多模型赛马、同题多写、版本择优。
@@ -63,14 +63,14 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 | `order` | 8000 | section 顺序 |
 | `routeGate` | `audit` | `off` / `audit` / `enforce`：仅校验 prompt 头存在与切片冲突 |
 | `parallelFirst` | false | 并行优先；开启提示「更快但更费 token」 |
-| `sliceGroupSize` | 5 | 每组切片数 |
-| `maxActiveSubagents` | 8 | 宿主硬上限镜像，用于容量/波次计算（F13） |
+| `sliceGroupSize` | 5 | 容量展示用的分组宽度（纯算式，不建物理组） |
+| `maxActiveSubagents` | 8 | 宿主活跃子代理上限的回退镜像，用于容量展示（F13） |
 | `routeHeaderRequired` | true | 合同要求每次派活带 [ROUTE] |
 | `archiveOnComplete` | **false** | 默认不自动归档（rev2 改） |
 | `reuseWindowMinutes` | 15 | 仅在 `archiveOnComplete=true` 时生效 |
 | `teamArchiveOnRetire` | false | 团队退役后是否归档会话 |
 | `watchdog.enabled` | true | 事件监听（0 token） |
-| `watchdog.silentMinutes` | 10 | 静默阈值（插件自维护计时器） |
+| `watchdog.silentMinutes` | 10 | 静默阈值（插件自维护的告警计时器，非 agent） |
 | `auditLogMaxMB` | 5 | audit.jsonl 轮转上限（保留 3 份） |
 | ~~`hardMode`~~ | — | **删除**：F14 证明做不到（见 §9 B1） |
 
@@ -85,9 +85,8 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 | 多角色＋验收门 / 任务 DAG | teams |
 | 同角色已存在且要继续 | send_message 复用，不新建 |
 | ≥2 条可切片独立线 | 切片并行（受 parallelFirst 控制） |
-| 跨轮重复工作流 | teams 常驻成员 |
 
-合同按「当前可用工具」裁剪属于 **P1**（见 §7）：组装时若未注册 teams 工具，则整表不出现 teams 行；beta1 先在文本里注明「仅当 teams 工具存在时使用」。
+合同里只保留宿主真实存在的派活形态；宿主没有 verifier kind，也不提供建组工具，任何「组/验收角色」只能由 prompt 表达。
 
 ### 4.3 派活头与门禁（rev2 重写）
 
@@ -111,15 +110,13 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 - 公共文件白名单（README/package.json/入口/锁文件）默认单 owner。
 - 团队路径直接复用宿主 `team_task_create` 的 `write_scopes` / `writeScopeWarnings`，不重复造轮子。
 
-### 4.5 容量与波次（rev3 修正）
+### 4.5 容量展示（只读算式）
 
 - 硬上限 F13：同主 Agent 活跃子代理 ≤ `maxActiveSubagents`（默认 8）；根父级不占名额，本地与外部后代共享同一池。
-- 每组 = worker + verifier：`w` 个 worker 配 `ceil(w/5)` 个 verifier。
-- 约束：`w + ceil(w/5) + reserve ≤ maxActiveSubagents`，reserve 默认 2（重试 / 临时诊断）；**watchdog 是 0 token 监听，不占槽位**。
-- 解集：`ceil(w/5)=1` 要求 w≤5 ⇒ 单波可行解 **w∈1..5、verifier=1、合计 ≤6**，加 reserve 2 正好 8。
-- 因此**不存在** w=6、verifier=1 的组合（6+2=8，再加 reserve 必爆）；rev2 该句已删。
-- 超出即**分波**：一波跑完再起下一波，否则第 9 个 start 直接失败。
-- 组数上限 = 波次 × 每波组数；要真扩容得先改宿主 `maxActiveSubagents`。
+- `planWaves()` 是**只读展示**：按 `maxActiveSubagents`、`sliceGroupSize`（默认 5）算「每波能放几片」，不建组、不派活、不占槽位、不拦派活。
+- 它算出的 verifier/wave/reserve 只是数字：宿主没有 verifier 角色、没有物理组，也没有波次编排；真实派活由 leader 按 `[ROUTE]` 逐片进行，并受派活上限门禁（见 DISPATCH-CAP）约束。
+- watchdog 是 0 token 告警计时器，不占槽位、不做判决。
+- 要扩容只能改宿主 `maxActiveSubagents` 设置或插件 `concurrencyLimit`（后者只能调低）。
 
 ### 4.6 生命周期（rev2 改）
 
@@ -133,7 +130,7 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 
 - **模型菜单行**（beta2）：`conversation.input.model.options` 加「启用 Leader 合同」，语义对齐官方——**按会话**：默认继承全局 `enabled`，本会话可覆盖；状态写 `$DSH_HOME/dsh-leader/session-state.json`（原子写、按会话 id）。不做全局/会话混用的假开关。
 - 会话身份来源：命令侧可靠——`CommandInvocation.agent.id`（SessionId）与 `invocation.agent.session`（dsh-commands/src/index.ts:41-48 及 typings）；注入侧 `AssembleContext` 只有 `{scope?, signal?}`（dsh-system-prompt/src/index.ts:42-50），现插件靠 `context.scope.session.header` 区分根/子（运行中已验），**但 session id 的取法需开发第一步用 10 行探针确认**；确认不了则 `/leader off` 退回全局开关并同步改验收 6。
-- **设置卡**（beta2）：能力边界、当前状态（开关/来源/行数/order）、并行优先＋费 token 说明、容量（活跃数/上限）、复用窗口、watchdog 阈值、合同文本预览/编辑/恢复出厂（写前备份）、`protocol.md` 的 hash 展示。
+- **设置卡**（beta2）：能力边界、当前状态（开关/来源/行数/order）、并行优先＋费 token 说明、容量（活跃数/上限）、复用窗口、watchdog 静默阈值、合同文本预览/编辑/恢复出厂（写前备份）、`protocol.md` 的 hash 展示。
 - **`/leader status|show|on|off|close|reset`**：beta1 交付；也是设置页失效时的兜底。
 - 子代理模型：**只读展示＋跳转官方卡**，不建第二真源（F3/F4）。
 
@@ -145,7 +142,7 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 
 ## 5. 实现分期与工作量（rev2 修正，L3）
 
-- **beta1（host-only，零依赖）**：配置 schema、`/leader` 命令（含**会话级** on/off，写 session-state.json）、prompt 头解析、scopeRegistry、容量/波次计算、`subagent/end` 监听与显式归档、watchdog 计时器、audit.jsonl 轮转。**估 600–800 行**（rev1 的 300–400 偏乐观，审计 L3）。
+- **beta1（host-only，零依赖）**：配置 schema、`/leader` 命令（含**会话级** on/off，写 session-state.json）、prompt 头解析、scopeRegistry、容量只读展示、`subagent/end` 监听与显式归档、watchdog 静默告警计时器、audit.jsonl 轮转。**估 600–800 行**（rev1 的 300–400 偏乐观，审计 L3）。
 - **beta2（client）**：模型菜单行（读写 beta1 已落地的会话级状态）、设置卡、文本编辑。手写 `client.js`（零构建，参照 `dsh-window-size`）；改产物需重启。
 
 > 分期边界：验收 6（`/leader off`）属 beta1；模型菜单行属 beta2，但状态由 beta1 提供。
@@ -189,7 +186,7 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 | B1 hardMode 做不到 | 删除该功能，列入否决 |
 | B2 [ROUTE] 不可核对且可伪造 | 改为读 `exec.arguments.prompt` 的强制头；承认只能验存在与冲突，不能验属实 |
 | B3 冲突检查非原子 | 改为会话级声明表 + 后到者拒 + 如实报告部分派出；团队走宿主 write_scopes |
-| H1 漏 maxActiveSubagents=8 | 新增 4.5 容量/波次模型 |
+| H1 漏 maxActiveSubagents=8 | 新增 4.5 容量只读展示 + 派活上限门禁 |
 | H2 回收解决不了磁盘 | 回收重定义为界面管理；磁盘明确不归插件 |
 | H3 默认自动归档破坏复用 | `archiveOnComplete` 默认改 false |
 | M1 通道承诺矛盾 | 文档与 README 同步改为三条通道 |
@@ -197,11 +194,11 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 | M3 验收不可执行 | 可注入 clock、状态 API 断言、补回归项 |
 | M4 protocol.md 注入面 | hash 展示 + 读失败告警 + IPC 编辑（P1 部分） |
 | M5 maxConcurrent 无实现 | 删除自适应，改容量模型 |
-| M6 watchdog 0 token 表述 | 改为「监听 0 token，升级提醒计费」 |
+| M6 watchdog 0 token 表述 | 改为「静默告警计时器，监听 0 token，升级提醒计费」 |
 | L1 audit.jsonl 无轮转 | 加 `auditLogMaxMB` 轮转 |
 | L2 引证行号错 | 全文勘误（F3/F5/F7/F10） |
 | L3 工作量低估 | beta1 估 600–800 行 |
-| **rev3** H1 容量算式错 | 4.5 重算：单波 w∈1..5、verifier=1；删 w=6 解；reserve 归因改为重试/诊断 |
+| **rev3** H1 容量算式错 | 4.5 重算；2026-11-28 复核后连同 verifier/reserve/波次角色设定一并作废，4.5 改为只读容量展示 |
 | **rev3** H2 deny 与「只读」矛盾 | §0 改为「调用级审计/软拒」；§7 只否决「deny 冒充物理限制」 |
 | **rev3** H3 分期越界 | 会话级开关前移 beta1；§5 加分期边界 |
 | **rev3** H4 无 sessionId 来源 | 补命令侧证据；注入侧列 P0 探针，取不到退全局 |

@@ -22,15 +22,13 @@ Boss 的指令随时可能进来。任何时刻你都要能立刻回话；不许
 - 单点交付、无并行、不需复用 → subagent；
 - 需要继承本会话已完成上下文 → subagent_fork；
 - 本机长跑 / 零成本批量 → subagent_omp；
-- 多角色且有验收门（实现＋审查）或明确 DAG → agent teams；
 - 同一角色本会话已出现、仍需继续 → send_message 复用，不新建；
-- 本会话活跃子代理已达生效上限（min(宿主 maxActiveSubagents 设置, concurrencyLimit)；宿主设置才是硬容量，maxActiveSubagents 只是读不到时的镜像）→ 不得新建：send_message 复用已有子代理，或 /leader close 关闭空闲的再派；enforce 下新的派活会被直接拒绝。/leader reset 不放宽此门。
+- 本会话活跃子代理已达插件软限额（设了 concurrencyLimit 就按它拦、不封顶、不压低；未设置＝插件不拦，走原版 dsh；宿主 maxActiveSubagents 只作参考读数）→ 不得新建：send_message 复用已有子代理，或 /leader close 关闭空闲的再派；enforce 下新的派活会被直接拒绝。/leader reset 不放宽此门。
 - ≥2 条可切片的独立线 → 切片并行（受 parallelFirst 控制，默认关）。
-团队上限 3–5 人，一人一角，写入范围不许重叠。
 
 三、每次派活必须带 [ROUTE] 头
 放在子代理 prompt 的第一行，格式（全角或半角分隔符均可）：
-[ROUTE] 形态=subagent|fork|omp|teams|parallel-slices｜理由=…｜写入范围=…｜验收=…｜model=…｜effort=…
+[ROUTE] 形态=subagent|fork|omp|parallel-slices｜理由=…｜写入范围=…｜验收=…｜model=…｜effort=…
 - 形态/理由/写入范围/验收 四项必填；model 与 effort 可选。
 - model 写 provider/model 或纯 model；effort 必须取目标模型声明的档位（宿主没声明时用 off|minimal|low|medium|high|xhigh|max|none）。
 - 声明了 model/effort 就必须与实际派发参数一致，插件会对账；不一致会被记账，enforce 下会被拒。
@@ -45,21 +43,20 @@ Boss 的指令随时可能进来。任何时刻你都要能立刻回话；不许
 - 每片必须自带验收，缺验收的切片视为不合格。
 - 并行优先默认关：开启是拿 token 换时间，开不开由 Boss 决定。
 
-五、组验收与 watchdog
-- 切片数超过一组（默认 5 片）时按组分：每组 1 个 verifier，独立上下文，只回 pass/fail ＋证据，不改产物；不接受 worker 自报。
-- 插件按生效上限拦同一主代理的新建（宿主 maxActiveSubagents 可读就用它，再被 concurrencyLimit clamp；读不到才回退 maxActiveSubagents 镜像），达上限即拒并给复用/关闭提示（先于宿主报错）；本组 = worker + verifier + 预留槽位，超出分波，不要一次铺满。
-- watchdog 只记账告警，不做判决；异常时由你决定是否拉起一次性诊断子代理。
+五、验收与静默计时器
+- 宿主没有 verifier 角色、也没有物理组。需要验收时，起一个普通平级 worker 子代理，在 prompt 里约束它只读、只回 pass/fail＋证据，不改产物；不接受 worker 自报签字。
+- 插件按插件侧软限额拦同一主代理的新建：设了 concurrencyLimit 就以它为准、不封顶、不压低；未设置（null）＝插件不拦，走原版 dsh；宿主 maxActiveSubagents 与回退镜像只作参考读数。达软限额即拒并给复用/关闭提示。按限额切片派活，组与波次都不存在。
+- watchdog 只是插件里的静默告警计时器，不是 agent、不做判决；告警时由你决定是否拉起一次性诊断子代理。
 
 六、复用与上下文纪律
 - 优先给已有子代理 send_message 追加任务；按角色稳定命名，不重复新建。
 - 子代理只回结论＋证据（数字 / 命令 / 文件清单），不回过程；你不把原始大输出搬回主上下文。
 
 七、验收分离
-写代码的子代理不给自己签字；另起 verifier，或你亲自核对 diff、测试数字与回滚路径。
+写代码的子代理不给自己签字；另起一个受只读验收 prompt 约束的平级子代理，或你亲自核对 diff、测试数字与回滚路径。
 
 八、生命周期
 - 一次性 subagent 干完即散；要收口用 /leader close <agent>，或 /leader close --idle（裸 /leader close 同义）归档所有超过 reuseWindowMinutes 的空闲子代理；归档可逆、不删数据。
-- 团队子 agent 可复用；退役用 remove_member，是否归档看 teamArchiveOnRetire。
 - 归档只影响界面与唤醒门禁，不回收磁盘。
 
 九、例外（可自己做，但要在回复里一句说明原因）
