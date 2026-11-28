@@ -155,35 +155,14 @@ test('GET /state：默认状态是完整可断言对象', async (t) => {
   assert.equal(json.activeCount, 0)
   assert.equal(json.routeGate, 'audit')
   assert.equal(json.routeModelCheck, 'audit')
-  assert.equal(json.parallelFirst, false)
   assert.equal(json.archiveOnComplete, true)
   assert.equal(json.reuseWindowMinutes, 15)
-  assert.equal(json.sliceGroupSize, 5)
-  assert.equal(json.maxActiveSubagents, 8)
-  assert.equal(json.effectiveMaxActiveSubagents, 8)
-  assert.equal(json.capSource, 'config')
-  assert.equal(json.dispatchCapMode, 'enforce')
   assert.deepEqual(json.watchdog, { enabled: true, silentMinutes: 10 })
   assert.equal(json.auditLogMaxMB, 5)
   assert.equal(json.selfExecCheck, 'enforce')
   assert.equal(json.selfExecReadRun, 'enforce')
-  assert.equal(json.dispatchModel, null)
-  assert.equal(json.dispatchEffort, null)
-  assert.equal(json.dispatchModelRequired, 'off')
   assert.equal(json.auditCounts.entries, h.runtime.readAudit().length)
   assert.equal(typeof json.auditCounts.byEvent, 'object')
-})
-
-test('GET /state：宿主 settings 优先（capSource=host-settings，生效上限 4）', async (t) => {
-  const h = harness(t, {
-    settings: { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 4 } }] },
-  })
-  const route = prefixRoute(h.routes)
-  const { status, json } = await call(route, { url: api('/state') })
-  assert.equal(status, 200)
-  assert.equal(json.maxActiveSubagents, 8) // 配置值保持原义
-  assert.equal(json.effectiveMaxActiveSubagents, 4)
-  assert.equal(json.capSource, 'host-settings')
 })
 
 test('GET /state：stats 形状固定（五键门禁分账；无结束记录时 avg 为 null）', async (t) => {
@@ -197,7 +176,6 @@ test('GET /state：stats 形状固定（五键门禁分账；无结束记录时 
       'route-gate': 0,
       'slice-conflict': 0,
       'self-execution': 0,
-      'dispatch-cap': 0,
       'model-check': 0,
     },
     activeCount: 0,
@@ -268,7 +246,6 @@ test('GET /state：stats 随门禁拒绝与子代理结束增长（纯内存）'
     'route-gate': 1,
     'slice-conflict': 1,
     'self-execution': 0,
-    'dispatch-cap': 0,
     'model-check': 1,
   })
   assert.equal(after.json.stats.subagentEnds, 1)
@@ -277,35 +254,6 @@ test('GET /state：stats 随门禁拒绝与子代理结束增长（纯内存）'
   assert.ok(after.json.stats.avgSubagentMs >= 0)
   // 纯内存：不新增落盘文件承载统计
   assert.equal(h.runtime.readAudit().some((row) => row.event === 'stats'), false)
-})
-
-test('GET /state：dispatch-cap 拒绝计入分账，理由写明 active/limit', async (t) => {
-  const h = harness(t, { config: { concurrencyLimit: 1, dispatchCapMode: 'enforce' } })
-  const route = prefixRoute(h.routes)
-  const next = async () => ({ kind: 'allow' })
-
-  // 先让运行期认识根会话（读调用免费放行）
-  await h.runtime.preExecute(
-    { name: 'read', arguments: { file_path: 'a.md' }, agent: { id: 'root-1' } },
-    next,
-  )
-  h.runtime.onSubagentStart({ runId: 'run-1', id: 'child-1', parentSessionId: 'root-1' })
-
-  const denied = await h.runtime.preExecute(
-    {
-      name: 'subagent',
-      arguments: { prompt: '[ROUTE] 形态=subagent｜理由=复核｜写入范围=src/｜验收=npm test' },
-      agent: { id: 'root-1' },
-    },
-    next,
-  )
-  assert.equal(denied.kind, 'deny')
-  assert.match(denied.reason, /活跃 agent 已达插件软限额 1/)
-  assert.match(denied.reason, /本会话活跃 1\/1/)
-
-  const { json } = await call(route, { url: api('/state') })
-  assert.equal(json.stats.deniesByGate['dispatch-cap'], 1)
-  assert.equal(json.stats.deniesByGate['route-gate'], 0)
 })
 
 test('auditCounts 随日志增长刷新（mtime+size 缓存会失效）', async (t) => {
@@ -413,7 +361,7 @@ test('PATCH /config：合法补丁 200，且 /state、section 实时生效', asy
   const patched = await call(route, {
     method: 'PATCH',
     url: api('/config'),
-    body: { order: 9100, parallelFirst: true, routeGate: 'enforce', routeModelCheck: ' ENFORCE ' },
+    body: { order: 9100, routeGate: 'enforce', routeModelCheck: ' ENFORCE ' },
   })
   assert.equal(patched.status, 200)
   assert.equal(patched.json.ok, true)
@@ -423,7 +371,6 @@ test('PATCH /config：合法补丁 200，且 /state、section 实时生效', asy
 
   const state = await call(route, { url: api('/state') })
   assert.equal(state.json.order, 9100)
-  assert.equal(state.json.parallelFirst, true)
   assert.equal(state.json.routeGate, 'enforce')
   assert.equal(state.json.routeModelCheck, 'enforce')
   assert.equal(state.json.source, 'override')
@@ -521,12 +468,12 @@ test('PATCH /config：非法值 400，合法键仍生效', async (t) => {
   const bad = await call(route, {
     method: 'PATCH',
     url: api('/config'),
-    body: { order: 4200, sliceGroupSize: 0 },
+    body: { order: 4200, selfExecRunThreshold: 0 },
   })
   assert.equal(bad.status, 400)
   assert.equal(bad.json.ok, false)
   assert.equal(bad.json.config.order, 4200)
-  assert.equal(bad.json.config.sliceGroupSize, 5)
+  assert.equal(bad.json.config.selfExecRunThreshold, 3)
   assert.equal(bad.json.errors.length, 1)
 
   const unknown = await call(route, { method: 'PATCH', url: api('/config'), body: { nope: 1 } })
@@ -555,71 +502,30 @@ test('PATCH /config：坏 JSON 与超大请求体都 400', async (t) => {
   assert.equal(empty.json.error.code, 'invalid_body')
 })
 
-test('concurrencyLimit：PATCH 校验 1..4096；/state 暴露软限额、宿主上限（不 clamp）', async (t) => {
-  const h = harness(t, {
-    settings: { describe: () => [{ ns: 'subagent', value: { maxActiveSubagents: 8 } }] },
-  })
-  const route = prefixRoute(h.routes)
-
-  const base = await call(route, { url: api('/state') })
-  assert.equal(base.json.concurrencyLimit, null, '默认不设置（不拦）')
-  assert.equal(base.json.hostMaxActiveSubagents, 8)
-  assert.equal(base.json.hostCapSource, 'host-settings')
-  assert.equal(base.json.effectiveMaxActiveSubagents, 8)
-
-  const set = await call(route, { method: 'PATCH', url: api('/config'), body: { concurrencyLimit: 3 } })
-  assert.equal(set.status, 200)
-  const state = await call(route, { url: api('/state') })
-  assert.equal(state.json.concurrencyLimit, 3)
-  assert.equal(state.json.effectiveMaxActiveSubagents, 3, '插件软限额 3')
-  assert.equal(state.json.hostMaxActiveSubagents, 8, '宿主上限不被改写')
-  assert.equal(state.json.capSource, 'host-settings')
-
-  const clamp = await call(route, { method: 'PATCH', url: api('/config'), body: { concurrencyLimit: 32 } })
-  assert.equal(clamp.status, 200)
-  const clamped = await call(route, { url: api('/state') })
-  assert.equal(clamped.json.concurrencyLimit, 32)
-  assert.equal(clamped.json.effectiveMaxActiveSubagents, 32, '插件软限额不按宿主上限 clamp')
-
-  for (const bad of [0, -1, 1.5, 4097, '3']) {
-    const rejected = await call(route, { method: 'PATCH', url: api('/config'), body: { concurrencyLimit: bad } })
-    assert.equal(rejected.status, 400, String(bad))
-    assert.ok(rejected.json.errors.some((message) => message.includes('concurrencyLimit')))
-  }
-  assert.equal(h.runtime.config.concurrencyLimit, 32, '非法值不落盘')
-
-  const clear = await call(route, { method: 'PATCH', url: api('/config'), body: { concurrencyLimit: null } })
-  assert.equal(clear.status, 200)
-  assert.equal(clear.json.config.concurrencyLimit, null)
-  assert.equal((await call(route, { url: api('/state') })).json.effectiveMaxActiveSubagents, 8)
-})
-
 test('DELETE /config：按 keys 删键回默认，/state 同步', async (t) => {
   const h = harness(t)
   const route = prefixRoute(h.routes)
   const patched = await call(route, {
     method: 'PATCH',
     url: api('/config'),
-    body: { dispatchModel: 'openai/gpt-4o', dispatchEffort: 'high', parallelFirst: true },
+    body: { order: 9100, reuseWindowMinutes: 20 },
   })
   assert.equal(patched.status, 200)
 
   const removed = await call(route, {
     method: 'DELETE',
     url: api('/config'),
-    body: { keys: ['dispatchModel', 'dispatchEffort'] },
+    body: { keys: ['order'] },
   })
   assert.equal(removed.status, 200)
   assert.equal(removed.json.ok, true)
-  assert.deepEqual(removed.json.removed, ['dispatchModel', 'dispatchEffort'])
-  assert.equal(removed.json.config.dispatchModel, null)
-  assert.equal(removed.json.config.dispatchEffort, null)
-  assert.equal(removed.json.config.parallelFirst, true, '没删的键保留')
+  assert.deepEqual(removed.json.removed, ['order'])
+  assert.equal(removed.json.config.order, 8000)
+  assert.equal(removed.json.config.reuseWindowMinutes, 20, '没删的键保留')
 
   const state = await call(route, { url: api('/state') })
-  assert.equal(state.json.dispatchModel, null)
-  assert.equal(state.json.dispatchEffort, null)
-  assert.equal(state.json.parallelFirst, true)
+  assert.equal(state.json.order, 8000)
+  assert.equal(state.json.reuseWindowMinutes, 20)
 })
 
 test('POST /config/reset：与 DELETE 同一实现（客户端兼容入口）', async (t) => {
@@ -628,38 +534,38 @@ test('POST /config/reset：与 DELETE 同一实现（客户端兼容入口）', 
   await call(route, {
     method: 'PATCH',
     url: api('/config'),
-    body: { dispatchModel: 'openai/gpt-4o', sliceGroupSize: 3 },
+    body: { order: 9100, reuseWindowMinutes: 20 },
   })
 
   const reset = await call(route, {
     method: 'POST',
     url: api('/config/reset'),
-    body: { keys: ['dispatchModel', 'sliceGroupSize'] },
+    body: { keys: ['order', 'reuseWindowMinutes'] },
   })
   assert.equal(reset.status, 200)
-  assert.deepEqual(reset.json.removed, ['dispatchModel', 'sliceGroupSize'])
-  assert.equal(reset.json.config.dispatchModel, null)
-  assert.equal(reset.json.config.sliceGroupSize, 5)
+  assert.deepEqual(reset.json.removed, ['order', 'reuseWindowMinutes'])
+  assert.equal(reset.json.config.order, 8000)
+  assert.equal(reset.json.config.reuseWindowMinutes, 15)
 
   const state = await call(route, { url: api('/state') })
-  assert.equal(state.json.dispatchModel, null)
-  assert.equal(state.json.sliceGroupSize, 5)
+  assert.equal(state.json.order, 8000)
+  assert.equal(state.json.reuseWindowMinutes, 15)
 })
 
 test('DELETE /config 与 POST /config/reset：未知键 / 缺 keys / 空数组都 400 且不写盘', async (t) => {
   const h = harness(t)
   const route = prefixRoute(h.routes)
-  await call(route, { method: 'PATCH', url: api('/config'), body: { dispatchModel: 'openai/gpt-4o' } })
+  await call(route, { method: 'PATCH', url: api('/config'), body: { order: 9100 } })
 
   const unknown = await call(route, {
     method: 'DELETE',
     url: api('/config'),
-    body: { keys: ['dispatchModel', 'unknownKey'] },
+    body: { keys: ['order', 'unknownKey'] },
   })
   assert.equal(unknown.status, 400)
   assert.equal(unknown.json.ok, false)
   assert.ok(unknown.json.errors.some((message) => message.includes('unknownKey')))
-  assert.equal(h.runtime.config.dispatchModel, 'openai/gpt-4o', '整次不删')
+  assert.equal(h.runtime.config.order, 9100, '整次不删')
 
   for (const path of ['/config', '/config/reset']) {
     const method = path === '/config' ? 'DELETE' : 'POST'

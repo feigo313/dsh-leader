@@ -58,11 +58,6 @@
 | <code>enabled</code> | <code>true</code> | 注入总开关；可被会话级状态或运行期全局值覆盖 |
 | <code>order</code> | <code>8000</code> | section 顺序 |
 | <code>routeGate</code> | <code>audit</code> | <code>off</code> 不解析 / <code>audit</code> 记账放行 / <code>enforce</code> 缺头或切片冲突 deny |
-| <code>parallelFirst</code> | <code>false</code> | 已归一与暴露；v0.2 无行为接线（合同文本未按此插值） |
-| <code>sliceGroupSize</code> | <code>5</code> | 容量展示用的分组宽度（纯算式，不建物理组） |
-| <code>maxActiveSubagents</code> | <code>8</code> | 宿主活跃子代理上限读不到时的回退镜像：容量展示 + 派活门禁（见 §4 与 [`docs/DISPATCH-CAP.md`](DISPATCH-CAP.md)） |
-| <code>concurrencyLimit</code> | <code>null</code> | 插件侧同时开启 agent 数的软限额（1–4096）；<code>null</code>＝不设置、插件不拦（走原版 dsh），设为 N 则达 N 拦；生效值 = <code>pluginLimit ?? hostLimit</code>，宿主上限只作参考读数，不封顶、不压低 |
-| <code>dispatchCapMode</code> | <code>enforce</code> | 达上限时 <code>audit</code> 只记账 / <code>enforce</code> 拒这一次新建 |
 | <code>routeHeaderRequired</code> | <code>true</code> | 已归一与暴露；v0.2 门禁始终解析，未按此键改变判定 |
 | <code>archiveOnComplete</code> | <code>true</code> | <code>subagent/end</code> 后是否计时自动归档（自动归档调用传 <code>stopActivity:false</code>） |
 | <code>reuseWindowMinutes</code> | <code>15</code> | 自动归档延迟（仅 <code>archiveOnComplete=true</code>） |
@@ -72,7 +67,7 @@
 | <code>auditLogMaxMB</code> | <code>5</code> | audit.jsonl 轮转上限（当前 + 2 份归档） |
 
 - <code>normalizeConfig</code> 收敛非法值、保留未知键；<code>apply</code> 只读一次配置快照。
-- 新增键 <code>dispatchCapMode</code>、<code>dispatchModel</code> / <code>dispatchEffort</code> / <code>dispatchModelRequired</code>、<code>teamNotice</code>，默认值与取值见 README 配置表；<code>dispatchCapMode</code> 已列在上表。
+- 新增键 <code>teamNotice</code>，默认值与取值见 README 配置表。
 - 会话级开关落 <code>$DSH_HOME/dsh-leader/session-state.json</code>（原子写：同目录 tmp + rename）。
 - 拿不到 session id 或会话状态不可写时，<code>/leader on|off</code> 写**运行期全局值**（不落 cordis 配置，重启恢复），状态里 <code>sessionScoped:false</code>。
 
@@ -103,7 +98,7 @@
 - <code>enforce</code>：先只读预检（本次全部声明，全有或全无），冲突整次 deny，不做半登记；已派出的不撤销（F15）。
 - <code>audit</code>：与 enforce 共用声明表，能登记就登记，冲突只记 <code>conflictCount</code>。
 - 无 <code>[SLICE-n]</code> 时按 <code>[ROUTE]</code> 的「写入范围」登记 <code>route#turn</code>；写入范围支持顿号/逗号/分号分隔多路径。
-- 容量：<code>planWaves</code> 是只读展示，按 <code>maxActiveSubagents</code>（8）、<code>sliceGroupSize</code>（5）算「每波能放几片」；不建组、不派活、不占槽位、不拦派活。它算出的 worker/verifier/reserve/wave 只是数字，宿主没有 verifier 角色、没有物理组、没有波次编排。<code>/leader status</code> 展示「活跃/上限、切片数」。切片数取本会话已登记 scope 数，其次最近一次派活的切片数，都没有显示 <code>-</code>；watchdog 是 0 token 静默告警计时器，不占槽位、不做判决。同一个 <code>maxActiveSubagents</code> 也是派活门禁的上限：本会话活跃直接子代理达上限时按 <code>dispatchCapMode</code>（默认 <code>enforce</code>）先于宿主拒这一次新建（<code>audit</code> 只记 <code>dispatch-cap</code>），<code>send_message</code> 不在门禁内。
+- 容量：<code>/leader status</code> 展示本会话活跃直接子代理数与已登记切片数（scope 数，其次最近一次派活的切片数，都没有显示 <code>-</code>）；不再有 <code>planWaves</code> / wave / verifier / reserve 纸面算式。并行深度、并发数与允许模型由官方子智能体页设置，达到宿主上限由宿主拒绝，插件不设派活门禁；<code>send_message</code> 复用照常。watchdog 是 0 token 静默告警计时器，不占槽位、不做判决。
 
 ### 5. 生命周期（PLAN §4.6）
 
@@ -117,7 +112,7 @@
 ### 6. 审计（PLAN §4.8）
 
 - <code>$DSH_HOME/dsh-leader/audit.jsonl</code>：append-only JSONL，自动补 ts，按 <code>auditLogMaxMB</code> 轮转（当前 + 2 份归档）。
-- 事件：<code>dispatch</code>、<code>route-gate</code>、<code>slice-conflict</code>、<code>dispatch-cap</code>、<code>subagent-start</code>、<code>subagent-end</code>、<code>session-disposed</code>、<code>team-retire</code>、<code>archive</code>、<code>watchdog</code>、<code>degraded</code>、<code>self-execution</code>。审计追加失败独立计数，经 <code>GET /state</code> 的 <code>auditCounts.auditWriteFailures</code> 暴露。
+- 事件：<code>dispatch</code>、<code>route-gate</code>、<code>slice-conflict</code>、<code>subagent-start</code>、<code>subagent-end</code>、<code>session-disposed</code>、<code>team-retire</code>、<code>archive</code>、<code>watchdog</code>、<code>degraded</code>、<code>self-execution</code>。审计追加失败独立计数，经 <code>GET /state</code> 的 <code>auditCounts.auditWriteFailures</code> 暴露。
 - 所有失败路径统一 <code>event:"degraded"</code>（<code>where</code> / <code>message</code> / 上下文）；审计自身失败只计数，绝不抛。
 
 ### 7. 验收口径（PLAN §6）
@@ -154,9 +149,9 @@ audit.jsonl 验证时 35 条记录、<code>degraded</code> 0 条。
 ### 9. 设置页与本地 HTTP API
 
 - 配置层：`$DSH_HOME/dsh-leader/config.json` > cordis 配置 > 出厂默认；mtime+size 热读，tmp+rename 原子写；`/leader on|off` 的运行期全局覆盖优先于该层，`PATCH /config` 写布尔 `enabled` 会清除覆盖（`GET /state` 的 `globalOverride` 可诊断）。
-- 路由（仅 loopback，方法白名单，≤64KB，统一 JSON 错误）：`GET /dsh-leader/api/state`、`GET /models`、`PATCH|DELETE /config`、`POST|DELETE /config/reset`、`GET|PUT|DELETE /protocol`、`GET|POST /session`。`/state` 含 `activeCount`、`maxActiveSubagents`、`effectiveMaxActiveSubagents`、`capSource`、`hostMaxActiveSubagents`、`hostCapSource`、`concurrencyLimit`、`dispatchCapMode`、`dispatchModel` / `dispatchEffort` / `dispatchModelRequired`、`effortSource`，以及 `auditCounts`（`entries`、`byEvent`、`auditWriteFailures`）。`GET /models` 每个模型带 `efforts` / `declared`（宿主 `llm` 声明的思考档位）。`DELETE /config`（body `{keys}`）与 `POST /config/reset` 同一实现，用于把键删回 cordis/出厂默认。
-- 设置页（当前实现）：`client.js` 手写、零构建，注册 `settings.section`（「Leader 合同」）。**只读状态卡**有合同注入 / 自我执行 / 派活门禁 / 运行四组，右上角**刷新**按钮只重发一次 `GET /state`（不轮询；手动刷新失败保留旧数据）。第二张「子代理模型」卡只在设置页出现，把 `dispatchModel` / `dispatchEffort` 写入运行期配置层；模型选项来自官方「允许 Agent 为子智能体选择模型」允许列表（`GET /models`），列表为空 / 开关关闭 / 读不到时隐藏模型行并提示去官方设置添加。插件详情页复用同一状态卡（只读，不含模型卡）。
-- `/leader status` 的 `activeCount` 是内存计数，按父会话分别记账，与派活上限门禁同一口径；不代表 Agent 面板里的历史会话总数（已结束但未归档的会话不计）。
+- 路由（仅 loopback，方法白名单，≤64KB，统一 JSON 错误）：`GET /dsh-leader/api/state`、`GET /models`、`PATCH|DELETE /config`、`POST|DELETE /config/reset`、`GET|PUT|DELETE /protocol`、`GET|POST /session`。`/state` 含 `activeCount`、`effortSource`，以及 `auditCounts`（`entries`、`byEvent`、`auditWriteFailures`）。`GET /models` 每个模型带 `efforts` / `declared`（宿主 `llm` 声明的思考档位）。`DELETE /config`（body `{keys}`）与 `POST /config/reset` 同一实现，用于把键删回 cordis/出厂默认。
+- 设置页（当前实现）：`client.js` 手写、零构建，注册 `settings.section`（「Leader 合同」）。**只读状态卡**有合同注入 / 自我执行 / 派活门禁 / 运行四组，右上角**刷新**按钮只重发一次 `GET /state`（不轮询；手动刷新失败保留旧数据）。第二张「子代理设置引导卡」只在设置页出现：说明子代理深度 / 并发 / 允许模型由官方子智能体页设置，并提供「打开插件页」按钮；插件详情页复用同一状态卡（只读，不含引导卡）。
+- `/leader status` 的 `activeCount` 是内存计数，按父会话分别记账；仅作展示，插件不据此拦派活；不代表 Agent 面板里的历史会话总数（已结束但未归档的会话不计）。
 - 版本：以 `package.json` 为准。
 
 

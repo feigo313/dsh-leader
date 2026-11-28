@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url"
 
 const CLIENT = fileURLToPath(new URL("../client.js", import.meta.url))
 
-/* /state 的基线：五门禁恰好落在 Standard 档（routeGate / routeModelCheck 为
-   audit，其余三键 enforce），归档开着、复用窗口 15 分钟。 */
+/* /state 的基线：四门禁恰好落在 Standard 档（routeGate / routeModelCheck 为
+   audit，其余两键 enforce），归档开着、复用窗口 15 分钟。 */
 const STATE = {
   enabled: true,
   globalOverride: false,
@@ -16,7 +16,6 @@ const STATE = {
   selfExecReadRun: "enforce",
   routeGate: "audit",
   routeModelCheck: "audit",
-  dispatchCapMode: "enforce",
   dispatchModel: null,
   dispatchEffort: null,
   archiveOnComplete: true,
@@ -187,7 +186,7 @@ function createDocumentStub() {
   return document
 }
 
-function loadClient(document, locale = "en") {
+function loadClient(document, locale = "en", pluginNavigation) {
   const source = readFileSync(CLIENT, "utf8")
   let captured = null
   const windowStub = { __ModuleLoader__: { load: (module) => { captured = module } } }
@@ -212,6 +211,7 @@ function loadClient(document, locale = "en") {
       },
       register: (meta, component) => ({ meta, component }),
     },
+    pluginNavigation: pluginNavigation,
   })
   return { runtime, slots, injected: document.injected }
 }
@@ -222,7 +222,7 @@ function setupClient(t, options = {}) {
   globalThis.document = document
   let client
   try {
-    client = loadClient(document, options.locale)
+    client = loadClient(document, options.locale, options.pluginNavigation)
   } catch (error) {
     globalThis.document = previousDocument
     throw error
@@ -338,11 +338,6 @@ const cardOf = (tree, name) => {
   assert.equal(cards.length, 1, "exactly one " + name + " card")
   return cards[0]
 }
-const modelsSelectOf = (tree) => oneAttr(tree, "data-dsh-leader-model", "select")
-const optsOf = (node) => findAll(node, (item) => item.type === "option")
-const optgroupsOf = (node) => findAll(node, (item) => item.type === "optgroup")
-const optionValuesOf = (node) => optsOf(node).map((item) => item.props.value)
-const optionLabelsOf = (node) => optsOf(node).map(textOf)
 const tagTextOf = (row) => {
   const tags = findAll(row, (node) => node.type === "span" && node.props.style && node.props.style.height === 20)
   return tags.length > 0 ? textOf(tags[0]) : ""
@@ -358,7 +353,7 @@ const DETAIL_PROPS = { subject: { kind: "item", id: "dsh-leader" } }
 /* One mount + one server per test. render() re-renders with the same props. */
 async function mount(t, options = {}) {
   const server = serveApi(t, options)
-  const client = setupClient(t, { locale: options.locale })
+  const client = setupClient(t, { locale: options.locale, pluginNavigation: options.pluginNavigation })
   const render = () => client.runtime.render(client.slots["plugins.detail.section"], DETAIL_PROPS)
   const tree = await render()
   return { server, runtime: client.runtime, slots: client.slots, injected: client.injected, tree, render }
@@ -366,7 +361,7 @@ async function mount(t, options = {}) {
 
 /* —— 页面注册与卡片顺序 —— */
 
-test("插件详情页：只注册 plugins.detail.section，状态卡 + 四张配置卡按原型顺序", async (t) => {
+test("插件详情页：只注册 plugins.detail.section，引导卡 + 两张配置卡按顺序", async (t) => {
   const mounted = await mount(t)
   assert.equal(mounted.slots["settings.section"], undefined, "the settings section is gone")
   assert.equal(mounted.slots["settings.section.icon"], undefined, "no settings nav icon is registered")
@@ -378,20 +373,21 @@ test("插件详情页：只注册 plugins.detail.section，状态卡 + 四张配
   assert.equal(page.props["data-dsh-leader-settings"], "settings", "scoped style hook sits on the page")
   assert.deepEqual(
     cardsOf(tree).map((card) => card.props["data-dsh-leader-card"]),
-    ["concurrency", "model", "governance", "archive"],
+    ["guide", "governance", "archive"],
   )
+  assert.equal(attrCount(tree, "data-dsh-leader-card", "concurrency"), 0, "concurrency slider card is gone")
+  assert.equal(attrCount(tree, "data-dsh-leader-card", "model"), 0, "model dropdown card is gone")
+  assert.equal(attrCount(tree, "data-dsh-leader-model", "select"), 0, "no model select DOM")
+  assert.equal(findAll(tree, (node) => node.type === "input" && node.props.type === "range").length, 0, "no range slider DOM")
   assert.equal(findAll(tree, (node) => node.props && node.props["data-dsh-leader-status"] === "readonly").length, 0, "readonly status card is gone")
   assert.equal(findAll(tree, (node) => node.props && node.props["data-dsh-leader-groups"] === "grid").length, 0, "no status group DOM")
 
-  const cards = cardsOf(tree)
-  assert.equal(cards.length, 4, "four writable control cards, no readonly status card")
-  assert.equal(textOf(cardOf(tree, "model")).includes("Subagent Model"), true)
-  assert.equal(textOf(cardOf(tree, "governance")).includes("Governance Strength"), true)
-  assert.equal(textOf(cardOf(tree, "archive")).includes("Archive"), true)
-  assert.equal(textOf(cardOf(tree, "concurrency")).includes("Agent Count Limit"), true)
-  // Boss 定稿：滑杆卡必须在模型卡正上方。
-  const cardNames = cardsOf(tree).map((card) => card.props["data-dsh-leader-card"])
-  assert.ok(cardNames.indexOf("concurrency") < cardNames.indexOf("model"), "slider card sits above model card")
+  const guide = cardOf(tree, "guide")
+  assert.match(textOf(guide), /Subagent Settings/)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-guide", "desc")), /configured in DSH's official "Subagent" page — set once, applies workspace-wide./)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-guide", "risk")), /consumes your token quota \/ subscription plan faster/)
+  assert.match(textOf(cardOf(tree, "governance")), /Gate Strictness/)
+  assert.match(textOf(cardOf(tree, "archive")), /Subagent Archive/)
 })
 
 test("插件详情页：非 dsh-leader 主体不渲染任何内容", async (t) => {
@@ -403,200 +399,53 @@ test("插件详情页：非 dsh-leader 主体不渲染任何内容", async (t) =
   assert.equal(tree, null)
 })
 
-test("状态卡：只读信息区整块移除，刷新入口仍在并发卡标题行", async (t) => {
+test("状态卡：只读信息区整块移除，无刷新按钮残留", async (t) => {
   const mounted = await mount(t)
   assert.equal(attrCount(mounted.tree, "data-dsh-leader-groups", "grid"), 0, "no status groups")
   assert.equal(attrCount(mounted.tree, "data-dsh-leader-status", "readonly"), 0, "no status shell")
   assert.doesNotMatch(textOf(mounted.tree), /Leader Contract|Read-only status|Contract injection/)
   assert.equal(attrCount(mounted.tree, "data-dsh-leader-refresh", "refresh"), 0, "refresh button is gone")
-  const conc = cardOf(mounted.tree, "concurrency")
-  assert.equal(findAll(conc, (node) => node.props && node.props["data-dsh-leader-concurrency"] === "unset").length, 1, "'Not set' lives in the concurrency title row")
 })
 
-/* —— 卡 1：子代理模型 —— */
+/* —— 引导卡：官方子智能体设置页 —— */
 
-test("卡1：提示横幅、Inherit 置顶、按 provider 分组、倍率仅宿主给时显示", async (t) => {
+test("引导卡：无 pluginNavigation 服务时按钮隐藏，静态说明与提醒仍在，不抛错", async (t) => {
   const mounted = await mount(t)
-  const card = cardOf(mounted.tree, "model")
-
-  assert.match(textOf(card), /Parallel subagents finish faster/)
-  assert.match(textOf(card), /expensive model for the leader/)
-  assert.match(textOf(card), /cheap model for the subagents/)
-
-  const select = modelsSelectOf(card)
-  assert.equal(select.type, "select")
-  assert.deepEqual(optionValuesOf(select), ["", "provider-a/model-x", "provider-b/model-y", "provider-b/model-z"])
-  assert.equal(optionLabelsOf(select)[0], "Inherit leader", "Inherit leader is pinned first")
-  assert.equal(select.props.value, "", "nothing is overridden by default")
-
-  const groups = optgroupsOf(select)
-  assert.deepEqual(groups.map((group) => group.props.label), ["provider-a", "provider-b"], "grouped by provider")
-  assert.deepEqual(optsOf(groups[0]).map(textOf), ["model-x · 0.28×"], "multiplier rides the option when the host gives one")
-  assert.deepEqual(optsOf(groups[1]).map(textOf), ["model-y", "model-z"], "no multiplier -> no rate")
+  const guide = cardOf(mounted.tree, "guide")
+  assert.equal(attrCount(guide, "data-dsh-leader-guide", "open"), 0, "no dead button when service is missing")
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-guide", "desc")), /official "Subagent" page/)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-guide", "risk")), /token quota \/ subscription plan faster/)
 })
 
-test("卡1：模型继承时显示「跟随主模型当前等级」，没有档位控件", async (t) => {
-  const mounted = await mount(t)
-  const card = cardOf(mounted.tree, "model")
-  assert.equal(attrCount(card, "data-dsh-leader-effort", "seg"), 0)
-  const inherit = oneAttr(card, "data-dsh-leader-effort-state", "inherit")
-  assert.match(textOf(inherit), /Follow the leader's current effort level/)
-  assert.equal(findAll(card, (node) => node.type === "input").length, 0, "no control while inheriting")
+test("引导卡：pluginNavigation.openList 存在时按钮可见且点击调用", async (t) => {
+  let calls = 0
+  const pluginNavigation = { openList: () => { calls += 1 } }
+  const mounted = await mount(t, { pluginNavigation })
+  const button = oneAttr(cardOf(mounted.tree, "guide"), "data-dsh-leader-guide", "open")
+  assert.equal(button.type, "button")
+  assert.match(textOf(button), /Open Plugins/)
+  await button.props.onClick()
+  assert.equal(calls, 1, "openList called exactly once")
 })
 
-test("卡1：选中模型按自己的声明渲染思考等级；未声明则隐藏该行", async (t) => {
-  const declared = await mount(t, { state: Object.assign({}, STATE, { dispatchModel: "provider-a/model-x" }) })
-  const card = cardOf(declared.tree, "model")
-  const seg = oneAttr(card, "data-dsh-leader-effort", "seg")
-  assert.deepEqual(
-    findAll(seg, (node) => node.props && node.props["data-dsh-leader-effort-option"]).map(textOf),
-    ["Inherit leader effort", "low", "high"],
-    "options come from the model declaration, not a hard-coded list",
-  )
-  const checked = findAll(seg, (node) => node.type === "input" && node.props.checked)
-  assert.equal(checked.length, 1)
-  assert.equal(checked[0].props.value, "", "inherit is the stored default")
-
-  const undeclared = await mount(t, { state: Object.assign({}, STATE, { dispatchModel: "provider-b/model-z" }) })
-  const undeclaredCard = cardOf(undeclared.tree, "model")
-  assert.equal(attrCount(undeclaredCard, "data-dsh-leader-row", "effort"), 0, "no effort row without a declaration")
-  assert.equal(attrCount(undeclaredCard, "data-dsh-leader-effort", "seg"), 0)
-})
-
-test("卡1：声明存在但档位为空时同样隐藏思考等级行", async (t) => {
-  const mounted = await mount(t, {
-    models: {
-      models: [{ provider: "p", model: "m", id: "p/m", efforts: [], declared: true }],
-      enabled: true,
-      selectionDisabled: false,
-      source: "host-service",
-    },
-    state: Object.assign({}, STATE, { dispatchModel: "p/m" }),
-  })
-  const card = cardOf(mounted.tree, "model")
-  assert.equal(attrCount(card, "data-dsh-leader-row", "effort"), 0)
-})
-
-test("卡1：已存等级不在声明内 → 如实显示该档 + 提示", async (t) => {
-  const mounted = await mount(t, {
-    state: Object.assign({}, STATE, { dispatchModel: "provider-a/model-x", dispatchEffort: "xhigh" }),
-  })
-  const card = cardOf(mounted.tree, "model")
-  const seg = oneAttr(card, "data-dsh-leader-effort", "seg")
-  assert.deepEqual(
-    findAll(seg, (node) => node.props && node.props["data-dsh-leader-effort-option"]).map(textOf),
-    ["Inherit leader effort", "xhigh", "low", "high"],
-    "the stored level stays visible even when the model does not declare it",
-  )
-  const checked = findAll(seg, (node) => node.type === "input" && node.props.checked)
-  assert.equal(checked.length, 1)
-  assert.equal(checked[0].props.value, "xhigh")
-  const note = oneAttr(card, "data-dsh-leader-effort-note", "stored")
-  assert.match(textOf(note), /xhigh/)
-  assert.match(textOf(note), /not declared by the selected model/)
-})
-
-test("卡1：选择模型只 PATCH dispatchModel 一个键", async (t) => {
-  const mounted = await mount(t)
-  const select = modelsSelectOf(cardOf(mounted.tree, "model"))
-
-  mounted.server.enqueueConfig({ ok: true, config: { dispatchModel: "provider-b/model-y" }, errors: [] })
-  await select.props.onChange({ target: { value: "provider-b/model-y" } })
-  await flush()
-  let tree = await mounted.render()
-  let calls = mounted.server.configCalls()
-  assert.equal(calls.length, 1, "one PATCH per choice")
-  assert.equal(calls[0].url, "/dsh-leader/api/config")
-  assert.equal(calls[0].init.method, "PATCH")
-  assert.equal(calls[0].init.headers["content-type"], "application/json")
-  assert.deepEqual(JSON.parse(calls[0].init.body), { dispatchModel: "provider-b/model-y" })
-  assert.equal(modelsSelectOf(cardOf(tree, "model")).props.value, "provider-b/model-y")
-
-  mounted.server.enqueueConfig({ ok: true, config: { dispatchModel: null }, errors: [] })
-  await modelsSelectOf(cardOf(tree, "model")).props.onChange({ target: { value: "" } })
-  await flush()
-  tree = await mounted.render()
-  calls = mounted.server.configCalls()
-  assert.equal(calls.length, 2)
-  assert.deepEqual(JSON.parse(calls[1].init.body), { dispatchModel: null }, "clearing writes null")
-  assert.equal(modelsSelectOf(cardOf(tree, "model")).props.value, "")
-})
-
-test("卡1：选择思考等级只 PATCH dispatchEffort 一个键", async (t) => {
-  const mounted = await mount(t, { state: Object.assign({}, STATE, { dispatchModel: "provider-a/model-x" }) })
-  let tree = await mounted.render()
-  mounted.server.enqueueConfig({ ok: true, config: { dispatchEffort: "high" }, errors: [] })
-  const high = oneAttr(cardOf(tree, "model"), "data-dsh-leader-effort-option", "high")
-  await radioOf(high).props.onChange()
-  await flush()
-  tree = await mounted.render()
-
-  let calls = mounted.server.configCalls()
-  assert.equal(calls.length, 1)
-  assert.deepEqual(JSON.parse(calls[0].init.body), { dispatchEffort: "high" })
-  assert.equal(findAll(cardOf(tree, "model"), (node) => node.type === "input" && node.props.checked)[0].props.value, "high")
-
-  mounted.server.enqueueConfig({ ok: true, config: { dispatchEffort: null }, errors: [] })
-  await radioOf(oneAttr(cardOf(tree, "model"), "data-dsh-leader-effort-option", "inherit")).props.onChange()
-  await flush()
-  tree = await mounted.render()
-  calls = mounted.server.configCalls()
-  assert.equal(calls.length, 2)
-  assert.deepEqual(JSON.parse(calls[1].init.body), { dispatchEffort: null }, "inherit clears the key to null")
-})
-
-test("卡1：allow-list 为空 → 模型行隐藏，指向官方设置", async (t) => {
-  const mounted = await mount(t, { models: { models: [], enabled: true, selectionDisabled: false, source: "host-service" } })
-  const card = cardOf(mounted.tree, "model")
-  assert.equal(attrCount(card, "data-dsh-leader-model", "select"), 0, "no dead model dropdown")
-  const note = oneAttr(card, "data-dsh-leader-model-note", "models")
-  assert.match(textOf(note), /Allow the agent to choose models for subagents/)
-  assert.match(textOf(note), /official setting/)
-  assert.equal(findAll(mounted.tree, (node) => node.props.role === "alert").length, 0, "a missing list is not an error")
-})
-
-test("卡1：官方开关关闭 → 模型行同样隐藏", async (t) => {
-  const mounted = await mount(t, {
-    models: {
-      models: [{ provider: "provider-a", model: "model-x", id: "provider-a/model-x", efforts: ["low"], declared: true }],
-      enabled: false,
-      selectionDisabled: true,
-      source: "profile-patch",
-    },
-  })
-  const card = cardOf(mounted.tree, "model")
-  assert.equal(attrCount(card, "data-dsh-leader-model", "select"), 0)
-  assert.match(textOf(oneAttr(card, "data-dsh-leader-model-note", "models")), /Allow the agent to choose models for subagents/)
-})
-
-test("卡1：/models 不可用 → 同样没有死下拉，只有说明", async (t) => {
-  const mounted = await mount(t, { models: new Error("offline") })
-  const card = cardOf(mounted.tree, "model")
-  assert.equal(attrCount(card, "data-dsh-leader-model", "select"), 0)
-  assert.equal(attrCount(card, "data-dsh-leader-model-note", "models"), 1)
-})
-
-test("卡1：已配置但不在允许列表里的模型仍作为一项显示", async (t) => {
-  const mounted = await mount(t, { state: Object.assign({}, STATE, { dispatchModel: "provider-c/model-z" }) })
-  const select = modelsSelectOf(cardOf(mounted.tree, "model"))
-  assert.deepEqual(optionValuesOf(select), ["", "provider-c/model-z", "provider-a/model-x", "provider-b/model-y", "provider-b/model-z"])
-  assert.equal(select.props.value, "provider-c/model-z")
-  assert.equal(optgroupsOf(select)[0].props.label, "Other", "an unknown model lands in the Other group")
+test("引导卡：pluginNavigation 存在但无 openList 方法时按钮隐藏", async (t) => {
+  const mounted = await mount(t, { pluginNavigation: {} })
+  assert.equal(attrCount(cardOf(mounted.tree, "guide"), "data-dsh-leader-guide", "open"), 0)
+  assert.match(textOf(cardOf(mounted.tree, "guide")), /Subagent Settings/)
 })
 
 /* —— 卡 2：治理强度 —— */
 
-test("卡2：当前 Standard 档被选中，五键徽标来自 /state", async (t) => {
+test("卡2：当前 Standard 档被选中，四键徽标来自 /state", async (t) => {
   const mounted = await mount(t)
   const card = cardOf(mounted.tree, "governance")
-  assert.match(textOf(card), /One knob, five gate keys/)
-  assert.equal(findAll(card, (node) => node.props && node.props["data-dsh-leader-gate"]).length, 5)
+  assert.match(textOf(card), /One knob, four gate keys/)
+  assert.equal(findAll(card, (node) => node.props && node.props["data-dsh-leader-gate"]).length, 4)
   assert.equal(gateOf(card, "routeGate").props.children.length >= 1, true)
   assert.equal(tagTextOf(gateOf(card, "routeGate")), "audit")
   assert.equal(tagTextOf(gateOf(card, "routeModelCheck")), "audit")
   assert.equal(tagTextOf(gateOf(card, "selfExecCheck")), "enforce")
   assert.equal(tagTextOf(gateOf(card, "selfExecReadRun")), "enforce")
-  assert.equal(tagTextOf(gateOf(card, "dispatchCapMode")), "enforce")
   assert.equal(radioOf(tierLabelOf(card, "standard")).props.checked, true)
   assert.equal(radioOf(tierLabelOf(card, "loose")).props.checked, false)
   assert.equal(radioOf(tierLabelOf(card, "strict")).props.checked, false)
@@ -604,7 +453,7 @@ test("卡2：当前 Standard 档被选中，五键徽标来自 /state", async (t
   assert.match(textOf(card), /config\.json/, "the fine-grained note is present")
 })
 
-test("卡2：Loose → 一次 PATCH 五个 audit 键", async (t) => {
+test("卡2：Loose → 一次 PATCH 四个 audit 键", async (t) => {
   const mounted = await mount(t)
   let tree = await mounted.render()
   mounted.server.enqueueConfig({
@@ -614,7 +463,6 @@ test("卡2：Loose → 一次 PATCH 五个 audit 键", async (t) => {
       routeModelCheck: "audit",
       selfExecCheck: "audit",
       selfExecReadRun: "audit",
-      dispatchCapMode: "audit",
     },
     errors: [],
   })
@@ -629,16 +477,15 @@ test("卡2：Loose → 一次 PATCH 五个 audit 键", async (t) => {
     routeModelCheck: "audit",
     selfExecCheck: "audit",
     selfExecReadRun: "audit",
-    dispatchCapMode: "audit",
   })
   const card = cardOf(tree, "governance")
-  for (const key of ["routeGate", "routeModelCheck", "selfExecCheck", "selfExecReadRun", "dispatchCapMode"]) {
+  for (const key of ["routeGate", "routeModelCheck", "selfExecCheck", "selfExecReadRun"]) {
     assert.equal(tagTextOf(gateOf(card, key)), "audit", key + " follows the tier")
   }
   assert.equal(radioOf(tierLabelOf(card, "loose")).props.checked, true)
 })
 
-test("卡2：Strict → 一次 PATCH 五个 enforce 键", async (t) => {
+test("卡2：Strict → 一次 PATCH 四个 enforce 键", async (t) => {
   const mounted = await mount(t)
   let tree = await mounted.render()
   mounted.server.enqueueConfig({ ok: true, config: {}, errors: [] })
@@ -652,16 +499,15 @@ test("卡2：Strict → 一次 PATCH 五个 enforce 键", async (t) => {
     routeModelCheck: "enforce",
     selfExecCheck: "enforce",
     selfExecReadRun: "enforce",
-    dispatchCapMode: "enforce",
   })
   const card = cardOf(tree, "governance")
-  for (const key of ["routeGate", "routeModelCheck", "selfExecCheck", "selfExecReadRun", "dispatchCapMode"]) {
+  for (const key of ["routeGate", "routeModelCheck", "selfExecCheck", "selfExecReadRun"]) {
     assert.equal(tagTextOf(gateOf(card, key)), "enforce", key + " follows the tier")
   }
   assert.equal(radioOf(tierLabelOf(card, "strict")).props.checked, true)
 })
 
-test("卡2：Standard → POST /config/reset 五键（删除 override 回默认）", async (t) => {
+test("卡2：Standard → POST /config/reset 四键（删除 override 回默认）", async (t) => {
   const mounted = await mount(t, {
     state: Object.assign({}, STATE, {
       routeGate: "enforce",
@@ -683,7 +529,7 @@ test("卡2：Standard → POST /config/reset 五键（删除 override 回默认�
   assert.equal(call.init.method, "POST")
   assert.equal(call.init.headers["content-type"], "application/json")
   assert.deepEqual(JSON.parse(call.init.body), {
-    keys: ["routeGate", "routeModelCheck", "selfExecCheck", "selfExecReadRun", "dispatchCapMode"],
+    keys: ["routeGate", "routeModelCheck", "selfExecCheck", "selfExecReadRun"],
   })
 
   const card = cardOf(tree, "governance")
@@ -692,7 +538,7 @@ test("卡2：Standard → POST /config/reset 五键（删除 override 回默认�
   assert.equal(radioOf(tierLabelOf(card, "standard")).props.checked, true)
 })
 
-test("卡2：五键不是任何预设 → 不选中，并提示自定义组合", async (t) => {
+test("卡2：四键不是任何预设 → 不选中，并提示自定义组合", async (t) => {
   const mounted = await mount(t, {
     state: Object.assign({}, STATE, { routeGate: "off", selfExecCheck: "audit" }),
   })
@@ -811,102 +657,7 @@ test("卡3：回车提交窗口，两个键各写各的", async (t) => {
 
 /* —— 卡 4：并发 —— */
 
-test("卡1：默认不设置（null）选中，滑杆 8/16/24/32 四档，宿主上限仅供参考", async (t) => {
-  const mounted = await mount(t, { state: HOST_STATE })
-  const card = cardOf(mounted.tree, "concurrency")
-  assert.match(textOf(card), /You decide how many/)
-  const range = oneAttr(card, "data-dsh-leader-concurrency", "range")
-  assert.equal(range.type, "input")
-  assert.equal(range.props.type, "range")
-  assert.equal(range.props.min, 8)
-  assert.equal(range.props.max, 32, "four stops, not the host cap")
-  assert.equal(range.props.step, 8, "8/16/24/32")
-  assert.equal(range.props.value, "8", "slider sits at minimum stop while 'Not set' is selected")
-  assert.equal(range.props.disabled, false, "slider is the way to choose a cap")
-  assert.equal(textOf(oneAttr(card, "data-dsh-leader-concurrency-value", "value")), "Not set")
-  assert.match(textOf(oneAttr(card, "data-dsh-leader-concurrency-readout", "readout")), /Plugin soft limit Not set; host cap 8/)
-  const unset = oneAttr(card, "data-dsh-leader-concurrency", "unset")
-  assert.equal(unset.props.disabled, true, "already unset")
-  const titleAncestor = findAll(card, (node) => node.props && node.props.style && node.props.style.flexWrap === "wrap" && findAll(node, (n) => n === unset).length)[0]
-  assert.ok(titleAncestor, "'Not set' button sits in the title S.titleRow")
-  // Boss 定稿文案：中文/英文按 locale 单选，声明不设上限的后果与设上限的好处。
-  const helper = findAll(card, (node) => node.props && node.props["data-dsh-leader-note"] !== undefined)
-  assert.ok(textOf(card).includes("No limit: the plugin won't block or reuse existing subagents"), "final helper copy present")
-  assert.ok(textOf(card).includes("Set a cap so idle agents get reused"), "final helper copy present")
-  assert.doesNotMatch(textOf(card), /hard capacity/)
-})
-
-test("卡1：/state 的 concurrencyLimit 作为滑杆初值，25 等超过 8 不被 host 封顶", async (t) => {
-  const mounted = await mount(t, {
-    state: Object.assign({}, HOST_STATE, { concurrencyLimit: 25, effectiveMaxActiveSubagents: 25 }),
-  })
-  const card = cardOf(mounted.tree, "concurrency")
-  assert.equal(oneAttr(card, "data-dsh-leader-concurrency", "range").props.value, "24", "25 snaps nearest tick for the thumb")
-  assert.match(textOf(oneAttr(card, "data-dsh-leader-concurrency-readout", "readout")), /Plugin soft limit 25; host cap 8/, "readout shows the real config value")
-  assert.equal(oneAttr(card, "data-dsh-leader-concurrency", "unset").props.disabled, false)
-})
-
-test("卡1：拖动不写，松手 PATCH concurrencyLimit；不设置写 null", async (t) => {
-  const mounted = await mount(t, { state: HOST_STATE })
-  let tree = await mounted.render()
-
-  // 从「不设置」点击范围滑杆：先选值，再松手写入。
-  oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "range")
-    .props.onChange({ target: { value: "16" } })
-  tree = await mounted.render()
-  assert.equal(mounted.server.configCalls().length, 0, "dragging alone writes nothing")
-  assert.equal(textOf(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency-value", "value")), "16")
-
-  mounted.server.enqueueConfig({ ok: true, config: { concurrencyLimit: 16 }, errors: [] })
-  oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "range").props.onPointerUp()
-  await flush()
-  tree = await mounted.render()
-  assert.equal(mounted.server.configCalls().length, 1)
-  assert.deepEqual(JSON.parse(mounted.server.configCalls()[0].init.body), { concurrencyLimit: 16 })
-  assert.match(textOf(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency-readout", "readout")), /Plugin soft limit 16; host cap 8/)
-  assert.equal(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "unset").props.disabled, false)
-
-  mounted.server.enqueueConfig({ ok: true, config: { concurrencyLimit: null }, errors: [] })
-  await oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "unset").props.onClick()
-  await flush()
-  tree = await mounted.render()
-  assert.deepEqual(JSON.parse(mounted.server.configCalls()[1].init.body), { concurrencyLimit: null })
-  assert.equal(textOf(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency-value", "value")), "Not set")
-  assert.match(textOf(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency-readout", "readout")), /Plugin soft limit Not set; host cap 8/)
-})
-
-test("卡1：输入最多到 32 刻度；宿主上限缺失仍显示滑杆（不依赖 hostMaxActiveSubagents）", async (t) => {
-  const mounted = await mount(t, { state: HOST_STATE })
-  let tree = await mounted.render()
-  oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "range")
-    .props.onChange({ target: { value: "99" } })
-  tree = await mounted.render()
-  const range = oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "range")
-  assert.equal(range.props.value, "32", "clamped to top stop 32")
-  assert.equal(range.props.max, 32)
-
-  const noHost = await mount(t)
-  const card = cardOf(noHost.tree, "concurrency")
-  assert.equal(attrCount(card, "data-dsh-leader-concurrency", "range"), 1, "slider renders without host cap")
-  assert.equal(findAll(noHost.tree, (node) => node.props.role === "alert").length, 0, "missing host cap is not an error")
-})
-
 /* —— 写失败、刷新、样式、双语 —— */
-
-test("保存失败：错误行出现，选择保留、控件释放", async (t) => {
-  const mounted = await mount(t)
-  let tree = await mounted.render()
-  mounted.server.enqueueConfig(new Error("write failed"))
-  await modelsSelectOf(cardOf(tree, "model")).props.onChange({ target: { value: "provider-b/model-y" } })
-  await flush()
-  tree = await mounted.render()
-
-  const alert = oneAttr(tree, "data-dsh-leader-save-error", "model")
-  assert.equal(alert.props.role, "alert")
-  assert.match(textOf(alert), /Cannot reach the Leader API/)
-  assert.equal(modelsSelectOf(cardOf(tree, "model")).props.value, "provider-b/model-y", "the picked value stays")
-  assert.equal(modelsSelectOf(cardOf(tree, "model")).props.disabled, false)
-})
 
 test("治理写失败：只出错误行，徽标不回退", async (t) => {
   const mounted = await mount(t)
@@ -921,10 +672,10 @@ test("治理写失败：只出错误行，徽标不回退", async (t) => {
   assert.equal(radioOf(tierLabelOf(card, "standard")).props.checked, true)
 })
 
-test("刷新按钮已移除：挂载只读 /state 一次、/models 一次，无手动刷新入口", async (t) => {
+test("刷新入口已移除：挂载只读 /state 一次，无 /models 请求、无手动刷新", async (t) => {
   const mounted = await mount(t)
   assert.equal(mounted.server.stateCalls().length, 1, "mount reads /state once")
-  assert.equal(mounted.server.modelCalls().length, 1, "mount reads /models once")
+  assert.equal(mounted.server.modelCalls().length, 0, "no /models request after removing the model card")
   assert.equal(attrCount(mounted.tree, "data-dsh-leader-refresh", "refresh"), 0)
   assert.equal(mounted.server.configCalls().length, 0, "mount never writes")
   assert.equal(tagTextOf(gateOf(cardOf(mounted.tree, "governance"), "routeGate")), "audit")
@@ -948,64 +699,31 @@ test("无定时器：页面不轮询", async (t) => {
   assert.deepEqual(timers.scheduled(), [])
 })
 
-test("中文 locale：三卡标题、档位、归档与跟随文案全部中文", async (t) => {
+test("中文 locale：引导卡、门禁、归档全部中文", async (t) => {
   const mounted = await mount(t, { locale: "zh-CN" })
   const tree = mounted.tree
-  const model = cardOf(tree, "model")
+  const guide = cardOf(tree, "guide")
   const gov = cardOf(tree, "governance")
   const archive = cardOf(tree, "archive")
 
-  assert.match(textOf(model), /子代理模型/)
-  assert.match(textOf(model), /并行子代理提速/)
-  assert.match(textOf(model), /跟随主模型当前等级/)
-  assert.equal(optionLabelsOf(modelsSelectOf(model))[0], "继承主模型")
-  assert.match(textOf(gov), /治理强度/)
+  assert.match(textOf(guide), /子智能体设置/)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-guide", "desc")), /子代理递归深度、并行数量、子代理模型都在 DSH 官方「子智能体」页设置；设置一次，全工作区生效。/)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-guide", "risk")), /用本插件并行派活可以更快完成任务，但也会更快消耗 token 或套餐额度/)
+  assert.match(textOf(gov), /门禁强度/)
   assert.deepEqual(["loose", "standard", "strict"].map((tier) => textOf(tierLabelOf(gov, tier))), ["宽松", "标准", "严格"])
   assert.match(textOf(gov), /映射的门禁键/)
-  assert.match(textOf(archive), /归档/)
+  assert.match(textOf(archive), /子代理归档/)
   assert.match(textOf(oneAttr(archive, "data-dsh-leader-archive-desc", "desc")), /保留 15 分钟/)
   assert.equal(tagTextOf(archive), "开")
-  assert.doesNotMatch(textOf(model), /Follow the leader/)
-
-  const conc = cardOf(tree, "concurrency")
-  assert.match(textOf(conc), /同时开启的 agent 数量/)
-  assert.match(textOf(conc), /不设上限＝插件不拦截，但也不会复用已有子代理/, "Boss final Chinese helper copy")
-  assert.match(textOf(conc), /建议设一个上限，让闲置 agent 被复用/, "Boss final Chinese helper copy")
-  assert.doesNotMatch(textOf(conc), /No limit: the plugin won't block/, "no English mixed in Chinese locale")
+  assert.doesNotMatch(textOf(tree), /Subagent Settings|Governance Strength|Gate Strictness|Subagent Archive/)
 })
 
-test("状态卡信息区已整块移除，治理强度卡仍展示五键映射", async (t) => {
+test("状态卡信息区已整块移除，门禁强度卡仍展示四键映射", async (t) => {
   const mounted = await mount(t)
   assert.equal(attrCount(mounted.tree, "data-dsh-leader-groups", "grid"), 0)
   assert.doesNotMatch(textOf(mounted.tree), /Contract injection|合同注入|Self-execution gate|自我执行门禁|Runtime|运行/)
   const gov = cardOf(mounted.tree, "governance")
-  assert.equal(findAll(gov, (node) => node.props && node.props["data-dsh-leader-gate"]).length, 5)
-})
-
-test("并发卡：读数在滑杆下方一行，helper 分两级但文案逐字保留", async (t) => {
-  const mounted = await mount(t)
-  const card = cardOf(mounted.tree, "concurrency")
-  const order = findAll(card, (node) => node.props && (
-    node.props["data-dsh-leader-row"] === "concurrency"
-    || node.props["data-dsh-leader-concurrency-readout"] === "readout"
-    || node.props["data-dsh-leader-concurrency-note"] === "helper"
-    || node.props["data-dsh-leader-concurrency-note"] === "scale"
-  )).map((node) => node.props["data-dsh-leader-row"] || node.props["data-dsh-leader-concurrency-readout"] || node.props["data-dsh-leader-concurrency-note"])
-  assert.deepEqual(order, ["concurrency", "readout", "helper", "scale"])
-  const helper = oneAttr(card, "data-dsh-leader-concurrency-note", "helper")
-  assert.equal(textOf(helper), "No limit: the plugin won't block or reuse existing subagents — every dispatch spawns a fresh agent, so busy stretches pile up and lag. Set a cap so idle agents get reused.")
-  assert.equal(textOf(oneAttr(card, "data-dsh-leader-concurrency-note", "scale")), "The 8/16/24/32 four-stop scale is just a convenient range; if you set 32 and the host cap is lower, the host blocks first.")
-
-  const zh = await mount(t, { locale: "zh-CN" })
-  const zhCard = cardOf(zh.tree, "concurrency")
-  assert.equal(textOf(oneAttr(zhCard, "data-dsh-leader-concurrency-note", "helper")), "不设上限＝插件不拦截，但也不会复用已有子代理；每次派活都新拉一个 agent，任务一多就容易无限堆积、造成卡顿。建议设一个上限，让闲置 agent 被复用。")
-})
-
-test("模型列表：挂载即读取 DSH 官方允许列表，不依赖手动刷新", async (t) => {
-  const mounted = await mount(t)
-  assert.equal(mounted.server.modelCalls().length, 1, "mount reads /models")
-  assert.equal(attrCount(mounted.tree, "data-dsh-leader-refresh", "refresh"), 0)
-  assert.equal(optionValuesOf(modelsSelectOf(cardOf(mounted.tree, "model"))).length, 4)
+  assert.equal(findAll(gov, (node) => node.props && node.props["data-dsh-leader-gate"]).length, 4)
 })
 
 test("归档开关：开态为中性深色，不含绿色 token，靠旋钮位置区分", async (t) => {
@@ -1031,10 +749,3 @@ test("归档开关：开态为中性深色，不含绿色 token，靠旋钮位�
   }
 })
 
-test("卡1：src=host-service 标注为 DSH 官方允许列表，并说明不随主模型联动", async (t) => {
-  const mounted = await mount(t)
-  const modelCard = cardOf(mounted.tree, "model")
-  const note = oneAttr(modelCard, "data-dsh-leader-model-note", "source")
-  assert.match(textOf(note), /Source: DSH official allow-list/)
-  assert.match(textOf(modelCard), /The list follows the official allow-list, not the leader model/)
-})

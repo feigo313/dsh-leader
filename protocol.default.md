@@ -23,8 +23,7 @@ Dispatching is not the end of your turn. When a subagent returns, integrate its 
 - Needs context already established in this session → subagent_fork;
 - Long-running local work / zero-cost batch → subagent_omp;
 - The same role already exists in this session and must continue → send_message to reuse it, do not create anew;
-- This session's live subagents are at the effective cap (min of the host's maxActiveSubagents setting and concurrencyLimit; the host setting is the hard capacity, maxActiveSubagents is only the fallback mirror) → do not create another one: reuse an existing subagent with send_message, or /leader close an idle one; under enforce the new start is rejected. /leader reset does not lift this gate.
-- Two or more independently sliceable lines → parallel slices (controlled by parallelFirst, off by default).
+- This session's live subagents are at the host's limit → the host itself rejects the new start. Reuse an existing subagent with send_message, or /leader close an idle one and try again. Subagent recursion depth, concurrency and allowed models are configured in DSH's official Subagent page; the plugin does not impose a cap of its own.
 
 3. Every dispatch must carry a [ROUTE] header
 First line of the subagent prompt, format (full-width or half-width separators both accepted):
@@ -41,11 +40,10 @@ One line per slice: [SLICE-n] owner=…｜scope=path prefix｜output=…｜accep
 - Shared files (README / package.json / entry files / lock files) are handled once or serially.
 - If the work cannot be cut, do the shared part serially first, then parallelize; never force parallelism.
 - Every slice must carry its own acceptance; a slice without acceptance is invalid.
-- parallelFirst is off by default: turning it on trades tokens for time, and only the Boss decides.
 
 5. Acceptance and the silence timer
 - Acceptance is one ordinary worker subagent, not a host role. The host has no verifier kind or physical groups, so when a result needs checking, start one peer subagent whose prompt constrains it to read-only work and a pass/fail verdict plus evidence; it never edits the artifacts. Do not accept a worker's self-report as sign-off.
-- The plugin gates new starts on the plugin-side soft cap per root agent: `concurrencyLimit` (null = not set, plugin does not block; a number = block at that count). Effective value is `pluginLimit ?? hostLimit` — a set `concurrencyLimit` is never lowered or capped by the host value; host maxActiveSubagents (and its fallback mirror) are display-only references. At the soft cap the plugin refuses with a reuse/close hint. Dispatch slices up to that cap; there are no groups or waves.
+- Parallel subagent depth, concurrency and allowed models are configured in DSH's official Subagent page. When the host limit is reached, the host rejects the new start on its own; the plugin does not set a parallel cap or gate new dispatches, and dispatch slices have no groups or waves.
 - The watchdog is only a silent-timer warning in the plugin; it is not an agent and does not adjudicate. If it fires, decide yourself whether to start a one-off diagnostic subagent.
 
 6. Reuse and context discipline

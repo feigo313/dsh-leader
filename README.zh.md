@@ -4,7 +4,7 @@
 
 给 DeepSeek Harness 的根会话主代理注入一份「Leader 合同」：主代理只做大管家（统筹 / 切片 / 派活 / 验收），实现类工作交给子代理；子代理与嵌套会话不注入，避免套娃。
 
-注入之外还提供两条可观测通道（事件记账、调用级派活审计）和一套设置面（只读状态卡 + 手动刷新、子代理默认值卡、本地 HTTP API + 运行期配置层）。零运行时依赖，只用 Node 内置模块；ESM，需要 Node.js 22 或更新。
+注入之外还提供两条可观测通道（事件记账、调用级派活审计）和一套设置面（只读状态卡 + 手动刷新、子代理设置引导卡、本地 HTTP API + 运行期配置层）。零运行时依赖，只用 Node 内置模块；ESM，需要 Node.js 22 或更新。
 
 变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -28,7 +28,7 @@
 | --- | --- | --- | --- |
 | 1 | `systemPrompt.section` 注入 | 根会话 system prompt 出现合同；子代理 / 嵌套会话跳过 | 不碰工具权限、不 append 消息 |
 | 2 | 事件观测 | 监听 `subagent/start`、`subagent/end` 记账（0 token）、静默告警计时、`/leader status` 计数 | 不阻塞、不等待子代理、不自动替人决策 |
-| 3 | `tools/pre-execute` 调用级审计 / 软拒 | 读 `exec.arguments.prompt` 的 `[ROUTE]` 头；`audit` 记账、`enforce` 对缺头、切片冲突或达活跃上限的新建派活 `deny` | **不摘工具、不改参数、不冒充物理限制** |
+| 3 | `tools/pre-execute` 调用级审计 / 软拒 | 读 `exec.arguments.prompt` 的 `[ROUTE]` 头；`audit` 记账、`enforce` 对缺头或切片冲突 `deny` | **不摘工具、不改参数、不拦并发、不冒充物理限制** |
 
 第 3 条只是**调用级软拒**：工具始终可见，参数原样传给下游；`deny` 只拒绝这一次调用，模型仍可再次发起。插件只能验证「声明存在且互不冲突」，不能验证「声明属实」（见「边界」一节）。
 
@@ -37,9 +37,7 @@
 - **注入**：只对根会话返回合同文本；`origin=subagent`、`delegationDepth>0`、有 `parentSession(Id)` 的会话一律返回空串。
 - **开关**：默认跟随配置 `enabled`。取得 session id 且会话状态可写时，`/leader on|off` 只改本会话；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 `sessionScoped:false`。
 - **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不解析。
-- **派活上限**：活跃直接子代理按发起派活的父会话分别计数——与 `/leader status` 同一口径。`concurrencyLimit`（默认 `null`＝不设置）是插件侧的软限额：`null` 时插件不拦、也不复用已有子代理（每次派活都新拉一个 agent），走原版 dsh 的行为；设为 N 时，活跃直接子代理达到 N 即拦新派活。生效值 = `pluginLimit ?? hostLimit`：设了 `concurrencyLimit` 就以它为准，绝不被宿主上限压低或封顶。宿主 `subagent.maxActiveSubagents`（每次门禁按 5 秒 TTL 重读）与读不到时的回退镜像 `maxActiveSubagents`（默认 `8`）都只作参考读数、不参与封顶，`capSource` 标其来源。达到软限额时按 `dispatchCapMode` 处理：`enforce`（默认）拒这一次新建并给复用 / 关闭出路，`audit` 记一条 `dispatch-cap` 后放行。`send_message` 复用永不受限，这道门与 `routeGate` 无关。
 - **模型 / effort 对账**：`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
-- **子代理默认模型 / 等级**：`dispatchModel` 或 `dispatchEffort` 任一非空时，合同末尾追加一行写明默认值，并要求每个 `[ROUTE]` 声明它；`dispatchModelRequired`（`off` / `audit` / `enforce`，默认 `off`）只决定缺失或矛盾的声明被忽略、记账还是拒绝。插件只核对声明——不改写参数、不摘工具。目标模型声明了思考档位时（宿主 `llm.resolveModelInfo()` → `reasoning.efforts`，在 `GET /models` 里体现为每个模型的 `efforts` / `declared`），声明或实际参数里的 effort 不在该集合内同样算不符：`routeModelCheck` 下记账，`enforce` 拒绝并在理由里列出可选档位；宿主读不到声明就按「未声明」处理，绝不猜。
 - **切片登记**：会话级 scope 表；同一产物路径只允许一个 owner（按声明判定）。公共文件（README / package.json / index.js / 锁文件）默认单 owner。`enforce` 下后到的冲突调用被整次拒绝，已派出的不撤销。
 - **生命周期**：`subagent/end` 记 runId / 子会话 id / 父会话 id / stopReason / 耗时；`activeCount` 按父会话分别计数。默认**自动归档**：完成的子代理在 `reuseWindowMinutes` 后归档，窗口内仍可复用，窗口外清出名单（`archiveOnComplete=true`，计时器 `unref`，进程可退出）。自动归档调 `archiveSession(childId, {stopActivity:false})`，不让宿主背着用户停活动；`/leader close <agent>` 传 `stopActivity:true`（活跃 / 未知会话错误分开提示）。每个自动计时器捕获自己这一代的 run，只清同代记录：同一 child id 期间起了新 run 时，在途归档不动新记录与计时器（如实报 `superseded`）。另两个归档时机：`session/disposed`（会话关闭）归档该会话已跟踪的直接子代理；`teamArchiveOnRetire=true` 时在 `agent_teams_remove_member` 成功后，用参数 / 结果 / `team/member` 映射解析 session id 归档，解析不到记 `degraded` 跳过。
 - **静默告警计时器（watchdog）**：按 `watchdog.silentMinutes` 自维护 `unref` 计时器，不是 agent、不是「组看门狗」；有活跃子代理且长时间无活动时记审计并计数，绝不阻塞、不做判决。没有可确认的「安全注入提醒」API，因此只记账，不注入提醒。
@@ -64,17 +62,17 @@
 设置页注册在宿主 `settings.section`，标题「Leader 合同」，文案随 DSH 界面语言中英自适应，页面分两张卡。
 
 - **状态卡（只读）**：报告插件接管了什么——合同注入（来源 / 行数）、自我执行门禁（变更调用、窗口内 run 调用）、派活门禁（路由门禁、模型/等级核对）、运行计数（活跃子代理、审计事件，宿主提供版本号时显示版本）。卡上唯一的控件是右上角**刷新**按钮：再发一次只读 `GET /state`，不轮询；手动刷新失败时保留上一次的数字与文案。
-- **子代理模型卡（只在设置页；插件详情页保持只读状态）**：两个默认值，都留空＝「跟随主模型」。模型选项来自官方「允许 Agent 为子智能体选择模型」设置，经 `GET /models` 读取；允许列表为空、开关关闭或读不到时隐藏模型行，只留一行指向官方设置的说明，不渲染死控件。思考等级跟选中模型声明的档位走（`GET /models` 的 `efforts` / `declared`）；静态回退词表是 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `none`，不在模型声明内的档位会被拒并给出可选列表。每次选择只写一个键——`dispatchModel` 或 `dispatchEffort`——走 `PATCH /config`；要把键删回 cordis/出厂默认用 `DELETE /config`（body `{"keys":[…]}`）。
+- **子代理设置引导卡（只在设置页；插件详情页保持只读状态）**：一张只读卡说明子代理递归深度、并行数与允许模型都在 DSH 官方子智能体页设置，并提供「打开插件页」按钮打开 Plugins 面板。插件不再自建并发滑杆、派活门禁或默认模型接管，只附加一条并行成本/配额提醒。
 
 宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）：
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| GET | `/dsh-leader/api/state` | 当前生效状态与计数（含派活上限 `effectiveMaxActiveSubagents` / `capSource` / `hostMaxActiveSubagents` / `hostCapSource` / `concurrencyLimit`、`effortSource`、`globalOverride` 与 `auditCounts.auditWriteFailures`） |
+| GET | `/dsh-leader/api/state` | 当前生效状态与计数：`activeCount`、`effortSource`、`globalOverride` 与 `auditCounts.auditWriteFailures` |
 | GET | `/dsh-leader/api/models` | 官方子代理允许列表（`models`、`source`、`enabled`、`selectionDisabled`、`defaultModel`、`note`、`degraded`）。每个模型另带 `efforts` / `declared`（宿主声明的思考档位；宿主没声明就是 `[]` + `false`），`effortSource` 标明来源（`host-llm` / `unavailable` / `pending`） |
-| PATCH | `/dsh-leader/api/config` | 部分配置写入；返回 `{ok, config, errors}`，允许部分生效。目标模型声明了档位时，`dispatchEffort` 必须在声明内（错误里带 `allowedEfforts`） |
-| DELETE | `/dsh-leader/api/config` | 从运行期配置层删键：body `{"keys":["dispatchEffort"]}`。只认白名单键；返回 `{ok, config, errors, removed}`。要把键回到 cordis/出厂默认请用它，而不是 `PATCH null` |
-| POST | `/dsh-leader/api/config/reset` | 与 `DELETE /config` 同一实现（模型卡预设按钮用的兼容入口） |
+| PATCH | `/dsh-leader/api/config` | 部分配置写入；返回 `{ok, config, errors}`，允许部分生效 |
+| DELETE | `/dsh-leader/api/config` | 从运行期配置层删键：body `{"keys":[…]}`。只认白名单键；返回 `{ok, config, errors, removed}`。要把键回到 cordis/出厂默认请用它，而不是 `PATCH null` |
+| POST | `/dsh-leader/api/config/reset` | 与 `DELETE /config` 同一实现 |
 | GET | `/dsh-leader/api/protocol` | 当前合同文本与来源（override / default） |
 | PUT | `/dsh-leader/api/protocol` | 写覆盖文件（写前 `.bak`） |
 | DELETE | `/dsh-leader/api/protocol` | 删覆盖文件，恢复出厂 |
@@ -99,18 +97,10 @@
 | `order` | `8000` | section 顺序 |
 | `routeGate` | `audit` | `off` / `audit` / `enforce`：只校验 prompt 头存在与切片冲突 |
 | `routeModelCheck` | `audit` | `off` / `audit` / `enforce`：核对 `[ROUTE]` 的 `model=` / `effort=` 声明与实际派发参数 |
-| `dispatchModel` | `null` | 默认子代理模型（`provider/model` 或纯 model）；`null` = 跟随主模型 |
-| `dispatchEffort` | `null` | 默认思考等级：`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `none`；`null` = 跟随主模型。目标模型声明了自己的档位时，取值必须在声明内 |
-| `dispatchModelRequired` | `off` | `off` / `audit` / `enforce`：`[ROUTE]` 缺失或与默认值矛盾时怎么办；只核对声明，不改写参数 |
 | `selfExecCheck` | `enforce` | `off` / `audit` / `enforce`：主代理派活前自己的变更类调用（第 2 个不同路径在 enforce 下直接拒） |
 | `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`：滑动窗口内的 run 动作（第 `selfExecRunThreshold` 次被拒）；只读工具免费 |
 | `selfExecRunThreshold` | `3` | 正整数：窗口内第几次 run 动作触线 |
 | `selfExecRunWindowMinutes` | `10` | 正数：run 滑动窗口的分钟数 |
-| `parallelFirst` | `false` | 已归一与暴露；合同文本未按此插值，当前实现无行为接线 |
-| `sliceGroupSize` | `5` | 容量展示用的分组宽度（纯算式，不建物理组） |
-| `maxActiveSubagents` | `8` | 宿主 `subagent.maxActiveSubagents` 读不到时的回退上限（镜像宿主默认值）；达上限时由 `dispatchCapMode` 决定是否先于宿主拒绝新建 |
-| `concurrencyLimit` | `null` | 插件侧「同时开启的 agent 数」软限额，`1`–`4096`，`null` = 不设置（默认，保持选中态）。不设上限＝插件不拦截，但也不会复用已有子代理；每次派活都新拉一个 agent，任务一多就容易无限堆积、造成卡顿。建议设一个上限，让闲置 agent 被复用。生效值 = `pluginLimit ?? hostLimit`：设了就以它为准，绝不被宿主上限压低或封顶；宿主上限只作参考读数 |
-| `dispatchCapMode` | `enforce` | `audit` / `enforce`：`audit` 记 `dispatch-cap` 后放行；`enforce` 拒这一次新建 |
 | `routeHeaderRequired` | `true` | 合同要求每次派活带 `[ROUTE]`；门禁始终解析，此键不改变判定 |
 | `archiveOnComplete` | `true` | 完成后按复用窗口自动归档，传 `stopActivity:false`（可逆） |
 | `reuseWindowMinutes` | `15` | 仅 `archiveOnComplete=true` 时生效 |
@@ -121,7 +111,7 @@
 
 非法值由 `normalizeConfig` 回落默认；未知键保留不报错。
 
-**运行期配置层**：`$DSH_HOME/dsh-leader/config.json` 优先于 cordis 配置，再优先于出厂默认；按 mtime+size 热读，原子写（tmp+rename）。子代理模型卡通过 `PATCH /config` 改这一层，删掉该文件即回到 cordis 配置。
+**运行期配置层**：`$DSH_HOME/dsh-leader/config.json` 优先于 cordis 配置，再优先于出厂默认；按 mtime+size 热读，原子写（tmp+rename）。删掉该文件即回到 cordis 配置。
 
 优先级细节：`/leader on|off` 在拿不到 session id 时会写**运行期全局覆盖**，它会压住 config.json；此后通过 `PATCH /config` 改布尔 `enabled` 会清除该覆盖并立即生效（`GET /state` 的 `globalOverride` 可诊断）。
 
@@ -150,7 +140,7 @@
 
 ## 审计与状态文件
 
-- `$DSH_HOME/dsh-leader/audit.jsonl`：append-only JSONL，按 `auditLogMaxMB` 轮转（当前 + 2 份归档）。事件：`dispatch`、`route-gate`、`slice-conflict`、`dispatch-cap`、`subagent-start`、`subagent-end`、`session-disposed`、`team-retire`、`archive`、`watchdog`、`degraded`、`self-execution`。追加失败独立计数，经 `GET /state` 的 `auditCounts.auditWriteFailures` 暴露。
+- `$DSH_HOME/dsh-leader/audit.jsonl`：append-only JSONL，按 `auditLogMaxMB` 轮转（当前 + 2 份归档）。事件：`dispatch`、`route-gate`、`slice-conflict`、`subagent-start`、`subagent-end`、`session-disposed`、`team-retire`、`archive`、`watchdog`、`degraded`、`self-execution`。追加失败独立计数，经 `GET /state` 的 `auditCounts.auditWriteFailures` 暴露。
 - `$DSH_HOME/dsh-leader/session-state.json`：会话级开关（原子写）。
 - `$DSH_HOME/dsh-leader/runs.json`：已跟踪子代理台账，供启动时空闲扫描使用；每个带 session id 的已跟踪 run 都会写入（不再固定截断行数）。
 
@@ -159,7 +149,7 @@
 - 不摘工具、不改参数、不冒充物理限制；`deny` 不是沙箱。
 - 只按声明判冲突，不读磁盘、不验声明属实。
 - 团队退役归档是尽力而为：参数 / 结果 / `team/member` 映射能解析出 session id 才归档，解析不到只记 `degraded`，不猜。
-- 模型菜单行（`conversation.input.model.options`）未做：会话级开关走 `/leader on|off` 或 `POST /dsh-leader/api/session`。子代理允许列表不复制——从官方设置读取，插件只存自己的两个默认值。
+- 模型菜单行（`conversation.input.model.options`）未做：会话级开关走 `/leader on|off` 或 `POST /dsh-leader/api/session`。子代理递归深度、并行数与允许模型由 DSH 官方子智能体页设置，插件既不复制允许列表，也不接管默认模型。
 
 ## 不做什么
 

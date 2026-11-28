@@ -185,11 +185,9 @@ test('注入：开关开着逐字不变（含子代理 / 诊断态）', (t) => {
   assert.equal(h.runtime.text({ agent: { id: 'root-1' } }), protocolText())
   assert.equal(h.runtime.text({}), protocolText())
   assert.equal(h.runtime.text({ agent: { session: { header: { origin: 'subagent' } } } }), '')
-  // 与派活默认模型段共存时也不多加一行
-  const d = harness(t, { dispatchModel: 'openai/gpt-4o' }, { isEnabled: () => true })
-  // 默认合同是英文（protocol.default.md），接管段跟着英文写
-  assert.ok(d.runtime.text({ agent: { id: 'root-1' } }).endsWith('do not switch to a different model on your own.'))
-  assert.ok(d.runtime.text({ agent: { id: 'root-1' } }).includes('[dispatch default model] Dispatch default model: openai/gpt-4o'))
+  // 非默认配置下开关开着也逐字不变，不多加一行
+  const d = harness(t, { routeGate: 'audit' }, { isEnabled: () => true })
+  assert.equal(d.runtime.text({ agent: { id: 'root-1' } }), protocolText())
   assert.ok(!d.runtime.text({ agent: { id: 'root-1' } }).includes('Team tools are unavailable'))
 })
 

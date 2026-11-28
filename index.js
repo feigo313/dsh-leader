@@ -9,13 +9,6 @@
  *    同一 hook 内还有「主代理自我执行检测」（docs/SELF-EXEC-DESIGN.md）：根会话未派活时
  *    累计两条线——变更路径（selfExecCheck，默认 enforce）与连续读/跑（selfExecReadRun，默认 audit）；
  *    两条线各有独立配置，audit 记账 / enforce 触线即拒。
- *    另有「派活默认模型接管」（0.3，docs/DISPATCH-MODEL.md）：dispatchModel / dispatchEffort 非空时
- *    在合同末尾追加接管段，dispatchModelRequired 决定 [ROUTE] 缺声明/写错时记账还是拒。
- *    另有「活跃子代理上限」（0.3，docs/DISPATCH-CAP.md）：dispatchCapMode 决定本会话活跃子代理
- *    达插件软限额 concurrencyLimit 时，新建派活是记账放行（audit）还是直接拒（enforce）；
- *    concurrencyLimit=null（默认/不设置）则完全不拦，走原版 dsh。宿主上限只作提示，不封顶插件。
- *    W3：上限不再永久缓存——宿主 settings.describe() 每次都读实时配置，门禁/状态读按 5s TTL 重探；
- *    读不到宿主值时回退 config 镜像值并如实标注来源（capSource）。
  *    W1：模型声明了思考档位（宿主 llm.resolveModelInfo → reasoning.efforts）时，[ROUTE]/实际参数的
  *    effort 必须落在声明内；读不到声明就按未声明处理，绝不编造可选档位。
  * 4. 宿主 HTTP API（beta2）：/dsh-leader/api/* 提供状态、运行期配置、协议文本、会话开关；
@@ -43,11 +36,6 @@ import { createRuntimeConfig } from './lib/runtime-config.js'
 import { createHttpApi } from './lib/http-api.js'
 import { createSessionStore, dshHome } from './lib/session-state.js'
 import { parseDispatchHeader } from './lib/route.js'
-import {
-  appendDispatchDefaults,
-  dispatchDeclarationIssues,
-  resolveDispatchDefaults,
-} from './lib/dispatch-defaults.js'
 import { DISPATCH_TOOLS, SELF_EXEC_EVENT, createSelfExecTracker } from './lib/self-exec.js'
 import {
   appendTeamNotice,
@@ -56,7 +44,6 @@ import {
   resolveTeamService,
 } from './lib/team-availability.js'
 import { createScopeRegistry, normalizeScope, overlaps, PUBLIC_FILES } from './lib/slices.js'
-import { checkConcurrencyLimit } from './lib/capacity.js'
 
 export const name = 'dsh-leader'
 export const inject = ['systemPrompt']
@@ -71,9 +58,6 @@ export const COMMAND_NAME = 'leader'
  */
 export { DISPATCH_TOOLS }
 
-/** 工具签名里带 provider/model/reasoning_effort 的派活工具（实际参数只能核对这些）。 */
-export const MODEL_ARG_TOOLS = Object.freeze(['subagent'])
-
 /** 派活合同引用（deny reason 里指回合同）。 */
 export const ROUTE_CONTRACT_REF = 'docs/PLAN-v0.2.md §4.3'
 
@@ -87,70 +71,6 @@ export const SELF_EXEC_READ_RUN_SWITCH_HINT = '可运行 /leader off，或改 $D
 
 /** 团队退役可观测点：AgentTeams 的移除成员工具（MCP 工具名，按包含匹配）。 */
 export const TEAM_RETIRE_TOOL = 'agent_teams_remove_member'
-
-/** 宿主 settings 里「活跃子代理上限」的命名空间与字段（D2 核实：ctx.get('settings').describe()）。 */
-export const HOST_CAP_NAMESPACE = 'subagent'
-export const HOST_CAP_FIELD = 'maxActiveSubagents'
-
-/**
- * 宿主上限重探间隔（W3）：settings.describe() 每次调用都按实时配置重建描述符
- * （dsh-settings/src/index.ts:302），所以重探能看到运行期改动；5s 内复用上一次结果，避免每次门禁都扫全量表单。
- */
-export const HOST_CAP_TTL_MS = 5_000
-
-/**
- * 把 dispatchModel / [ROUTE] model 切成 { provider, model }：
- * 'provider/model' → 两段；裸 'model' → provider=null。与 official 设置里
- * allowedModels 的写法同口径（第一段是 provider）。
- * @param {unknown} raw
- * @returns {{ provider: string|null, model: string|null }}
- */
-export function splitModelRoute(raw) {
-  if (typeof raw !== 'string') return { provider: null, model: null }
-  const text = raw.trim()
-  if (text.length === 0) return { provider: null, model: null }
-  const slash = text.indexOf('/')
-  if (slash > 0 && slash < text.length - 1) {
-    return { provider: text.slice(0, slash).trim(), model: text.slice(slash + 1).trim() }
-  }
-  return { provider: null, model: text }
-}
-
-/**
- * 从宿主 settings 服务读活跃子代理上限（D2）。
- * 形状：describe() → [{ ns, value }]，取 ns==='subagent' 的 value.maxActiveSubagents。
- * 读不到（无 ctx.get / 无 settings / describe 抛错 / 没有该 ns）或非法（非正整数）→ null。
- * 纯读、永不抛。
- */
-export function readHostSubagentCap(ctxLike) {
-  try {
-    if (!ctxLike || typeof ctxLike.get !== 'function') return null
-    let service = null
-    for (const strict of [true, false]) {
-      try {
-        service = ctxLike.get('settings', strict)
-        if (service) break
-      } catch {
-        // 单个取法失败不影响下一个取法
-      }
-    }
-    if (!service || typeof service.describe !== 'function') return null
-    const entries = service.describe()
-    if (!Array.isArray(entries)) return null
-    for (const entry of entries) {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
-      if (entry.ns !== HOST_CAP_NAMESPACE) continue
-      const value = entry.value
-      const cap = value && typeof value === 'object' && !Array.isArray(value)
-        ? value[HOST_CAP_FIELD]
-        : null
-      return Number.isInteger(cap) && cap > 0 ? cap : null
-    }
-    return null
-  } catch {
-    return null
-  }
-}
 
 const here = dirname(fileURLToPath(import.meta.url))
 export const defaultProtocolPath = join(here, 'protocol.default.md')
@@ -286,17 +206,16 @@ const MAX_RUN_WINDOW_SESSIONS = 200
 
 /**
  * 拒绝分账的固定分类键（0.3.0 / D1，docs/STATS.md）：与 audit.jsonl 事件名一一对应。
- * /state.stats.deniesByGate 恒给全五键（含 0），UI 不必判缺键。
+ * /state.stats.deniesByGate 恒给全四键（含 0），UI 不必判缺键。
  */
 export const DENY_GATES = Object.freeze([
   'route-gate',
   'slice-conflict',
   'self-execution',
-  'dispatch-cap',
   'model-check',
 ])
 
-/** 五键全 0 的拒绝分账（只增不改：形状固定）。 */
+/** 四键全 0 的拒绝分账（只增不改：形状固定）。 */
 function emptyDenyCounts() {
   const counts = {}
   for (const gate of DENY_GATES) counts[gate] = 0
@@ -441,6 +360,22 @@ function clipText(value, size = 48) {
  * @param {object} args 派活工具的 exec.arguments
  * @returns {{ declared: object, actual: object, mismatches: object[] }}
  */
+/**
+ * 把 'provider/model' 切成 { provider, model }（routeModelCheck 的档位目录查询用）。
+ * @param {unknown} raw
+ * @returns {{ provider: string|null, model: string|null }}
+ */
+export function splitModelRoute(raw) {
+  if (typeof raw !== 'string') return { provider: null, model: null }
+  const text = raw.trim()
+  if (text.length === 0) return { provider: null, model: null }
+  const slash = text.indexOf('/')
+  if (slash > 0 && slash < text.length - 1) {
+    return { provider: text.slice(0, slash).trim(), model: text.slice(slash + 1).trim() }
+  }
+  return { provider: null, model: text }
+}
+
 export function reconcileRouteModel(route, args) {
   const source = isPlainObject(args) ? args : {}
   const declaredModel = textOrNull(route?.model)
@@ -546,12 +481,10 @@ export function createLeaderRuntime(options = {}) {
     activeCount: 0,
     activeCountsByParent: new Map(),
     currentRootSessionId: null,
-    // D2/W3：宿主 settings 上限的探测结果（5s TTL，不永久缓存；每次门禁/状态读都可能重探）。
-    capProbe: { value: null, at: 0, probed: false, fallbackNotified: false },
     runGeneration: 0,
     dispatchCount: 0,
     deniedCount: 0,
-    // 拒绝分账（D1）：与 audit 事件名一一对应；/state.stats.deniesByGate 固定五键。
+    // 拒绝分账（D1）：与 audit 事件名一一对应；/state.stats.deniesByGate 固定四键。
     deniesByGate: emptyDenyCounts(),
     // 子代理结束记账（D1）：avgSubagentMs 的分子/分母；只统计本进程内真实结束。
     subagentEnds: 0,
@@ -579,82 +512,6 @@ export function createLeaderRuntime(options = {}) {
     startupScanDone: false,
     startupScan: null,
   }
-
-  /**
-   * D2/W3：探一次宿主 settings 的上限。宿主 settings.describe() 每次调用都按实时配置重建
-   * （dsh-settings/src/index.ts:302），所以重探能看到运行期改动；按 5s TTL 复用上一次结果。
-   * 读不到 → 返回 null，由 resolveDispatchCap 回退 config 镜像值；若此前读到过宿主值，
-   * 记一次 degraded（同一段「丢失」只记一次，恢复后重置）。
-   * @param {boolean} [force] 跳过 TTL 强制重探（测试/诊断用）。
-   */
-  function probeHostCap(force = false) {
-    const stamp = clock()
-    const age = state.capProbe.at === 0 ? Number.POSITIVE_INFINITY : stamp - state.capProbe.at
-    if (!force && state.capProbe.probed && age >= 0 && age < HOST_CAP_TTL_MS) {
-      return state.capProbe.value
-    }
-    const previous = state.capProbe.value
-    let value = null
-    try {
-      value = readHostSubagentCap(options.ctx)
-    } catch {
-      value = null
-    }
-    state.capProbe.at = stamp
-    state.capProbe.probed = true
-    state.capProbe.value = value
-    if (value !== null) {
-      state.capProbe.fallbackNotified = false
-      return value
-    }
-    if (previous !== null && state.capProbe.fallbackNotified !== true) {
-      state.capProbe.fallbackNotified = true
-      degrade(
-        'dispatch-cap-host',
-        new Error('宿主 settings 的 subagent.maxActiveSubagents 由可读变为读不到：回退 config.maxActiveSubagents 镜像值。'),
-      )
-    }
-    return null
-  }
-
-  /**
-   * 软限额明细（Boss 2026-11-28）：
-   *   hostLimit   = 宿主 settings 值（读不到回退 config 镜像）；只作提示，不封顶插件
-   *   pluginLimit = concurrencyLimit（null = 不设置 / 不拦，走原版 dsh）
-   *   effective   = pluginLimit ?? hostLimit（展示用；null 时插件不拦，宿主可能仍拦）
-   * @returns {{ effective: number, hostLimit: number, hostSource: 'host-settings'|'config',
-   *   configured: number, pluginLimit: number|null, clamped: boolean, soft: boolean }}
-   */
-  function dispatchCapDetail() {
-    const hostValue = probeHostCap()
-    const configuredRaw = cfg().maxActiveSubagents
-    const configured = Number.isInteger(configuredRaw) && configuredRaw > 0 ? configuredRaw : 8
-    const hostKnown = Number.isInteger(hostValue) && hostValue > 0
-    const hostLimit = hostKnown ? hostValue : configured
-    const pluginRaw = cfg().concurrencyLimit
-    const pluginLimit = Number.isInteger(pluginRaw) && pluginRaw > 0 ? pluginRaw : null
-    const effective = pluginLimit === null ? hostLimit : pluginLimit
-    return {
-      effective,
-      hostLimit,
-      hostSource: hostKnown ? 'host-settings' : 'config',
-      configured,
-      pluginLimit,
-      clamped: false,
-      soft: pluginLimit !== null,
-    }
-  }
-
-  /**
-   * 生效的派活软限额展示值：设置了 concurrencyLimit 时就是它；未设置时展示宿主上限（提示用）。
-   * 门禁实际是否拦只看 concurrencyLimit，不看这个展示值。
-   */
-  function resolveDispatchCap() {
-    const detail = dispatchCapDetail()
-    return { limit: detail.effective, source: detail.hostSource, configured: detail.configured }
-  }
-
-  probeHostCap()
 
   function rememberRootSessionId(sessionId) {
     if (typeof sessionId === 'string' && sessionId.length > 0) state.currentRootSessionId = sessionId
@@ -836,7 +693,7 @@ export function createLeaderRuntime(options = {}) {
     const source = hasSessionOverride(sessionId) || state.globalTouched || configOverridden()
       ? 'override'
       : 'default'
-    const text = enabled && isRoot === true ? appendDispatchDefaults(protocolText(), config) : ''
+    const text = enabled && isRoot === true ? protocolText() : ''
     return {
       enabled,
       source,
@@ -924,8 +781,7 @@ export function createLeaderRuntime(options = {}) {
       const sessionId = getSessionId(context)
       rememberRootSessionId(sessionId)
       if (!effectiveEnabled(sessionId)) return ''
-      // 0.3：未接管默认模型时原样返回合同（逐字不变）；接管后才在末尾追加接管段。
-      const base = appendDispatchDefaults(protocolText(), cfg())
+      const base = protocolText()
       // 团队开关提醒：宿主开关关着就追加 1 行提示；开着时逐字不变（teamNotice=off 等于升级前）。
       return appendTeamNotice(base, teamProbe(context), cfg())
     } catch {
@@ -973,27 +829,8 @@ export function createLeaderRuntime(options = {}) {
     return Number.isInteger(last) && last > 0 ? last : null
   }
 
-  /** 活跃 agent 软限额状态：只读展示，不占槽位、不拦派活。 */
-  function capacityPlan(sessionId) {
-    try {
-      const config = cfg()
-      const active = activeCountForParent(sessionId)
-      return checkConcurrencyLimit({ active, limit: config.concurrencyLimit })
-    } catch (error) {
-      degrade('capacity', error)
-      return { limited: false, limit: null, active: 0, atLimit: false, reason: '容量计算失败' }
-    }
-  }
-
   function renderStatus(sessionId, isRoot) {
     const json = statusOf(sessionId, isRoot)
-    const cap = resolveDispatchCap()
-    const maxActive = cap.limit
-    const capOrigin = cap.source === 'host-settings' ? '宿主设置' : '配置文件'
-    const soft = checkConcurrencyLimit({ active: json.activeCount, limit: cfg().concurrencyLimit })
-    const capacityLine = '  并发：活跃 ' + json.activeCount
-      + (soft.limited ? '；插件软限额 ' + soft.limit + (soft.atLimit ? '（已达限，不再新建）' : '') : '；插件不设限（走原版 dsh）')
-      + '；宿主上限（提示）' + maxActive
     return [
       'Leader 合同状态',
       '  开关：' + (json.enabled ? '开' : '关') + '（来源：' + json.source + '）',
@@ -1001,12 +838,7 @@ export function createLeaderRuntime(options = {}) {
         + '；sessionScoped=' + json.sessionScoped,
       '  注入文本：' + json.lines + ' 行；order=' + json.order,
       '  活跃子代理：' + json.activeCount,
-      '  派活上限：' + maxActive + '（' + (cfg().dispatchCapMode === 'audit' ? 'audit：只记账' : 'enforce：达上限拒新建')
-        + '；来源：' + capOrigin
-        + (Number.isInteger(cfg().concurrencyLimit) ? '；插件软限额 ' + cfg().concurrencyLimit : '；插件不设限')
-        + '）',
       '  watchdog：告警 ' + state.watchdogAlerts + '；异常结束 ' + state.abnormalEnds,
-      capacityLine,
       JSON.stringify(json),
     ].join('\n')
   }
@@ -1909,57 +1741,6 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
-  /**
-   * 活跃 agent 软限额（Boss 2026-11-28）：
-   * - concurrencyLimit=null（不设置）→ 插件完全不拦，走原版 dsh；
-   * - 设置为 N → 只数本会话活跃直接子代理（依赖宿主 subagent/start 带 parentSessionId）；
-   *   active >= N 时 dispatchCapMode=enforce 拒新建，audit 只记 dispatch-cap 后放行；
-   * - 宿主上限只作提示，不封顶插件；只拦新建派活，send_message 复用不受限。
-   */
-  function dispatchCapGate(tool, sessionId) {
-    try {
-      if (typeof sessionId !== 'string' || sessionId.length === 0) return null
-      const live = cfg()
-      const pluginRaw = live.concurrencyLimit
-      // 不设置（null / 非法）→ 不拦，走原版 dsh。
-      if (!Number.isInteger(pluginRaw) || pluginRaw <= 0) return null
-      const active = activeCountForParent(sessionId)
-      if (active < pluginRaw) return null
-      const mode = live.dispatchCapMode === 'audit' ? 'audit' : 'enforce'
-      const denied = mode === 'enforce'
-      if (denied) noteDeny('dispatch-cap')
-      const cap = dispatchCapDetail()
-      record({
-        event: 'dispatch-cap',
-        gate: mode,
-        tool,
-        session: sessionId,
-        ok: !denied,
-        denied,
-        active,
-        limit: pluginRaw,
-        capSource: cap.hostSource,
-        configuredLimit: cap.configured,
-        hostLimit: cap.hostLimit,
-        pluginLimit: pluginRaw,
-        totalActive: state.activeCount,
-      })
-      return denied ? { kind: 'deny', reason: dispatchCapDenyReason(active, pluginRaw) } : null
-    } catch (error) {
-      degrade('dispatch-cap', error)
-      return null
-    }
-  }
-
-  /** 达软限额的拒绝理由：写明插件软限额与 active，给复用/关闭出路，并点明 /leader reset 不放宽此门。 */
-  function dispatchCapDenyReason(active, limit) {
-    return '活跃 agent 已达插件软限额 ' + limit + '（本会话活跃 ' + active + '/' + limit + '）：不再新建。'
-      + '请 send_message 复用已有子代理，或 /leader close 关闭空闲的再派；'
-      + '调大或不设置软限额请改 $DSH_HOME/dsh-leader/config.json 的 concurrencyLimit'
-      + '（或 PATCH /dsh-leader/api/config；null = 不设置，不拦）。'
-      + '/leader reset 不适用此门：它只重置会话开关，不释放名额、也不改限额。'
-  }
-
   /** tools/pre-execute：派活门禁 + 主代理自我执行检测（selfExecCheck）。 */
   async function preExecute(exec, next) {
     const passThrough = async () => (typeof next === 'function' ? await next() : { kind: 'allow' })
@@ -1980,16 +1761,9 @@ export function createLeaderRuntime(options = {}) {
 
       // F1：合同关闭后彻底不管（连 audit 都不记）。
       if (!effectiveEnabled(sessionId)) return await passThrough()
-      // 活跃子代理上限：达到上限时不再新建；与 routeGate 无关，routeGate=off 也照拦。
-      const capDenied = dispatchCapGate(tool, sessionId)
-      if (capDenied) return capDenied
       const liveCfg = cfg()
       const gate = liveCfg.routeGate
-      const defaultsMode = typeof liveCfg.dispatchModelRequired === 'string'
-        ? liveCfg.dispatchModelRequired
-        : 'off'
-      // routeGate 与默认模型接管都关：零解析、零记账（与原版行为逐字一致）。
-      if (gate === 'off' && defaultsMode === 'off') {
+      if (gate === 'off') {
         noteDispatchAttempt(sessionId)
         return await passThrough()
       }
@@ -2015,26 +1789,6 @@ export function createLeaderRuntime(options = {}) {
             noteDeny('route-gate')
             return { kind: 'deny', reason: denyReason(parsed.errors) }
           }
-        }
-        // [ROUTE] 整个缺失时，默认模型接管仍按「声明全缺」处理。
-        const missing = defaultsMode === 'off' ? [] : [
-          ...dispatchDeclarationIssues(null, liveCfg),
-          ...actualDispatchIssues(null, args, liveCfg, tool),
-        ]
-        if (missing.length > 0) {
-          const denied = defaultsMode === 'enforce'
-          if (denied) noteDeny('model-check')
-          record({
-            event: 'dispatch',
-            gate,
-            tool,
-            session: sessionId,
-            turn,
-            ok: !denied,
-            denied,
-            dispatchDefaults: dispatchDefaultsPayload(liveCfg, missing),
-          })
-          if (denied) return { kind: 'deny', reason: dispatchEnforcementReason(missing, liveCfg) }
         }
         // v2.1：派活被放行只记审计计数；豁免等宿主的 subagent/start（空转派活不再解除判定）。
         noteDispatchAttempt(sessionId)
@@ -2073,50 +1827,6 @@ export function createLeaderRuntime(options = {}) {
         return { kind: 'deny', reason: routeModelDenyReason(reconciliation, effortCheck) }
       }
 
-      // 0.3：默认模型接管对账——[ROUTE] 必须按 dispatchModel / dispatchEffort 写。
-      const defaultsIssues = defaultsMode === 'off'
-        ? []
-        : [
-          ...dispatchDeclarationIssues(parsed.route, liveCfg),
-          ...actualDispatchIssues(parsed.route, args, liveCfg, tool),
-        ]
-      if (defaultsMode === 'enforce' && defaultsIssues.length > 0) {
-        noteDeny('model-check')
-        record({
-          event: 'dispatch',
-          gate,
-          tool,
-          session: sessionId,
-          turn,
-          ok: false,
-          denied: true,
-          form: parsed.route?.form ?? null,
-          sliceCount: parsed.slices.length,
-          dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues),
-        })
-        return { kind: 'deny', reason: dispatchEnforcementReason(defaultsIssues, liveCfg) }
-      }
-
-      // routeGate=off 但接管仍在查（audit）：只记账，不参与切片登记/冲突判定。
-      if (gate === 'off') {
-        if (defaultsIssues.length > 0) {
-          record({
-            event: 'dispatch',
-            gate: 'off',
-            tool,
-            session: sessionId,
-            turn,
-            ok: true,
-            denied: false,
-            form: parsed.route?.form ?? null,
-            sliceCount: parsed.slices.length,
-            dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues),
-          })
-        }
-        noteDispatchAttempt(sessionId)
-        return await passThrough()
-      }
-
       const form = parsed.route?.form ?? null
       const declarations = collectDeclarations(parsed, turn)
       state.lastSliceCount.set(sessionKeyOf(sessionId), parsed.slices.length || declarations.length)
@@ -2139,9 +1849,6 @@ export function createLeaderRuntime(options = {}) {
           conflicts: conflicts.length > 0 ? conflicts.map(compactConflict) : undefined,
           ...(reconciliation ?? {}),
           ...(effortIssues.length > 0 ? { effortDeclaration: effortCheck.payload } : {}),
-          ...(defaultsIssues.length > 0
-            ? { dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues) }
-            : {}),
         })
         noteDispatchAttempt(sessionId)
         return await passThrough()
@@ -2187,9 +1894,6 @@ export function createLeaderRuntime(options = {}) {
         scopes: declarationScopes(declarations),
         ...(reconciliation ?? {}),
         ...(effortIssues.length > 0 ? { effortDeclaration: effortCheck.payload } : {}),
-        ...(defaultsIssues.length > 0
-          ? { dispatchDefaults: dispatchDefaultsPayload(liveCfg, defaultsIssues) }
-          : {}),
       })
       noteDispatchAttempt(sessionId)
       return await passThrough()
@@ -2342,99 +2046,19 @@ export function createLeaderRuntime(options = {}) {
     state.archiveInFlight.clear()
   }
 
-  /** 审计里的接管快照：只放稳定字段，别把整份配置抄进 audit.jsonl。 */
-  function dispatchDefaultsPayload(config, issues) {
-    const resolved = resolveDispatchDefaults(config)
-    return {
-      model: resolved.model,
-      effort: resolved.effort,
-      required: typeof config?.dispatchModelRequired === 'string' ? config.dispatchModelRequired : 'off',
-      active: resolved.active,
-      mismatches: Array.isArray(issues) ? issues : [],
-    }
-  }
-
-  /** 模型名互认：provider/model 全写与纯 model（大小写不敏感）。 */
-  function dispatchModelMatches(declared, expected) {
-    const left = declared.toLowerCase()
-    const right = expected.toLowerCase()
-    return left === right || left.endsWith('/' + right) || right.endsWith('/' + left)
-  }
-
-  /**
-   * 0.3.1 复审 F1：实际派发参数核对（只核对，不改参数）。
-   * - 接管开启时，支持 model 参数的派活工具（subagent）必须带 provider/model 与
-   *   reasoning_effort，并与默认值、[ROUTE] 声明一致；缺一项或对不上都要记 / 拒。
-   * - subagent_fork / subagent_omp 的工具签名里没有这些参数，实际核对跳过（只核对声明），
-   *   见 docs/DISPATCH-MODEL.md「误伤边界」。
-   */
-  function actualDispatchIssues(route, args, config, tool) {
-    const resolved = resolveDispatchDefaults(config)
-    if (!resolved.active) return []
-    if (!MODEL_ARG_TOOLS.includes(tool)) return []
-    const source = isPlainObject(args) ? args : {}
-    const declaredModel = textOrNull(route?.model)
-    const declaredEffort = textOrNull(route?.effort)
-    const issues = []
-    if (resolved.model !== null) {
-      const provider = textOrNull(source.provider)
-      const modelName = textOrNull(source.model)
-      const actual = modelName === null
-        ? null
-        : provider === null ? modelName : provider + '/' + modelName
-      if (actual === null) {
-        issues.push({
-          field: 'model', problem: 'actual-missing',
-          expected: resolved.model, declared: declaredModel, actual: null,
-        })
-      } else if (!dispatchModelMatches(actual, resolved.model)) {
-        issues.push({
-          field: 'model', problem: 'actual-mismatch',
-          expected: resolved.model, declared: declaredModel, actual,
-        })
-      } else if (declaredModel !== null && !dispatchModelMatches(actual, declaredModel)) {
-        issues.push({
-          field: 'model', problem: 'actual-mismatch',
-          expected: declaredModel, declared: declaredModel, actual,
-        })
-      }
-    }
-    if (resolved.effort !== null) {
-      const actual = textOrNull(source.reasoning_effort)
-      if (actual === null) {
-        issues.push({
-          field: 'effort', problem: 'actual-missing',
-          expected: resolved.effort, declared: declaredEffort, actual: null,
-        })
-      } else if (actual.toLowerCase() !== resolved.effort) {
-        issues.push({
-          field: 'effort', problem: 'actual-mismatch',
-          expected: resolved.effort, declared: declaredEffort, actual,
-        })
-      } else if (declaredEffort !== null && actual.toLowerCase() !== declaredEffort.toLowerCase()) {
-        issues.push({
-          field: 'effort', problem: 'actual-mismatch',
-          expected: declaredEffort, declared: declaredEffort, actual,
-        })
-      }
-    }
-    return issues
-  }
-
   /**
    * W1：effort 是否落在目标模型的声明档位内。
-   * 目标模型优先级：[ROUTE] model > dispatchModel > 实际参数 provider/model。
+   * 目标模型优先级：[ROUTE] model > 实际参数 provider/model。
    * 只核对「宿主确有声明」的模型（declared=true）；读不到/空声明 → 返回 null，不检查也不猜。
    * @returns {{ issues: object[], payload: object }|null}
    */
   function checkEffortDeclaration(route, args, config) {
     const source = isPlainObject(args) ? args : {}
     const declaredModel = textOrNull(route?.model)
-    const configuredModel = textOrNull(config?.dispatchModel)
     const providerArg = textOrNull(source.provider)
     const modelArg = textOrNull(source.model)
     const actualModel = modelArg === null ? null : providerArg === null ? modelArg : providerArg + '/' + modelArg
-    const target = declaredModel ?? configuredModel ?? actualModel
+    const target = declaredModel ?? actualModel
     if (target === null) return null
     const effort = textOrNull(route?.effort) ?? textOrNull(source.reasoning_effort)
     if (effort === null) return null
@@ -2471,37 +2095,11 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
-  /** enforce 理由：同时覆盖「[ROUTE] 声明」与「实际派发参数」两类不符。 */
-  function dispatchEnforcementReason(issues, config) {
-    const resolved = resolveDispatchDefaults(config)
-    const expected = []
-    if (resolved.model !== null) expected.push('model=' + resolved.model)
-    if (resolved.effort !== null) expected.push('effort=' + resolved.effort)
-    const detail = (Array.isArray(issues) ? issues : []).slice(0, 4).map((issue) => {
-      const label = issue.field === 'model' ? 'model' : 'effort'
-      switch (issue.problem) {
-        case 'missing':
-          return '[ROUTE] 缺少 ' + label + ' 声明（应为 ' + issue.expected + '）'
-        case 'mismatch':
-          return '[ROUTE] ' + label + ' 声明「' + issue.declared + '」≠ 「' + issue.expected + '」'
-        case 'actual-missing':
-          return '实际参数未设置 ' + label + '（应为 ' + issue.expected + '）'
-        default:
-          return '实际参数 ' + label + '「' + issue.actual + '」≠ 「' + issue.expected + '」'
-      }
-    }).join('；')
-    return 'leader 驳回：派活未按「默认模型声明」交接（dispatchModelRequired=enforce，'
-      + 'docs/DISPATCH-MODEL.md）。' + detail + '。请按「' + expected.join(' ') + '」声明，'
-      + '并把同样的值如实传给实际派发参数；本插件只核对、不改参数，要改派其他模型请清空 '
-      + 'dispatchModel / dispatchEffort 或把 dispatchModelRequired 调回 off。'
-  }
-
   /**
    * 官方「Agent 可选子代理模型」设置（GET /dsh-leader/api/models）：
    * 来源与降级见 lib/models-source.js —— 宿主服务 subagentModelSelection >
    * $DSH_HOME/profiles/<名>/cordis.patch.yml 的 subagent-model-selection-settings >
    * DSH_LEADER_MODELS。都读不到才 unavailable，并只记一次 degraded；不伪造模型。
-   * 默认 = 跟随主模型：dispatchModel 为空时插件不指定模型，候选只来自官方允许列表。
    */
   /** 当前 profile 名（多 profile 都写了该设置时，用它挑对那份补丁）。 */
   function activeProfileName() {
@@ -2653,55 +2251,6 @@ export function createLeaderRuntime(options = {}) {
     return modelCatalog()
   }
 
-  /**
-   * W1：dispatchEffort 对「目标模型声明档位」的校验（格式校验仍由 runtime-config 的枚举负责）。
-   * 目标模型 = 本次补丁里的 dispatchModel（若有）否则当前生效值；模型未声明档位 → 不拦（不伪造）。
-   * @returns {{ error: string, allowed: string[] }|null}
-   */
-  function effortPatchIssue(partial) {
-    if (!isPlainObject(partial) || !Object.prototype.hasOwnProperty.call(partial, 'dispatchEffort')) return null
-    const effort = partial.dispatchEffort
-    if (typeof effort !== 'string') return null
-    const wanted = effort.trim().toLowerCase()
-    if (wanted.length === 0) return null
-    const targetRaw = Object.prototype.hasOwnProperty.call(partial, 'dispatchModel')
-      ? partial.dispatchModel
-      : cfg().dispatchModel
-    const target = textOrNull(targetRaw)
-    if (target === null) return null
-    const parts = splitModelRoute(target)
-    const info = effortCatalog.lookup(parts.provider, parts.model)
-    if (info.declared !== true) return null
-    const allowed = info.efforts.filter((id) => typeof id === 'string' && id.length > 0)
-    if (allowed.some((id) => id.toLowerCase() === wanted)) return null
-    return {
-      error: 'dispatchEffort: 目标模型 ' + target + ' 只声明了 ' + allowed.join(' / ')
-        + '，不接受「' + wanted + '」；可选档位：' + allowed.join(' / '),
-      allowed,
-    }
-  }
-
-  /**
-   * 异步 PATCH：先按需刷新宿主档位目录，再做「effort 必须在目标模型声明内」这一步；
-   * 通过后仍走同步 patchConfig（枚举/类型/未知键校验都在 runtime-config）。
-   */
-  async function patchConfigAsync(partial) {
-    let issue = null
-    try {
-      if (isPlainObject(partial) && Object.prototype.hasOwnProperty.call(partial, 'dispatchEffort')) {
-        await effortCatalog.ensureFresh({ timeoutMs: 1_200 })
-        issue = effortPatchIssue(partial)
-      }
-    } catch (error) {
-      degrade('config-patch-effort', error)
-      issue = null
-    }
-    if (issue !== null) {
-      return { ok: false, config: cfg(), errors: [issue.error], allowedEfforts: issue.allowed }
-    }
-    return patchConfig(partial)
-  }
-
   function patchConfig(partial) {
     let result
     try {
@@ -2741,7 +2290,6 @@ export function createLeaderRuntime(options = {}) {
 
   /**
    * W2：从 UI 补丁层删键（回到 cordis 配置/出厂默认）。
-   * 不能拿 PATCH null 冒充：dispatchModel / dispatchEffort 的 null 是「跟随主模型」这个合法值。
    */
   function unsetConfig(keys) {
     try {
@@ -2804,7 +2352,6 @@ export function createLeaderRuntime(options = {}) {
     },
     runtimeConfig,
     patchConfig,
-    patchConfigAsync,
     resetConfig,
     unsetConfig,
     subscribe,
@@ -2831,9 +2378,6 @@ export function createLeaderRuntime(options = {}) {
     archiveIdle,
     waitForStartupScan: () => state.startupScan
       ?? Promise.resolve({ archived: 0, failed: 0, unresolved: 0 }),
-    capacity: capacityPlan,
-    dispatchCapInfo: () => resolveDispatchCap(),
-    dispatchCapDetail: () => dispatchCapDetail(),
     startWatchdog,
     setWorkspaceRegistry,
     getSessionId,
@@ -2961,7 +2505,6 @@ function createFallbackRuntime(config) {
     }),
     readAudit: () => [],
     patchConfig: () => ({ ok: false, config: cfg, errors: ['运行期初始化失败'] }),
-    patchConfigAsync: async () => ({ ok: false, config: cfg, errors: ['运行期初始化失败'] }),
     resetConfig: () => ({ ok: false, config: cfg, errors: ['运行期初始化失败'] }),
     subscribe: () => () => {},
     sessionEnabled: () => false,

@@ -560,10 +560,10 @@ test('F6 pre-execute 异常不调用 next（fail-open allow）', async (t) => {
   assert.ok(h.runtime.readAudit().some((row) => row.event === 'degraded' && row.where === 'pre-execute'))
 })
 
-test('status 并发行展示活跃数与插件软限额', async (t) => {
+test('status 行展示活跃子代理数（插件软限额已废）', async (t) => {
   const h = mount(t)
   const before = (await run(h, 'status', { id: 'root-1' })).text
-  assert.match(before, /并发：活跃 0；插件不设限（走原版 dsh）/)
+  assert.match(before, /活跃子代理：0/)
 
   const gate = h.handlers.get('tools/pre-execute')
   await gate(
@@ -571,7 +571,7 @@ test('status 并发行展示活跃数与插件软限额', async (t) => {
     allowNext,
   )
   const after = (await run(h, 'status', { id: 'root-1' })).text
-  assert.match(after, /并发：活跃 0；插件不设限/)
+  assert.match(after, /活跃子代理：0/)
 })
 
 test('routeModelCheck=audit：声明与实际不一致只记账，不阻断', async (t) => {

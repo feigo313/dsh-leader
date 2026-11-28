@@ -8,36 +8,32 @@ dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准
 
 ### 变更
 
-- 作废「理想化工作组」角色设定。对照宿主源码核验（`docs/VERIFY-GROUP-REALITY.md`）：宿主只有平级 subagent，没有 verifier 角色、没有物理组，watchdog 只是插件的 `setInterval` 静默告警计时器、不是 agent。合同、README 与设计文档统一改为：验收＝一个普通 worker 子代理，仅用 prompt 约束它只读并返回 pass/fail＋证据，宿主不强制角色。切片、`[ROUTE]` 头、派活形态路由、自我执行门禁、派活模型/effort 对账、可用性优先全部保留不变。`planWaves()` 明确为只读容量展示：不建组、不设 verifier、不分波。
-- 并发上限滑杆 helper 文案（设置卡内，按 `ctx.locale` 单选，原样落地）：「不设上限＝插件不拦截，但也不会复用已有子代理；每次派活都新拉一个 agent，任务一多就容易无限堆积、造成卡顿。建议设一个上限，让闲置 agent 被复用。」`concurrencyLimit=null` 仍为默认并保持选中态；README 与 UI 规范同口径。
+- 作废「理想化工作组」角色设定。对照宿主源码核验（`docs/VERIFY-GROUP-REALITY.md`）：宿主只有平级 subagent，没有 verifier 角色、没有物理组，watchdog 只是插件的 `setInterval` 静默告警计时器、不是 agent。合同、README 与设计文档统一改为：验收＝一个普通 worker 子代理，仅用 prompt 约束它只读并返回 pass/fail＋证据，宿主不强制角色。切片、`[ROUTE]` 头、派活形态路由、自我执行门禁、`routeModelCheck` 声明/实际对账、可用性优先全部保留不变。子代理深度、并发数与允许模型改由 DSH 官方子智能体页设置，插件不再自建并发上限、派活门禁或默认模型接管。
 
 ### 修正
 
-- 0.2.0 历史条目中「容量按波次计算」「组大小」的措辞改为「容量只读展示、不建组、不分波」。
+- 0.2.0 历史条目中「容量按波次计算」「组大小」的措辞改为「并发由宿主管理、插件不再算容量」。
 
 ## 0.3.0 (2026-11-28)
 
 ### Added
 
-- 派活上限门禁。活跃直接子代理按发起派活的父会话分别计数——与 `/leader status` 同一口径。达到 `maxActiveSubagents`（默认 `8`，镜像宿主自身上限）时，新的 `subagent` / `subagent_fork` / `subagent_omp` 派活在宿主报错之前先被拒，并给出复用 / 关闭的出路。`dispatchCapMode`（默认 `enforce`）决定行为：`enforce` 拒这一次新建，`audit` 记一条 `dispatch-cap` 后放行。`send_message` 复用永不受限，这道门也不依赖 `routeGate`。
-- 子代理默认模型与思考等级。`dispatchModel` 与 `dispatchEffort`（默认都是 `null`，即跟随主模型）为每次派活设定默认值；任一非空时，合同末尾追加一行写明默认值，并要求每个 `[ROUTE]` 声明它。`dispatchModelRequired`（`off` / `audit` / `enforce`，默认 `off`）只决定缺失或矛盾的声明是忽略、记账还是拒绝——不改写参数、不摘工具。
-- 设置页新增「子代理模型」卡片。模型选项来自官方「允许 Agent 为子智能体选择模型」设置，经 `GET /dsh-leader/api/models` 读取；允许列表为空、开关关闭或读不到时，模型行隐藏并提示去官方设置添加，不渲染死控件。思考等级提供 `low` / `medium` / `high` / `xhigh` / `none` 与「跟随主模型」。每次选择只写一个键（`dispatchModel` 或 `dispatchEffort`），走 `PATCH /config`；已配置但不在允许列表里的值仍会显示，避免下拉静默跳回默认。
-- `/state` 新增门禁与派活统计。`stats` 增加 `dispatchCount`（进入 `[ROUTE]` 判定链的派活调用次数，含 `route-gate` / `model-check` 被拒）、`deniesByGate`（固定五键：`route-gate`、`slice-conflict`、`self-execution`、`dispatch-cap`、`model-check`）、`subagentEnds` 与 `avgSubagentMs`（没有真实结束记录时为 `null`），与 `activeCount` 并列。全部为进程内内存计数：不回放 `audit.jsonl`，重启归零。
-- 拒绝理由补窗口余量。`selfExecReadRun` 拒绝时写明当前窗口已放行 `X/Y` 次；取得到最早一次放行时刻时，再写距释放约几分钟，判定逻辑不变。`dispatch-cap` 拒绝理由写明本会话 `active/limit` 与上限来源。
+- 子代理设置引导卡：一张卡说明子代理递归深度 / 并行数 / 允许模型在 DSH 官方子智能体页设置，并提供打开插件页按钮；插件只附加并行成本 / 配额提醒，不再自建并发滑杆、派活门禁或默认模型接管。
+- `/state` 新增门禁与派活统计。`stats` 增加 `dispatchCount`（进入 `[ROUTE]` 判定链的派活调用次数，含 `route-gate` / `model-check` 被拒）、`deniesByGate`（固定四键：`route-gate`、`slice-conflict`、`self-execution`、`model-check`）、`subagentEnds` 与 `avgSubagentMs`（没有真实结束记录时为 `null`），与 `activeCount` 并列。全部为进程内内存计数：不回放 `audit.jsonl`，重启归零。
+- 拒绝理由补窗口余量。`selfExecReadRun` 拒绝时写明当前窗口已放行 `X/Y` 次；取得到最早一次放行时刻时，再写距释放约几分钟，判定逻辑不变。
 - 自执行分类器快照测试。`test/self-exec.snapshot.test.mjs` 对 48 条样本分类，并与 golden 文件比对；golden 只锁 `classification` / `pathsCount` / `reasonKind` 三个字段，路径文本故意不入快照，漂移时打印 diff 表。分类覆盖下限保证样本被删不会让快照静默缩小。
 - `docs/DESIGN-ADAPTER.md`：列出 dsh-leader 与 DSH 宿主耦合的全部面（合同注入、派活工具名、分类表、两个工具钩子、子代理生命周期、团队事件与工具、归档服务、HTTP API），并写明升级改坏时该看什么症状。
 - `docs/PRECONDITION-SCOPE-RECONCILIATION.md`：记录 A 方案（拿宿主写入清单 / diff 对账声明的写域）为何不实施——DSH `0.2.2-rc.5` 没有这类 API——以及复活所需的前置条件。
-- `docs/STATS.md`：`/state.stats` 逐字段口径、五个拒绝键与进程内边界。
+- `docs/STATS.md`：`/state.stats` 逐字段口径、四个拒绝键与进程内边界。
 
 ### Changed
 
 - 自我执行门禁 v2.2。分类先处理直接派活与只读调用；其余按 `mutation` > v2.2 字面载荷派活 > `run` 排序。`run_code` / `code` / `python` / `node` 载荷里实际调用派活工具（`tools.subagent(...)`、`tools.agent_teams_*` 派活族、`tools.team_task_create`、`tools.ralph`）时整次调用归类 `dispatch`：不计数、不拦、不占 run 窗口。载荷同时写盘仍按 `mutation` 计；只出现在字符串或注释里的名字不算。这解决了「run 窗口满后反而无法派活」的死锁；该分类本身不授予豁免。
 - 收到 `selfExecRun` 或 `selfExecMutation` 拒绝后，合同改为要求立即真实派活，而不是重试同一调用、等窗口过期或 reset 门禁；若通过 `run_code` 派活，代码必须实际执行字面派活调用，不能只是提到它。
-- 设置页：只读状态卡加上角上的**刷新**按钮（再发一次只读 `GET /state`，失败静默、不轮询）；设置页第二张卡承载两个可写的子代理默认值，插件详情页保持只读状态。
+- 设置页：只读状态卡加上角上的**刷新**按钮（再发一次只读 `GET /state`，失败静默、不轮询）；设置页第二张卡为指向官方子智能体页的引导卡，插件详情页保持只读状态。
 - 归档：自动计时器调用 `archiveSession` 时传 `stopActivity:false`，插件不再背着用户让宿主停活动；手动 `/leader close` 仍传 `stopActivity:true`。同一 child id 的并发归档复用同一次宿主调用。
-- `/leader status`、派活上限门禁与 `GET /state` 报的 `activeCount` 改为按父会话分别记账，每个会话只看到自己名下的活跃直接子代理（进程级总数只保留给审计台账）。
+- `/leader status` 与 `GET /state` 报的 `activeCount` 改为按父会话分别记账，每个会话只看到自己名下的活跃直接子代理（进程级总数只保留给审计台账）。
 - `runs.json` 台账写入每个带 session id 的已跟踪 run；原先固定截断 50 行的逻辑已移除，启动时的空闲扫描能看到完整的已跟踪集合。
-- 派活上限来源改为宿主优先。门禁优先读宿主 `subagent.maxActiveSubagents`（经 `ctx.get('settings').describe()`），只有服务缺失、读不到或不是正整数时才回退插件配置 `maxActiveSubagents`（默认 `8`）。`GET /dsh-leader/api/state` 以 `effectiveMaxActiveSubagents` 暴露生效值、以 `capSource` 标明来源（`host-settings` / `config`），拒绝理由同样写明来源。宿主值在启动与首次用到时各探一次，之后沿用进程内缓存，改宿主设置需重启插件。
 
 ### Fixed
 

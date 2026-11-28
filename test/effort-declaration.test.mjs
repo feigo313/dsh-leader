@@ -270,50 +270,6 @@ test('GET /models：读不到宿主声明 → efforts:[] + declared:false + effo
   assert.equal(json.models[0].declared, false)
 })
 
-test('PATCH /config：effort 不在目标模型声明内 → 400 + 可选档位，值不落盘', async (t) => {
-  const h = harness(t, { llm: fakeLlm({ 'p/a': ['low', 'medium'] }) })
-  const { status, json } = await call(h.route, {
-    method: 'PATCH',
-    url: api('/config'),
-    body: { dispatchModel: 'p/a', dispatchEffort: 'high' },
-  })
-  assert.equal(status, 400)
-  assert.equal(json.ok, false)
-  assert.deepEqual(json.allowedEfforts, ['low', 'medium'])
-  assert.ok(json.errors.some((message) => message.includes('dispatchEffort')))
-  assert.ok(json.errors.some((message) => message.includes('可选档位')))
-  assert.equal(json.config.dispatchEffort, null, '非法档位不写盘')
-  assert.equal(json.config.dispatchModel, null)
-})
-
-test('PATCH /config：声明内的档位照常写入；未声明模型只做格式校验', async (t) => {
-  const h = harness(t, { llm: fakeLlm({ 'p/a': ['off', 'low', 'medium'], 'p/plain': undefined }) })
-
-  const ok = await call(h.route, {
-    method: 'PATCH',
-    url: api('/config'),
-    body: { dispatchModel: 'p/a', dispatchEffort: 'off' },
-  })
-  assert.equal(ok.status, 200)
-  assert.equal(ok.json.config.dispatchEffort, 'off')
-
-  const plain = await call(h.route, {
-    method: 'PATCH',
-    url: api('/config'),
-    body: { dispatchModel: 'p/plain', dispatchEffort: 'xhigh' },
-  })
-  assert.equal(plain.status, 200, '未声明档位的模型不拦（格式合法即可）')
-  assert.equal(plain.json.config.dispatchEffort, 'xhigh')
-
-  const bogus = await call(h.route, {
-    method: 'PATCH',
-    url: api('/config'),
-    body: { dispatchEffort: 'bogus' },
-  })
-  assert.equal(bogus.status, 400)
-  assert.ok(bogus.json.errors.some((message) => message.includes('dispatchEffort')))
-})
-
 test('pre-execute（enforce）：effort 不在目标模型声明内 → 拒绝并列出可选档位', async (t) => {
   const h = harness(t, {
     llm: fakeLlm({ 'p/a': ['low', 'medium'] }),

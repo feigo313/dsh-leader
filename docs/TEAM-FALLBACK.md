@@ -1,3 +1,5 @@
+> **已作废 / OBSOLETE (2026-11-28):** Historical record describes removed default-model takeover / dispatch gates. Do not implement from it. 本文为历史记录，描述的是被删除的默认模型接管 / 派活门禁实现，勿据此实现。
+
 # 团队开关不可用时的提醒 / 降级
 
 Boss 要求：官方「启用智能体团队协作」没打开时，插件必须提醒或降级，不能让主代理装作能建队。

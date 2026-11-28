@@ -62,9 +62,6 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 | `enabled` | true | 合同总开关（会话级覆盖见 4.7） |
 | `order` | 8000 | section 顺序 |
 | `routeGate` | `audit` | `off` / `audit` / `enforce`：仅校验 prompt 头存在与切片冲突 |
-| `parallelFirst` | false | 并行优先；开启提示「更快但更费 token」 |
-| `sliceGroupSize` | 5 | 容量展示用的分组宽度（纯算式，不建物理组） |
-| `maxActiveSubagents` | 8 | 宿主活跃子代理上限的回退镜像，用于容量展示（F13） |
 | `routeHeaderRequired` | true | 合同要求每次派活带 [ROUTE] |
 | `archiveOnComplete` | **false** | 默认不自动归档（rev2 改） |
 | `reuseWindowMinutes` | 15 | 仅在 `archiveOnComplete=true` 时生效 |
@@ -84,7 +81,7 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 | 本机长跑 / 零 token 批量 | subagent_omp |
 | 多角色＋验收门 / 任务 DAG | teams |
 | 同角色已存在且要继续 | send_message 复用，不新建 |
-| ≥2 条可切片独立线 | 切片并行（受 parallelFirst 控制） |
+| ≥2 条可切片独立线 | 切片并行 |
 
 合同里只保留宿主真实存在的派活形态；宿主没有 verifier kind，也不提供建组工具，任何「组/验收角色」只能由 prompt 表达。
 
@@ -112,11 +109,9 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 
 ### 4.5 容量展示（只读算式）
 
-- 硬上限 F13：同主 Agent 活跃子代理 ≤ `maxActiveSubagents`（默认 8）；根父级不占名额，本地与外部后代共享同一池。
-- `planWaves()` 是**只读展示**：按 `maxActiveSubagents`、`sliceGroupSize`（默认 5）算「每波能放几片」，不建组、不派活、不占槽位、不拦派活。
-- 它算出的 verifier/wave/reserve 只是数字：宿主没有 verifier 角色、没有物理组，也没有波次编排；真实派活由 leader 按 `[ROUTE]` 逐片进行，并受派活上限门禁（见 DISPATCH-CAP）约束。
+- 宿主事实（F13）：同主 Agent 活跃子代理上限默认 `8`（`dsh-subagent/src/index.ts:197`），这是**宿主行为**，不是插件门禁；达到上限由宿主拒绝新 start。
+- 并行深度、并发数与允许模型由官方子智能体页设置，插件不设派活上限、不按容量切片拦截。
 - watchdog 是 0 token 告警计时器，不占槽位、不做判决。
-- 要扩容只能改宿主 `maxActiveSubagents` 设置或插件 `concurrencyLimit`（后者只能调低）。
 
 ### 4.6 生命周期（rev2 改）
 

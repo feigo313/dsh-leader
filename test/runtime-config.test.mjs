@@ -67,10 +67,10 @@ test('热读：文件变化后 get() 立即看到新值（mtime+size 缓存失�
   const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
   assert.equal(store.get().order, 1111)
 
-  writeLayer(file, { order: 2222, parallelFirst: true })
+  writeLayer(file, { order: 2222, reuseWindowMinutes: 20 })
   const next = store.get()
   assert.equal(next.order, 2222)
-  assert.equal(next.parallelFirst, true)
+  assert.equal(next.reuseWindowMinutes, 20)
 })
 
 test('坏 JSON / 坏形状 fail-open 回落到 cordis 配置，且之后能正常重写', (t) => {
@@ -98,11 +98,11 @@ test('patch：原子写（tmp + rename），落盘结构与读回一致', (t) =>
     filePath: file,
     now: () => fixed,
   })
-  const result = store.patch({ order: 7777, parallelFirst: true })
+  const result = store.patch({ order: 7777, reuseWindowMinutes: 20 })
   assert.equal(result.ok, true)
   assert.deepEqual(result.errors, [])
   assert.equal(result.config.order, 7777)
-  assert.equal(result.config.parallelFirst, true)
+  assert.equal(result.config.reuseWindowMinutes, 20)
 
   // 目录里只剩正式文件：没有残留 tmp
   assert.deepEqual(readdirSync(dirname(file)), ['config.json'])
@@ -111,12 +111,12 @@ test('patch：原子写（tmp + rename），落盘结构与读回一致', (t) =>
   assert.equal(parsed.version, CONFIG_FILE_VERSION)
   assert.equal(parsed.updatedAt, new Date(fixed).toISOString())
   assert.equal(parsed.config.order, 7777)
-  assert.equal(parsed.config.parallelFirst, true)
+  assert.equal(parsed.config.reuseWindowMinutes, 20)
 
   // 新实例（无缓存）读回一致
   const reloaded = createRuntimeConfig({ baseConfig: { order: 8000 }, filePath: file })
   assert.equal(reloaded.get().order, 7777)
-  assert.equal(reloaded.get().parallelFirst, true)
+  assert.equal(reloaded.get().reuseWindowMinutes, 20)
 })
 
 test('patch：非法值/未知键不落盘，合法键照常生效（ok=false + errors）', (t) => {
@@ -140,7 +140,6 @@ test('patch：各键逐一校验（布尔/数字/枚举/未知键）', (t) => {
     enabled: 'no',
     order: Number.NaN,
     routeGate: 'bogus',
-    parallelFirst: 1,
     sliceGroupSize: 1.5,
     maxActiveSubagents: -1,
     reuseWindowMinutes: -1,
@@ -149,8 +148,8 @@ test('patch：各键逐一校验（布尔/数字/枚举/未知键）', (t) => {
     unknownKey: true,
   })
   assert.equal(bad.ok, false)
-  assert.equal(bad.errors.length, 11) // watchdog 的两个非法子键各报一条
-  for (const name of ['enabled', 'order', 'routeGate', 'parallelFirst', 'sliceGroupSize',
+  assert.equal(bad.errors.length, 10) // watchdog 的两个非法子键各报一条
+  for (const name of ['enabled', 'order', 'routeGate', 'sliceGroupSize',
     'maxActiveSubagents', 'reuseWindowMinutes', 'auditLogMaxMB', 'watchdog', 'unknownKey']) {
     assert.ok(bad.errors.some((message) => message.includes(name)), '应报错：' + name)
   }
@@ -231,7 +230,7 @@ test('reset：删除补丁层，回到 cordis 配置', (t) => {
 
 test('unset：删单键回到 cordis 配置，其余补丁键保留', (t) => {
   const file = tempConfigFile(t)
-  writeLayer(file, { order: 1234, parallelFirst: true })
+  writeLayer(file, { order: 1234, reuseWindowMinutes: 20 })
   const store = createRuntimeConfig({ baseConfig: { order: 9000 }, filePath: file })
   assert.equal(store.get().order, 1234)
 
@@ -241,21 +240,21 @@ test('unset：删单键回到 cordis 配置，其余补丁键保留', (t) => {
   assert.deepEqual(result.removed, ['order'])
   assert.equal(result.fileRemoved, false)
   assert.equal(store.get().order, 9000) // 回到 cordis 配置
-  assert.equal(store.get().parallelFirst, true) // 没删的键还在
+  assert.equal(store.get().reuseWindowMinutes, 20) // 没删的键还在
   assert.equal(store.overridden(), true)
 
   const parsed = JSON.parse(readFileSync(file, 'utf8'))
-  assert.deepEqual(parsed.config, { parallelFirst: true })
+  assert.deepEqual(parsed.config, { reuseWindowMinutes: 20 })
 })
 
 test('unset：删多键删到空层 → 连文件一起删（fileRemoved）', (t) => {
   const file = tempConfigFile(t)
-  writeLayer(file, { order: 1234, parallelFirst: true })
+  writeLayer(file, { order: 1234, reuseWindowMinutes: 20 })
   const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
 
-  const result = store.unset(['order', 'parallelFirst'])
+  const result = store.unset(['order', 'reuseWindowMinutes'])
   assert.equal(result.ok, true)
-  assert.deepEqual(result.removed, ['order', 'parallelFirst'])
+  assert.deepEqual(result.removed, ['order', 'reuseWindowMinutes'])
   assert.equal(result.fileRemoved, true)
   assert.equal(existsSync(file), false)
   assert.equal(store.overridden(), false)
@@ -266,7 +265,7 @@ test('unset：键不存在也算成功（幂等），不写盘', (t) => {
   const file = tempConfigFile(t)
   writeLayer(file, { order: 1234 })
   const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
-  const result = store.unset(['dispatchEffort'])
+  const result = store.unset(['reuseWindowMinutes'])
   assert.equal(result.ok, true)
   assert.deepEqual(result.removed, [])
   assert.equal(result.fileRemoved, false)

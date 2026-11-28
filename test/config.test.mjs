@@ -17,14 +17,6 @@ test('默认值与 PLAN §4.1 表格一致', () => {
     selfExecReadRun: 'enforce',
     selfExecRunThreshold: 3,
     selfExecRunWindowMinutes: 10,
-    dispatchModel: null,
-    dispatchEffort: null,
-    dispatchModelRequired: 'off',
-    parallelFirst: false,
-    sliceGroupSize: 5,
-    maxActiveSubagents: 8,
-    concurrencyLimit: null,
-    dispatchCapMode: 'enforce',
     routeHeaderRequired: true,
     archiveOnComplete: true,
     reuseWindowMinutes: 15,
@@ -46,18 +38,10 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     selfExecReadRun: 'enforce',
     selfExecRunThreshold: 5,
     selfExecRunWindowMinutes: 2.5,
-    dispatchModel: 'openai/gpt-4o',
-    dispatchEffort: 'high',
-    dispatchModelRequired: 'enforce',
-    parallelFirst: true,
-    sliceGroupSize: 3,
-    maxActiveSubagents: 2,
-    concurrencyLimit: 4,
     routeHeaderRequired: false,
     archiveOnComplete: true,
     reuseWindowMinutes: 0,
     teamArchiveOnRetire: true,
-    dispatchCapMode: ' AUDIT ',
     watchdog: { enabled: false, silentMinutes: 0 },
     auditLogMaxMB: 0.25,
   })
@@ -70,19 +54,11 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     selfExecReadRun: 'enforce',
     selfExecRunThreshold: 5,
     selfExecRunWindowMinutes: 2.5,
-    dispatchModel: 'openai/gpt-4o',
-    dispatchEffort: 'high',
-    dispatchModelRequired: 'enforce',
-    parallelFirst: true,
-    sliceGroupSize: 3,
-    maxActiveSubagents: 2,
-    concurrencyLimit: 4,
     routeHeaderRequired: false,
     archiveOnComplete: true,
     reuseWindowMinutes: 0,
     teamArchiveOnRetire: true,
     teamNotice: 'auto',
-    dispatchCapMode: 'audit',
     watchdog: { enabled: false, silentMinutes: 0 },
     auditLogMaxMB: 0.25,
   })
@@ -126,15 +102,6 @@ test('routeModelCheck 只接受 off/audit/enforce，其它回落 audit', () => {
   assert.deepEqual([...ROUTE_MODEL_CHECKS], ['off', 'audit', 'enforce'])
 })
 
-test('正整数项：0/负数/小数/字符串/NaN 全部回落默认', () => {
-  const bads = [0, -1, -8, 2.5, '5', NaN, Infinity, null, true, {}]
-  for (const bad of bads) {
-    assert.equal(normalizeConfig({ sliceGroupSize: bad }).sliceGroupSize, 5, String(bad))
-    assert.equal(normalizeConfig({ maxActiveSubagents: bad }).maxActiveSubagents, 8, String(bad))
-  }
-  assert.equal(normalizeConfig({ sliceGroupSize: 1 }).sliceGroupSize, 1)
-})
-
 test('非负数窗口与正数上限的边界', () => {
   assert.equal(normalizeConfig({ reuseWindowMinutes: -1 }).reuseWindowMinutes, 15)
   assert.equal(normalizeConfig({ reuseWindowMinutes: '15' }).reuseWindowMinutes, 15)
@@ -151,7 +118,6 @@ test('布尔项只认真布尔，字符串/数字不猜', () => {
   assert.equal(normalizeConfig({ enabled: 'false' }).enabled, true)
   assert.equal(normalizeConfig({ enabled: 0 }).enabled, true)
   assert.equal(normalizeConfig({ enabled: false }).enabled, false)
-  assert.equal(normalizeConfig({ parallelFirst: 'yes' }).parallelFirst, false)
   assert.equal(normalizeConfig({ routeHeaderRequired: 0 }).routeHeaderRequired, true)
   assert.equal(normalizeConfig({ archiveOnComplete: 'true' }).archiveOnComplete, true)
   assert.equal(normalizeConfig({ teamArchiveOnRetire: 1 }).teamArchiveOnRetire, false)

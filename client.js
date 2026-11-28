@@ -2,8 +2,8 @@
  * dsh-leader — Client half.
  *
  * One surface: the plugin detail section (plugins.detail.section). It holds
- * four writable cards: the agent count slider, Subagent Model, Governance
- * Strength and Archive. Reads happen once on mount; there is no manual refresh.
+ * one guide card plus two writable cards: Gate Strictness and Subagent Archive.
+ * Reads happen once on mount.
  *
  * Every write goes through the host HTTP API under /dsh-leader/api; no JSX, no
  * imports, no build. Styling is inline on the host's --dsw-alias-* tokens plus
@@ -23,32 +23,29 @@ window.__ModuleLoader__.load({
 
     const API_BASE = "/dsh-leader/api"
 
-    /* The five gate keys behind the single Governance Strength knob. */
-    const GATE_KEYS = ["routeGate", "routeModelCheck", "selfExecCheck", "selfExecReadRun", "dispatchCapMode"]
+    /* The four gate keys behind the single Gate Strictness knob. */
+    const GATE_KEYS = ["routeGate", "routeModelCheck", "selfExecCheck", "selfExecReadRun"]
     const TIER_ORDER = ["loose", "standard", "strict"]
-    /* Loose / Strict write the five keys in one PATCH; Standard deletes the
-       five overrides (POST /config/reset) so the factory defaults apply again. */
+    /* Loose / Strict write the four keys in one PATCH; Standard deletes the
+       four overrides (POST /config/reset) so the factory defaults apply again. */
     const TIER_VALUES = {
       loose: {
         routeGate: "audit",
         routeModelCheck: "audit",
         selfExecCheck: "audit",
         selfExecReadRun: "audit",
-        dispatchCapMode: "audit",
       },
       standard: {
         routeGate: "audit",
         routeModelCheck: "audit",
         selfExecCheck: "enforce",
         selfExecReadRun: "enforce",
-        dispatchCapMode: "enforce",
       },
       strict: {
         routeGate: "enforce",
         routeModelCheck: "enforce",
         selfExecCheck: "enforce",
         selfExecReadRun: "enforce",
-        dispatchCapMode: "enforce",
       },
     }
     const GATE_LABELS = {
@@ -56,21 +53,8 @@ window.__ModuleLoader__.load({
       routeModelCheck: "gate.routeModelCheck",
       selfExecCheck: "gate.selfExecCheck",
       selfExecReadRun: "gate.selfExecReadRun",
-      dispatchCapMode: "gate.dispatchCapMode",
     }
     const DEFAULT_REUSE_MINUTES = 15
-    /* Native range cannot express "unlimited": four host-default ticks
-       (8/16/24/32) plus an explicit "not set" option (null, default).
-       32 is a scale, not a cap; historic values snap for the thumb only. */
-    const CONCURRENCY_SLIDER_MIN = 8
-    const CONCURRENCY_SLIDER_STEP = 8
-    const CONCURRENCY_SLIDER_MAX = 32
-    const snapSliderTick = (value) => {
-      const parsed = Number(value)
-      if (!Number.isFinite(parsed)) return CONCURRENCY_SLIDER_MIN
-      const tick = Math.round(parsed / CONCURRENCY_SLIDER_STEP) * CONCURRENCY_SLIDER_STEP
-      return Math.min(CONCURRENCY_SLIDER_MAX, Math.max(CONCURRENCY_SLIDER_MIN, tick))
-    }
     const MIN_REUSE_MINUTES = 1
     const MAX_REUSE_MINUTES = 120
     const MODES = ["off", "audit", "enforce"]
@@ -79,8 +63,8 @@ window.__ModuleLoader__.load({
     const MESSAGES = {
       "nav.label": m("Leader 合同", "Leader Contract"),
       "page.desc": m(
-        "只读状态：本插件这一轮接管了什么、各道门禁在哪一档，数据来自 GET /state。下方四张卡通过本地 API 写入。",
-        "Read-only status: what this plugin takes over this turn and where each gate sits, from GET /state. The four cards below write through the local API."),
+        "只读状态：本插件这一轮接管了什么、各道门禁在哪一档，数据来自 GET /state。子代理递归深度、并行数量与模型在 DSH 官方「子智能体」页设置；下方两张卡通过本地 API 写入。",
+        "Read-only status: what this plugin takes over this turn and where each gate sits, from GET /state. Subagent depth, concurrency and models are configured in DSH's official \"Subagent\" page; the two cards below write through the local API."),
       "section.loading": m("读取中…", "Loading…"),
       "summary.on": m("生效中", "Active"),
       "summary.off": m("已关闭", "Off"),
@@ -111,62 +95,40 @@ window.__ModuleLoader__.load({
       "err.request": m("请求失败", "Request failed"),
       "err.json": m("接口返回不是合法 JSON（HTTP ", "The API did not return valid JSON (HTTP "),
       "err.unknown": m("未知错误", "Unknown error"),
-      "action.refresh": m("刷新", "Refresh"),
-      "action.refreshing": m("刷新中", "Refreshing"),
-
-      /* Card 2 — Agent count slider (above Subagent Model). */
-      "model.title": m("子代理模型", "Subagent Model"),
-      "model.tag": m("默认继承", "Inherited by default"),
-      "model.tip.lead": m(
-        "并行子代理提速的同时，token／额度也在同样快地消耗。划算的配法：",
-        "Parallel subagents finish faster — and burn tokens and credits just as fast. The split that pays: "),
-      "model.tip.leader": m("贵模型留给规划与验收的 Leader", "expensive model for the leader"),
-      "model.tip.mid": m("，", " who plans and verifies, "),
-      "model.tip.sub": m("便宜模型给干活的子代理", "cheap model for the subagents"),
-      "model.tip.tail": m("，下方两行即可配置。", " who type. Set both below."),
-      "model.field.model": m("默认模型", "Default model"),
-      "model.field.effort": m("思考等级", "Reasoning effort"),
-      "model.inheritLeader": m("继承主模型", "Inherit leader"),
-      "model.inheritEffort": m("继承主模型等级", "Inherit leader effort"),
-      "model.followLeader": m("跟随主模型当前等级", "Follow the leader's current effort level"),
-      "model.storedUnverified": m("已存值（随主模型生效）", "stored (applies to the leader's model)"),
-      "model.storedNote": m(
-        "已存等级 “%s” 不在所选模型的声明内：按实显示，不会自动清掉。",
-        "Stored effort “%s” is not declared by the selected model: it is shown as-is and never cleared silently."),
-      "models.none": m(
-        "宿主没有可用子代理模型：请到官方设置「允许 Agent 为子智能体选择模型」里添加。",
-        "No subagent models are available: add them in the official setting “Allow the agent to choose models for subagents”."),
-      "models.other": m("其它", "Other"),
-      "model.sourceHost": m("来源：DSH 官方允许列表（GET /models）", "Source: DSH official allow-list (GET /models)"),
-      "model.sourceFallback": m("来源：本地兜底模型列表（官方设置未就绪）", "Source: local fallback list (official setting unavailable)"),
-      "model.note": m(
-        "选项（以及宿主提供时的成本倍率）来自 DSH 官方设置「允许 Agent 为子智能体选择模型」的允许列表，经 GET /models 读取；该列表不随主模型切换联动，切换后重新打开页面即可读取当前允许列表。allow-list 为空或关闭时此行隐藏，不渲染死控件。思考等级按所选模型自己的声明渲染，未声明则隐藏等级行，不写死枚举。每次选择只写一个键（dispatchModel / dispatchEffort），走 PATCH /config。",
-        "Options — and cost multipliers when the host supplies them — come from DSH's official allow-list (“Allow the agent to choose models for subagents”), read via GET /models. The list follows the official allow-list, not the leader model; reopen the page after switching leader models to read the current allow-list. When the allow-list is empty or off, this row hides instead of rendering a dead control. Effort levels render from the selected model's own declaration — models without one hide the effort row; nothing is hard-coded. Each choice writes exactly one key (dispatchModel / dispatchEffort) via PATCH /config."),
+      /* Guide card — the official Subagent page is the single source of truth
+         for depth, concurrency and model selection. */
+      "guide.title": m("子智能体设置", "Subagent Settings"),
+      "guide.desc": m(
+        "子代理递归深度、并行数量、子代理模型都在 DSH 官方「子智能体」页设置；设置一次，全工作区生效。",
+        "Subagent depth, concurrency limit and subagent models are configured in DSH's official \"Subagent\" page — set once, applies workspace-wide."),
+      "guide.risk": m(
+        "用本插件并行派活可以更快完成任务，但也会更快消耗 token 或套餐额度；并行数量请到官方「子智能体」页按需设置。",
+        "Delegating in parallel with this plugin finishes work faster, but also consumes your token quota / subscription plan faster — set the concurrency on DSH's official \"Subagent\" page to suit your needs."),
+      "guide.open": m("打开插件页", "Open Plugins"),
 
       /* Card 3 — Governance Strength. */
-      "gov.title": m("治理强度", "Governance Strength"),
+      "gov.title": m("门禁强度", "Gate Strictness"),
       "gov.desc": m(
-        "一个旋钮控制五个门禁键：选档后下方映射随之变化。",
-        "One knob, five gate keys. Pick a strength tier and the mapping below follows."),
+        "一个旋钮控制四个门禁键：选档后下方映射随之变化。",
+        "One knob, four gate keys. Pick a strength tier and the mapping below follows."),
       "gov.loose": m("宽松", "Loose"),
       "gov.standard": m("标准", "Standard"),
       "gov.strict": m("严格", "Strict"),
       "gov.loose.desc": m("只记账少拦", "Record only, block rarely"),
       "gov.standard.desc": m("出厂默认 audit 起步", "Factory defaults, audit first"),
       "gov.strict.desc": m("全 enforce 按合同执法", "Every gate enforces the contract"),
-      "gov.custom": m("自定义组合：选一档统一五个键。", "Custom mix: pick a tier to normalize all five keys."),
+      "gov.custom": m("自定义组合：选一档统一四个键。", "Custom mix: pick a tier to normalize all four keys."),
       "gov.mapped": m("映射的门禁键", "Mapped gate keys"),
       "gov.note": m(
-        "高级阈值（selfExecRunThreshold / selfExecRunWindowMinutes 等）在 config.json，此处不给控件；agent 数量软限额见「同时开启的 agent 数量」卡。",
-        "Fine-grained overrides (selfExecRunThreshold, selfExecRunWindowMinutes, …) live in config.json — no controls here. The agent count soft limit lives in the Agent Count Limit card."),
+        "高级阈值（selfExecRunThreshold / selfExecRunWindowMinutes 等）在 config.json，此处不给控件。",
+        "Fine-grained overrides (selfExecRunThreshold, selfExecRunWindowMinutes, …) live in config.json — no controls here."),
       "gate.routeGate": m("路由门禁", "Route gate"),
       "gate.routeModelCheck": m("模型/等级核对", "Model & effort check"),
       "gate.selfExecCheck": m("自行变更门禁", "Self-change gate"),
       "gate.selfExecReadRun": m("连读运行门禁", "Read & run gate"),
-      "gate.dispatchCapMode": m("派活上限模式", "Dispatch cap mode"),
 
       /* Card 4 — Archive. */
-      "archive.title": m("归档", "Archive"),
+      "archive.title": m("子代理归档", "Subagent Archive"),
       "archive.desc": m(
         "已完成的子代理保留 %s 分钟后自动归档，归档前可复用。",
         "Keeps completed subagents for %s min before auto-archive; still reusable until then."),
@@ -179,23 +141,6 @@ window.__ModuleLoader__.load({
       "archive.offHint": m(
         "重新打开「完成即归档」后此窗口才生效。",
         "Turn Archive on complete back on to apply this window."),
-
-      /* Card 1 — Agent count soft limit (rendered above Model). */
-      "conc.title": m("同时开启的 agent 数量", "Agent Count Limit"),
-      "conc.desc": m(
-        "用多少由你决定：8 到 %s、每档 8（共四档），或选「不设置」。设一个上限可让闲置 agent 被复用。",
-        "You decide how many: 8 to %s in steps of 8 (four stops), or choose “Not set”. A cap lets idle agents get reused."),
-      "conc.label": m("同时开启的 agent", "Simultaneous agents"),
-      "conc.aria": m("同时开启的 agent 数量，8 到 %s、每档 8；不设置则不拦", "Simultaneous agents, 8 to %s in steps of 8; not set means no plugin block"),
-      "conc.readout": m("插件软限额 %s；宿主上限 %s（仅供参考）", "Plugin soft limit %s; host cap %s (reference only)"),
-      "conc.unset": m("不设置", "Not set"),
-      "conc.followHost": m("不设置（不拦）", "Not set (no block)"),
-      "conc.note": m(
-        "不设上限＝插件不拦截，但也不会复用已有子代理；每次派活都新拉一个 agent，任务一多就容易无限堆积、造成卡顿。建议设一个上限，让闲置 agent 被复用。",
-        "No limit: the plugin won't block or reuse existing subagents — every dispatch spawns a fresh agent, so busy stretches pile up and lag. Set a cap so idle agents get reused."),
-      "conc.scaleNote": m(
-        "滑块刻度 8/16/24/32 四档只是常用范围；设到 %s 时若宿主上限更低，由宿主先拦。",
-        "The 8/16/24/32 four-stop scale is just a convenient range; if you set %s and the host cap is lower, the host blocks first."),
     }
 
     const isZh = (snapshot) => {
@@ -235,71 +180,6 @@ window.__ModuleLoader__.load({
       return integer >= 1 ? integer : null
     }
 
-    /* One /models entry -> one dropdown row. The contract is
-       { provider, model, id, efforts?, declared?, multiplier? }; plain
-       provider/model strings stay accepted for older hosts. */
-    function modelEntryOf(item) {
-      if (typeof item === "string") {
-        const text = item.trim()
-        if (text.length === 0) return null
-        return { value: text, label: text, provider: null, efforts: [], declared: false, multiplier: null }
-      }
-      if (!isPlainObject(item)) return null
-      const provider = textOrNull(item.provider)
-      const model = textOrNull(item.model)
-      const bare = textOrNull(item.id) || model || textOrNull(item.value) || textOrNull(item.name)
-      let value = bare
-      if (value === null) return null
-      if (provider !== null && value.indexOf(provider + "/") !== 0) value = provider + "/" + value
-      const label = model || textOrNull(item.name) || textOrNull(item.label) || value
-      const efforts = []
-      if (Array.isArray(item.efforts)) {
-        for (const effort of item.efforts) {
-          const name = textOrNull(effort)
-          if (name === null || efforts.indexOf(name) >= 0) continue
-          efforts.push(name)
-        }
-      }
-      return {
-        value: value,
-        label: label,
-        provider: provider,
-        efforts: efforts,
-        declared: typeof item.declared === "boolean" ? item.declared : undefined,
-        multiplier: numberOrNull(item.multiplier),
-      }
-    }
-
-    /* /models is authoritative only while the official switch is on:
-       enabled === false or selectionDisabled === true means "no selectable
-       models", so the whole row hides instead of rendering a dead control.
-       enabled === null (env fallback, not the official switch) lets the list
-       through. allowedModels stays accepted as an alias. */
-    function modelListOf(info) {
-      if (!isPlainObject(info)) return []
-      if (info.enabled === false || info.selectionDisabled === true) return []
-      const list = Array.isArray(info.models)
-        ? info.models
-        : (Array.isArray(info.allowedModels) ? info.allowedModels : [])
-      const options = []
-      for (const item of list) {
-        const entry = modelEntryOf(item)
-        if (entry === null) continue
-        if (options.some((row) => row.value === entry.value)) continue
-        options.push(entry)
-      }
-      return options
-    }
-
-    const unknownModelOption = (value) => ({
-      value: value,
-      label: value,
-      provider: null,
-      efforts: [],
-      declared: false,
-      multiplier: null,
-    })
-
     /* Host theme tokens with neutral fallbacks; every style stays inline. */
     const C = {
       text: "var(--dsw-alias-label-primary, inherit)",
@@ -317,28 +197,6 @@ window.__ModuleLoader__.load({
       success: "var(--dsw-alias-state-success-primary, #2EA043)",
     }
     const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
-
-    /* Manual-refresh button base (kept for host-theme parity; no button is rendered). */
-    const REFRESH_BASE = {
-      display: "inline-flex",
-      alignItems: "center",
-      justifyContent: "center",
-      boxSizing: "border-box",
-      height: 24,
-      minWidth: 64,
-      padding: "0 10px",
-      marginLeft: "auto",
-      flex: "0 0 auto",
-      border: "1px solid " + C.border,
-      borderRadius: 6,
-      background: "transparent",
-      color: C.text,
-      fontFamily: "inherit",
-      fontSize: 12,
-      lineHeight: "20px",
-      cursor: "pointer",
-      whiteSpace: "nowrap",
-    }
 
     const STAT_ROW = {
       display: "flex",
@@ -373,8 +231,6 @@ window.__ModuleLoader__.load({
       tagOff: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.border, background: "transparent", color: C.faint, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagWarn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.danger, background: "rgba(192,57,43,0.08)", color: C.danger, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagInfo: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.accent, background: C.accentSoft, color: C.accent, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
-      refresh: REFRESH_BASE,
-      refreshBusy: Object.assign({}, REFRESH_BASE, { color: C.faint, cursor: "default", opacity: 0.65 }),
       groupList: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 16, width: "100%", minWidth: 0, flex: "0 0 auto", alignItems: "start" },
       statGroup: { display: "flex", flexDirection: "column", gap: 4, width: "100%", minWidth: 0 },
       statList: { display: "flex", flexDirection: "column", width: "100%", minWidth: 0 },
@@ -393,8 +249,6 @@ window.__ModuleLoader__.load({
       controlRowDivider: { display: "flex", flexDirection: "row", alignItems: "center", gap: 12, boxSizing: "border-box", minHeight: 32, padding: "4px 0", width: "100%", minWidth: 0, flexWrap: "wrap", borderTop: "1px solid " + C.border },
       controlLabel: { flex: "0 0 auto", minWidth: 132, color: C.sub, fontSize: 12.5, whiteSpace: "nowrap" },
       controlValue: { flex: "1 1 auto", minWidth: 0, color: C.text, fontSize: 12.5 },
-      select: { flex: "1 1 220px", minWidth: 160, boxSizing: "border-box", height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.text, fontFamily: "inherit", fontSize: 12.5, lineHeight: "20px", cursor: "pointer" },
-      selectBusy: { flex: "1 1 220px", minWidth: 160, boxSizing: "border-box", height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.faint, fontFamily: "inherit", fontSize: 12.5, lineHeight: "20px", cursor: "default", opacity: 0.65 },
       seg: { display: "inline-flex", alignItems: "stretch", flexWrap: "wrap", gap: 2, padding: 2, border: "1px solid " + C.border, borderRadius: 8, background: C.layer1, maxWidth: "100%", flex: "1 1 auto", minWidth: 0, boxSizing: "border-box" },
       segRow: { display: "flex", flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap", width: "100%", minWidth: 0 },
       segItem: { position: "relative", display: "inline-flex", alignItems: "center", gap: 6, boxSizing: "border-box", minHeight: 26, padding: "3px 12px", borderRadius: 6, border: "1px solid transparent", background: "transparent", color: C.sub, fontSize: 12.5, lineHeight: 1.5, cursor: "pointer", whiteSpace: "nowrap" },
@@ -419,17 +273,10 @@ window.__ModuleLoader__.load({
       numInput: { width: 76, height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.text, fontFamily: "inherit", fontSize: 12.5, fontVariantNumeric: "tabular-nums", boxSizing: "border-box" },
       numInputDisabled: { width: 76, height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.faint, fontFamily: "inherit", fontSize: 12.5, fontVariantNumeric: "tabular-nums", boxSizing: "border-box", cursor: "not-allowed", opacity: 0.65 },
       unit: { fontSize: 12, color: C.faint },
-      range: { flex: "1 1 200px", minWidth: 120, height: 24, margin: 0, accentColor: C.accent, cursor: "pointer" },
-      rangeDisabled: { flex: "1 1 200px", minWidth: 120, height: 24, margin: 0, accentColor: C.accent, cursor: "default", opacity: 0.65 },
-      valueBadge: { fontFamily: MONO, fontSize: 12.5, fontVariantNumeric: "tabular-nums", color: C.text, minWidth: 24, textAlign: "right" },
-      readout: { fontSize: 12.5, color: C.sub, fontVariantNumeric: "tabular-nums", lineHeight: 1.5 },
-      metaRow: { display: "block", width: "100%", minWidth: 0, margin: "8px 0 0" },
-      secondary: Object.assign({}, REFRESH_BASE, { marginLeft: 0, minWidth: 0, padding: "0 10px" }),
-      secondaryBusy: Object.assign({}, REFRESH_BASE, { marginLeft: 0, minWidth: 0, padding: "0 10px", color: C.faint, cursor: "default", opacity: 0.65 }),
+      secondary: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", height: 24, padding: "0 10px", flex: "0 0 auto", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, fontFamily: "inherit", fontSize: 12, lineHeight: "20px", cursor: "pointer", whiteSpace: "nowrap" },
+      secondaryBusy: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", height: 24, padding: "0 10px", flex: "0 0 auto", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.faint, fontFamily: "inherit", fontSize: 12, lineHeight: "20px", cursor: "default", opacity: 0.65, whiteSpace: "nowrap" },
     }
     S.cardAlert = Object.assign({}, S.error, { margin: "8px 0 0" })
-    /* Concurrency helper: reads as a second tier below the slider + readout. */
-    S.helperLead = Object.assign({}, S.note, { margin: "10px 0 0", paddingTop: "8px", borderTop: "1px solid " + C.border })
 
     const messageOf = (error, t) => (error instanceof Error && error.message ? error.message : t("err.unknown"))
 
@@ -497,44 +344,29 @@ window.__ModuleLoader__.load({
       const [stateData, setStateData] = useState(null)
       const [stateError, setStateError] = useState("")
       const [stateLoading, setStateLoading] = useState(true)
-      const [refreshing, setRefreshing] = useState(false)
       const stateSeq = useRef(0)
       const hasData = useRef(false)
-      const busy = stateLoading || refreshing
 
-      /* /models feeds the model row; /state feeds every current value. The
-         four writable cards keep optimistic picks in form/archive/window/
-         concurrency and reconcile them from the PATCH response. */
-      const [modelsInfo, setModelsInfo] = useState(undefined)
-      const [form, setForm] = useState({ model: null, effort: null })
+      /* /state feeds the writable cards; they keep optimistic picks in
+         archive/window and reconcile them from the PATCH response. */
       const [archiveOn, setArchiveOn] = useState(null)
       const [windowMinutes, setWindowMinutes] = useState(DEFAULT_REUSE_MINUTES)
       const [windowDraft, setWindowDraft] = useState(String(DEFAULT_REUSE_MINUTES))
-      const [concurrencyLimit, setConcurrencyLimit] = useState(null)
-      // "unset" = 不设置（null，默认选中）；numeric string = 配置原值（滑块只按 8/16/24/32 定位）。
-      const [concurrencyDraft, setConcurrencyDraft] = useState("unset")
-      const [effectiveMax, setEffectiveMax] = useState(null)
       const [saving, setSaving] = useState(null)
       const [saveError, setSaveError] = useState(null)
-      const modelsSeq = useRef(0)
       const savingRef = useRef(null)
-      const saveSeq = useRef({ model: 0, effort: 0, governance: 0, archive: 0, window: 0, concurrency: 0 })
+      const saveSeq = useRef({ governance: 0, archive: 0, window: 0 })
 
-      const loadState = useCallback(async (silent, manual) => {
+      const loadState = useCallback(async () => {
         const seq = ++stateSeq.current
-        if (!silent) setStateLoading(true)
-        if (manual) setRefreshing(true)
+        setStateLoading(true)
         try {
           const data = await requestJson("/state", undefined, t)
           if (seq !== stateSeq.current) return
           hasData.current = true
           setStateError("")
           setStateData(data)
-          /* 回填可写值；正在保存的字段不回填，免得静默刷新把刚选的值顶回服务端旧值。 */
-          setForm((previous) => ({
-            model: savingRef.current === "model" ? previous.model : textOrNull(data.dispatchModel),
-            effort: savingRef.current === "effort" ? previous.effort : textOrNull(data.dispatchEffort),
-          }))
+          /* 回填可写值；正在保存的字段不回填，免得刷新把刚改的值顶回服务端旧值。 */
           if (savingRef.current !== "archive" && typeof data.archiveOnComplete === "boolean") {
             setArchiveOn(data.archiveOnComplete)
           }
@@ -545,44 +377,18 @@ window.__ModuleLoader__.load({
             setWindowMinutes(minutes)
             setWindowDraft(String(minutes))
           }
-          /* 并发软限额：null = 不设置（默认）；滑块按 8/16/24/32 四档定位，读数仍如实显示配置原值。 */
-          if (savingRef.current !== "concurrency") {
-            const hostMax = positiveIntOrNull(data.hostMaxActiveSubagents)
-            const limit = positiveIntOrNull(data.concurrencyLimit)
-            setConcurrencyLimit(limit)
-            setEffectiveMax(numberOrNull(data.effectiveMaxActiveSubagents))
-            setConcurrencyDraft(limit === null ? "unset" : String(Math.min(CONCURRENCY_SLIDER_MAX, limit)))
-          }
         } catch (error) {
           if (seq !== stateSeq.current) return
-          if (!silent || !hasData.current) setStateError(messageOf(error, t))
+          if (!hasData.current) setStateError(messageOf(error, t))
         } finally {
-          if (seq === stateSeq.current && !silent) setStateLoading(false)
-          if (manual) setRefreshing(false)
-        }
-      }, [t])
-
-      const loadModels = useCallback(async () => {
-        const seq = ++modelsSeq.current
-        try {
-          const info = await requestJson("/models", undefined, t)
-          if (seq !== modelsSeq.current) return
-          setModelsInfo(isPlainObject(info) ? info : {})
-        } catch {
-          if (seq !== modelsSeq.current) return
-          setModelsInfo(null)
+          if (seq === stateSeq.current) setStateLoading(false)
         }
       }, [t])
 
       useEffect(() => {
-        loadState(false)
+        loadState()
         return () => { stateSeq.current += 1 }
       }, [loadState])
-
-      useEffect(() => {
-        loadModels()
-        return () => { modelsSeq.current += 1 }
-      }, [loadModels])
 
       const beginSave = (field) => {
         const seq = (saveSeq.current[field] += 1)
@@ -599,55 +405,8 @@ window.__ModuleLoader__.load({
       }
       const configOf = (body) => (body && isPlainObject(body.config) ? body.config : null)
 
-      /* Card 1: one PATCH = one key. */
-      const saveModel = async (value) => {
-        const field = "model"
-        const seq = beginSave(field)
-        const next = textOrNull(value)
-        setForm((previous) => Object.assign({}, previous, { model: next }))
-        try {
-          const body = await requestJson("/config", {
-            method: "PATCH",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ dispatchModel: next }),
-          }, t)
-          if (seq !== saveSeq.current[field]) return
-          const config = configOf(body)
-          if (config !== null && Object.prototype.hasOwnProperty.call(config, "dispatchModel")) {
-            setForm((previous) => Object.assign({}, previous, { model: textOrNull(config.dispatchModel) }))
-          }
-        } catch (error) {
-          if (seq === saveSeq.current[field]) setSaveError({ field: field, message: messageOf(error, t) })
-        } finally {
-          endSave(field, seq)
-        }
-      }
-
-      const saveEffort = async (value) => {
-        const field = "effort"
-        const seq = beginSave(field)
-        const next = textOrNull(value)
-        setForm((previous) => Object.assign({}, previous, { effort: next }))
-        try {
-          const body = await requestJson("/config", {
-            method: "PATCH",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ dispatchEffort: next }),
-          }, t)
-          if (seq !== saveSeq.current[field]) return
-          const config = configOf(body)
-          if (config !== null && Object.prototype.hasOwnProperty.call(config, "dispatchEffort")) {
-            setForm((previous) => Object.assign({}, previous, { effort: textOrNull(config.dispatchEffort) }))
-          }
-        } catch (error) {
-          if (seq === saveSeq.current[field]) setSaveError({ field: field, message: messageOf(error, t) })
-        } finally {
-          endSave(field, seq)
-        }
-      }
-
-      /* Card 2: one tier = one write. Loose/Strict PATCH five keys at once;
-         Standard POSTs /config/reset with the five keys. */
+      /* Card 2: one tier = one write. Loose/Strict PATCH four keys at once;
+         Standard POSTs /config/reset with the four keys. */
       const saveTier = async (tier) => {
         const preset = TIER_VALUES[tier]
         if (!preset) return
@@ -751,183 +510,9 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /* Card 1: the slider has four stops (8/16/24/32; a scale, not a cap);
-         "unset" writes null. Host cap is reference only and never clamps the choice. */
-      const saveConcurrency = async (raw) => {
-        if (savingRef.current !== null) return
-        const parsed = Number.parseInt(String(raw), 10)
-        const next = Number.isFinite(parsed) ? Math.min(CONCURRENCY_SLIDER_MAX, Math.max(1, parsed)) : null
-        const fallback = concurrencyLimit === null ? "unset" : String(Math.min(CONCURRENCY_SLIDER_MAX, concurrencyLimit))
-        setConcurrencyDraft(next === null ? "unset" : String(next))
-        if (concurrencyLimit === next) return
-        const field = "concurrency"
-        const seq = beginSave(field)
-        try {
-          const body = await requestJson("/config", {
-            method: "PATCH",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ concurrencyLimit: next }),
-          }, t)
-          if (seq !== saveSeq.current[field]) return
-          const config = configOf(body)
-          const stored = config !== null ? positiveIntOrNull(config.concurrencyLimit) : null
-          setConcurrencyLimit(stored)
-          setConcurrencyDraft(stored === null ? "unset" : String(Math.min(CONCURRENCY_SLIDER_MAX, stored)))
-          if (stored !== null) setEffectiveMax(stored)
-        } catch (error) {
-          if (seq === saveSeq.current[field]) {
-            setConcurrencyDraft(fallback)
-            setSaveError({ field: field, message: messageOf(error, t) })
-          }
-        } finally {
-          endSave(field, seq)
-        }
-      }
-
-      const unsetConcurrency = async () => {
-        if (savingRef.current !== null || concurrencyLimit === null) return
-        const field = "concurrency"
-        const seq = beginSave(field)
-        try {
-          await requestJson("/config", {
-            method: "PATCH",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ concurrencyLimit: null }),
-          }, t)
-          if (seq !== saveSeq.current[field]) return
-          setConcurrencyLimit(null)
-          setConcurrencyDraft("unset")
-        } catch (error) {
-          if (seq === saveSeq.current[field]) setSaveError({ field: field, message: messageOf(error, t) })
-        } finally {
-          endSave(field, seq)
-        }
-      }
-
       const data = stateData
       const DASH = "—"
-      /* ---------- Card 1: Subagent Model ---------- */
       const controlsBusy = saving !== null
-      const hostModels = modelListOf(modelsInfo)
-      const modelChoices = hostModels.length === 0
-        ? []
-        : (form.model !== null && !hostModels.some((option) => option.value === form.model)
-          ? [unknownModelOption(form.model)].concat(hostModels)
-          : hostModels)
-      let selectedModel = null
-      for (const option of modelChoices) {
-        if (option.value === form.model) { selectedModel = option; break }
-      }
-      const declaredEfforts = selectedModel !== null && selectedModel.declared !== false ? selectedModel.efforts : []
-      const showEffortRow = form.model === null || declaredEfforts.length > 0
-      const effortValues = declaredEfforts.length === 0 ? [] : [""].concat(declaredEfforts)
-      if (declaredEfforts.length > 0 && form.effort !== null && effortValues.indexOf(form.effort) < 0) {
-        effortValues.splice(1, 0, form.effort)
-      }
-      const effortUndeclared = form.model !== null && declaredEfforts.length > 0
-        && form.effort !== null && declaredEfforts.indexOf(form.effort) < 0
-
-      const modelGroups = []
-      for (const option of modelChoices) {
-        let group = null
-        for (const row of modelGroups) {
-          if (row.provider === option.provider) { group = row; break }
-        }
-        if (group === null) {
-          group = {
-            provider: option.provider,
-            label: option.provider === null ? t("models.other") : option.provider,
-            options: [],
-          }
-          modelGroups.push(group)
-        }
-        group.options.push(option)
-      }
-      const modelOptionLabel = (option) => option.multiplier === null
-        ? option.label
-        : option.label + " · " + option.multiplier + "×"
-
-      const modelSelect = h("select", {
-        "data-dsh-leader-model": "select",
-        "data-dsh-leader-ctl": "select",
-        "aria-label": t("model.field.model"),
-        value: form.model === null ? "" : form.model,
-        disabled: controlsBusy,
-        style: controlsBusy ? S.selectBusy : S.select,
-        onChange: (event) => { saveModel(event && event.target ? event.target.value : "") },
-      }, [h("option", { key: "inherit", value: "" }, t("model.inheritLeader"))].concat(
-        modelGroups.map((group) => h("optgroup", { key: "group-" + (group.provider === null ? "other" : group.provider), label: group.label },
-          group.options.map((option) => h("option", { key: option.value, value: option.value }, modelOptionLabel(option)))))))
-
-      const effortNode = form.model === null
-        ? h("span", { style: S.controlValue, "data-dsh-leader-effort-state": "inherit" },
-          form.effort === null
-            ? t("model.followLeader")
-            : form.effort + " · " + t("model.storedUnverified"))
-        : h("div", { style: S.seg, role: "radiogroup", "aria-label": t("model.field.effort"), "data-dsh-leader-effort": "seg" },
-          effortValues.map((value) => {
-            const active = form.effort === (value === "" ? null : value)
-            return h("label", {
-              key: value === "" ? "inherit" : value,
-              "data-dsh-leader-effort-option": value === "" ? "inherit" : value,
-              style: controlsBusy ? S.segItemDisabled : active ? S.segItemActive : S.segItem,
-            },
-            h("input", {
-              type: "radio",
-              name: "dsh-leader-effort",
-              value: value,
-              checked: active,
-              disabled: controlsBusy,
-              style: S.segInput,
-              onChange: () => { saveEffort(value) },
-            }),
-            value === "" ? t("model.inheritEffort") : value)
-          }))
-
-      const modelsNote = modelChoices.length === 0 && modelsInfo !== undefined
-        ? h("p", { style: S.note, "data-dsh-leader-model-note": "models" }, t("models.none"))
-        : null
-      const modelRow = modelChoices.length === 0 ? null : h("div", { style: S.controlRow, "data-dsh-leader-row": "model" },
-        h("span", { style: S.controlLabel, title: t("model.field.model") }, t("model.field.model")),
-        modelSelect)
-      const effortRow = showEffortRow ? h("div", { style: modelRow === null ? S.controlRow : S.controlRowDivider, "data-dsh-leader-row": "effort" },
-        h("span", { style: S.controlLabel, title: t("model.field.effort") }, t("model.field.effort")),
-        effortNode) : null
-      const effortNote = effortUndeclared
-        ? h("p", { style: S.noteSpaced, "data-dsh-leader-effort-note": "stored" }, fillCopy(t("model.storedNote"), form.effort))
-        : null
-      const modelAlert = saveError !== null && (saveError.field === "model" || saveError.field === "effort")
-        ? h("div", { role: "alert", style: S.cardAlert, "data-dsh-leader-save-error": saveError.field }, saveError.message)
-        : null
-      const modelTip = h("div", { style: S.tip, "data-dsh-leader-tip": "model" },
-        h("span", { style: S.tipIcon, "aria-hidden": "true" }, "💡"),
-        h("span", null,
-          t("model.tip.lead"),
-          h("strong", { key: "leader" }, t("model.tip.leader")),
-          t("model.tip.mid"),
-          h("strong", { key: "sub" }, t("model.tip.sub")),
-          t("model.tip.tail")))
-
-      const modelCard = h("div", { style: S.card, "data-dsh-leader-card": "model" },
-        h("div", { style: S.headerBlock },
-          h("div", { style: S.titleRow },
-            h("h3", { style: S.cardTitle }, t("model.title")),
-            h(Tag, { tone: "info" }, t("model.tag"))),
-          modelTip,
-          modelAlert),
-        h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "model" }),
-        h("div", { style: S.cardBody, "aria-busy": controlsBusy ? "true" : undefined },
-          modelsNote,
-          modelRow,
-          effortRow,
-          effortNote,
-          h("p", { style: S.noteSpaced }, t("model.note")),
-          hostModels.length > 0
-            ? h("p", { style: S.note, "data-dsh-leader-model-note": "source" },
-              modelsInfo && modelsInfo.source === "host-service"
-                ? t("model.sourceHost")
-                : t("model.sourceFallback"))
-            : null))
 
       /* ---------- Card 2: Governance Strength ---------- */
       let currentTier = null
@@ -1075,75 +660,28 @@ window.__ModuleLoader__.load({
           windowRow,
           archiveHint))
 
-      /* ---------- Card 1: Agent count soft limit (above Subagent Model) ---------- */
-      const hostMax = positiveIntOrNull(data && data.hostMaxActiveSubagents)
-      const unset = concurrencyLimit === null
-      const shownValue = unset ? "" : String(Math.min(CONCURRENCY_SLIDER_MAX, concurrencyLimit))
-      const effectiveValue = numberOrNull(effectiveMax)
-        ?? (unset ? hostMax : concurrencyLimit)
-      const unsetDisabled = controlsBusy || unset
-      const concurrencyAlert = saveError !== null && saveError.field === "concurrency"
-        ? h("div", { role: "alert", style: S.cardAlert, "data-dsh-leader-save-error": "concurrency" }, saveError.message)
-        : null
-      // "unset" is an independent option above the range; when selected the slider sits at its minimum tick.
-      const sliderValue = concurrencyDraft === "unset"
-        ? String(CONCURRENCY_SLIDER_MIN)
-        : String(snapSliderTick(concurrencyDraft))
-      const concurrencyControl = h("div", { style: S.controlRow, "data-dsh-leader-row": "concurrency" },
-        h("span", { style: S.controlLabel }, t("conc.label")),
-        h("input", {
-          type: "range",
-          min: CONCURRENCY_SLIDER_MIN,
-          max: CONCURRENCY_SLIDER_MAX,
-          step: CONCURRENCY_SLIDER_STEP,
-          value: sliderValue,
-          disabled: controlsBusy,
-          "aria-label": fillCopy(t("conc.aria"), CONCURRENCY_SLIDER_MAX),
-          "data-dsh-leader-concurrency": "range",
-          "data-dsh-leader-ctl": "range",
-          style: controlsBusy ? S.rangeDisabled : S.range,
-          onChange: (event) => {
-            const raw = Number.parseInt(String(event && event.target ? event.target.value : ""), 10)
-            if (!Number.isFinite(raw)) return
-            setConcurrencyDraft(String(snapSliderTick(raw)))
-          },
-          onPointerUp: () => { saveConcurrency(concurrencyDraft) },
-          onKeyUp: () => { saveConcurrency(concurrencyDraft) },
-          onBlur: () => { saveConcurrency(concurrencyDraft) },
-        }),
-        h("span", { style: S.valueBadge, "data-dsh-leader-concurrency-value": "value" },
-          concurrencyDraft === "unset" ? t("conc.unset") : concurrencyDraft))
-      const concurrencyMeta = h("div", { style: S.metaRow },
-        h("span", { style: S.readout, "data-dsh-leader-concurrency-readout": "readout" },
-          fillAll(t("conc.readout"), [unset ? t("conc.unset") : (effectiveValue ?? shownValue), hostMax === null ? DASH : hostMax])))
-
-      const concurrencyCard = h("div", { style: S.card, "data-dsh-leader-card": "concurrency" },
+      const openList = props.openList
+      const guideCard = h("div", { style: S.card, "data-dsh-leader-card": "guide" },
         h("div", { style: S.headerBlock },
           h("div", { style: S.titleRow },
-            h("h3", { style: S.cardTitle }, t("conc.title")),
-            h("button", {
-              type: "button",
-              "data-dsh-leader-concurrency": "unset",
-              disabled: unsetDisabled,
-              style: unsetDisabled ? S.secondaryBusy : S.secondary,
-              onClick: () => { unsetConcurrency() },
-            }, t("conc.followHost"))),
-          h("p", { style: S.cardDesc }, fillCopy(t("conc.desc"), CONCURRENCY_SLIDER_MAX)),
-          concurrencyAlert),
-        h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "concurrency" }),
-        h("div", { style: S.cardBody, "aria-busy": controlsBusy ? "true" : undefined },
-          concurrencyControl,
-          concurrencyMeta,
-          h("p", { style: S.helperLead, "data-dsh-leader-concurrency-note": "helper" }, t("conc.note")),
-          h("p", { style: S.note, "data-dsh-leader-concurrency-note": "scale" }, fillCopy(t("conc.scaleNote"), CONCURRENCY_SLIDER_MAX))))
+            h("h3", { style: S.cardTitle }, t("guide.title")),
+            typeof openList === "function"
+              ? h("button", {
+                type: "button",
+                "data-dsh-leader-guide": "open",
+                style: S.secondary,
+                onClick: () => { openList() },
+              }, t("guide.open"))
+              : null),
+          h("p", { style: S.cardDesc, "data-dsh-leader-guide": "desc" }, t("guide.desc")),
+          h("p", { style: S.noteSpaced, "data-dsh-leader-guide": "risk" }, t("guide.risk"))))
 
       return h("section", {
         style: S.page,
         "data-dsh-leader-page": "plugins-detail",
         "data-dsh-leader-settings": "settings",
       },
-      concurrencyCard,
-      modelCard,
+      guideCard,
       govCard,
       archiveCard)
     }
@@ -1187,7 +725,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ["slots", "locale"],
+      inject: ["slots", "locale", "pluginNavigation"],
       apply(ctx) {
         if (typeof document !== "undefined") ensureStyles(document)
         const readLocale = () => {
@@ -1216,7 +754,10 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const BoundPluginSection = LocaleBound(LeaderPluginSection)
+        const openList = ctx.pluginNavigation && typeof ctx.pluginNavigation.openList === "function"
+          ? () => ctx.pluginNavigation.openList()
+          : undefined
+        const BoundPluginSection = LocaleBound(LeaderPluginSection, { openList: openList })
 
         ctx.slots.inject("plugins.detail.section", () => ctx.slots.register({
           name: "plugins.detail.section",

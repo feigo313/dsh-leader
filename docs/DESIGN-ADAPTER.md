@@ -30,7 +30,6 @@ that one surface and never blocks plugin load.
 | Commands | `ctx.inject(['commands'])`; `commands.register({ name: 'leader', description, input: { hint }, handler(invocation) })` | `index.js` (`apply`) | `/leader` disappears while the contract is still injected |
 | Model probes | `subagentModelSelection` service (`current()`, then `config`); profile `cordis.patch.yml` entry `subagent-model-selection-settings`; `DSH_LEADER_MODELS`; `profileContext.name` | `lib/models-source.js` | `/models` degrades to `unavailable` (must never fabricate candidates) |
 | Client surfaces | package `dsh.client.inject = ['@deepseek-ai/dsh-client-ui-slots']`; `window.__ModuleLoader__.load`; `ctx.slots.inject` for `settings.section`, `settings.section.icon`, and `plugins.detail.section`; `ctx.locale` snapshot | `client.js`, `package.json` | Settings page or plugin-detail section disappears; server side unaffected |
-| Cap probe | host has **no dedicated** `maxActiveSubagents` / live-usage API: the `subagents` service exposes no getter; the limit is readable only from the generic settings forms (`ctx.get('settings').describe()` → `ns === 'subagent'` → `value.maxActiveSubagents`), while usage has no capacity-scoped readout (the pool's slots are private, and the generic `agents` list is only an approximation), so accounting stays event-based | see `DISPATCH-CAP.md` | Mirror value silently wrong after a host upgrade or a settings change |
 
 ## Host-upgrade regression checklist
 
@@ -38,7 +37,6 @@ that one surface and never blocks plugin load.
 2. Load the plugin: no `$DSH_HOME/dsh-leader/init-error.log`; exactly one leader section in a root prompt, none in a child prompt.
 3. `/leader status` works; `GET /dsh-leader/api/state` returns config and `activeCount`; unknown subpaths return 404 and non-loopback requests are refused.
 4. With `routeGate=enforce`, a dispatch without `[ROUTE]` returns `deny` and the tool stays visible; a malformed header reports field-level errors.
-5. With `dispatchCapMode=enforce`, a start at the configured cap is denied with reuse/close hints; `send_message` is never gated.
 6. Dispatch one subagent: the per-parent count increments once, a duplicated or replayed `subagent/end` does not double-count, and the count returns to zero.
 7. `tools/post-execute` on a successful `agent_teams_remove_member`: that member is archived, or `team-retire-unresolved` is recorded; the downstream result is unchanged.
 8. Team toggle off: the one-line notice appears and team-tool calls record `team-unavailable` but are never denied; a missing service falls back to the static line.
@@ -50,7 +48,6 @@ that one surface and never blocks plugin load.
 ## Known limits
 
 - The tool-name tables are ecosystem names, not a host-enumerated capability list; a rename changes classification silently (checklist item 11).
-- The dispatch cap's accounting stays event-based: no host API returns the pool's live slot usage, and the limit is read only from the generic settings form, with a mirrored default of `8` when that form is unreadable.
 - All gates are soft, call-level denials. The host owns the physical limit, and plugin exceptions fail open with a `degraded` audit event.
 
 ## Non-goals

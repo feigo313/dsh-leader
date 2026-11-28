@@ -1,3 +1,5 @@
+> **已作废 / OBSOLETE (2026-11-28):** This is a historical verification record describing the removed concurrency slider / soft cap / dispatch gate / default-model takeover. Do not implement from it. 本文为历史验证记录，描述的是被删除的并发滑杆 / 软限额 / 派活门禁 / 默认模型接管实现，勿据此实现。
+
 # VERIFY 0.3.0 — 未提交工作树独立复核
 
 日期：2026-11-28（Asia/Shanghai）。范围：只读复核 `G:/dsh-leader` 当前工作树；作者未改产品文件。

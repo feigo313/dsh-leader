@@ -1,3 +1,5 @@
+> **已作废 / OBSOLETE (2026-11-28):** Historical record describes removed default-model takeover / dispatch gates. Do not implement from it. 本文为历史记录，描述的是被删除的默认模型接管 / 派活门禁实现，勿据此实现。
+
 # 独立验收：dsh-leader 0.2.5（HEAD c1d9a73）
 
 - 验收人：verify-025（子代理，只读；唯一写入 = 本文件）。日期：2026-11-27。

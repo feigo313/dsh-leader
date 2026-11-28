@@ -4,7 +4,7 @@
 
 A plugin for DeepSeek Harness. It injects a leader contract into the root session's system prompt: the main agent plans, splits the work, dispatches subagents, and checks what comes back, while implementation work runs in those subagents. Subagents and nested sessions are not injected, so the contract never recurses.
 
-Outside the injection, the plugin provides two observability channels — event accounting and call-level dispatch auditing — plus a settings surface: a read-only status card with a manual refresh, a subagent-defaults card, a local HTTP API, and a runtime config layer. It has no runtime dependencies and uses only Node built-ins. It is ESM and requires Node.js 22 or newer.
+Outside the injection, the plugin provides two observability channels — event accounting and call-level dispatch auditing — plus a settings surface: a read-only status card with a manual refresh, a subagent-settings guide card, a local HTTP API, and a runtime config layer. It has no runtime dependencies and uses only Node built-ins. It is ESM and requires Node.js 22 or newer.
 
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
@@ -28,7 +28,7 @@ The contract text is external. `$DSH_HOME/dsh-leader/protocol.md` (user override
 | --- | --- | --- | --- |
 | 1 | `systemPrompt.section` injection | Puts the contract into the root session's system prompt; skips subagents and nested sessions | Does not touch tool permissions; does not append messages |
 | 2 | Event observation | Listens to `subagent/start` and `subagent/end` (0 tokens), runs a silence-alert timer, keeps the counters behind `/leader status` | Does not block; does not wait on subagents; does not decide for the user |
-| 3 | `tools/pre-execute` call-level audit / soft deny | Reads the `[ROUTE]` header from `exec.arguments.prompt`; `audit` records, `enforce` returns `deny` for a missing header, a slice conflict, or a start at the active cap | Does not remove the tool; does not rewrite arguments; is not a physical limit |
+| 3 | `tools/pre-execute` call-level audit / soft deny | Reads the `[ROUTE]` header from `exec.arguments.prompt`; `audit` records, `enforce` returns `deny` for a missing header or a slice conflict | Does not remove the tool; does not rewrite arguments; does not gate concurrency; is not a physical limit |
 
 Channel 3 is a call-level soft deny. The tool stays visible and the arguments pass through unchanged; `deny` rejects this one call only, and the model can try again. The plugin can verify that a declaration exists and does not conflict with another one; it cannot verify that a declaration is true (see Boundaries).
 
@@ -37,9 +37,7 @@ Channel 3 is a call-level soft deny. The tool stays visible and the arguments pa
 - **Injection.** Contract text is returned for the root session only. Sessions with `origin=subagent`, `delegationDepth>0`, or a `parentSession(Id)` get an empty string.
 - **Switch.** Follows the configured `enabled` by default. With a session id and writable session state, `/leader on|off` changes only that session; without one it falls back to a runtime global switch (not written to the cordis config, lost on restart) and reports `sessionScoped:false`.
 - **Dispatch gate.** Only the `prompt` argument of `subagent`, `subagent_fork`, and `subagent_omp` is parsed. `routeGate=audit` records a missing header and allows the call; `enforce` returns `deny` with a reason that points back to the dispatch contract; `off` does not parse.
-- **Dispatch cap.** Live direct subagents are counted per parent session — the same counter as `/leader status`. `concurrencyLimit` (default `null` = not set) is the plugin's soft cap: `null` means the plugin does not block and does not reuse existing subagents (every dispatch spawns a fresh agent), so the host's own `subagent.maxActiveSubagents` behavior applies; set it to N and the plugin blocks a new start once N live direct subagents are active. The effective value is `pluginLimit ?? hostLimit`: a set `concurrencyLimit` wins outright and is never lowered or capped by the host value. The host setting (re-read on every gate with a 5 s cache) and its fallback mirror `maxActiveSubagents` (default `8`) are reference-only display values and do not limit the plugin's cap. At the soft cap, `dispatchCapMode=enforce` (default) denies that one start with a reuse/close hint, `audit` records `dispatch-cap` and allows it. `send_message` reuse is never gated, and the gate is independent of `routeGate`.
 - **Model and effort check.** `routeModelCheck=off` skips it. `audit` records any difference between the `model=` / `effort=` declared in `[ROUTE]` and the actual dispatch arguments (`provider` / `model` / `reasoning_effort`) in the `dispatch` event, then allows the call; `enforce` returns `deny` on a mismatch. An undeclared field is not an error. `model` accepts `provider/model` or a bare model name; `effort` comparison ignores case.
-- **Subagent default model and effort.** When `dispatchModel` or `dispatchEffort` is set (either one is enough), one line is appended to the contract naming the default and requiring every `[ROUTE]` to declare it; `dispatchModelRequired` (`off` / `audit` / `enforce`, default `off`) decides whether a missing or contradicted declaration is ignored, recorded or denied. Only declarations are checked: arguments are not rewritten and no tool is removed. When the target model declares reasoning efforts (host `llm.resolveModelInfo()` → `reasoning.efforts`, surfaced per model as `efforts` / `declared` on `GET /models`), an effort outside that set is a mismatch under the same `routeModelCheck` (audited, or denied under `enforce`, with the allowed values in the reason). An unreadable declaration is treated as "no declaration" and never guessed.
 - **Slice registry.** A per-session scope table. An output path has one owner at a time, decided from declarations. Public files (README, package.json, index.js, lock files) are single-owner by default. Under `enforce`, a later conflicting call is rejected as a whole; calls that were already dispatched are not revoked.
 - **Lifecycle.** `subagent/end` records runId, child session id, parent session id, stopReason, and duration; `activeCount` is kept per parent session. Automatic archiving is on by default: a finished subagent is archived after `reuseWindowMinutes` (`archiveOnComplete=true`, timer `unref`ed). Automatic archives call `archiveSession(childId, {stopActivity:false})`, so the plugin never asks the host to stop activity; `/leader close <agent>` uses `stopActivity:true`, with separate messages for active and unknown sessions. Each automatic timer captures its run's generation and prunes only records of that generation, so an in-flight archive for a child id leaves a newer run's records and timer alone (`superseded`). Two more archiving points: `session/disposed` archives the tracked direct subagents of the closed session; with `teamArchiveOnRetire=true`, a successful `agent_teams_remove_member` archives that member's session when its id resolves from arguments, results, or the `team/member` map, and otherwise records `degraded` and skips.
 - **Silence alert timer (watchdog).** A self-maintained, `unref`ed timer, not an agent and not a group watchdog. When subagents are active and nothing happens for `watchdog.silentMinutes`, it records an event and increments a counter. It never blocks or adjudicates. No confirmed host API exists for injecting a reminder, so this build only records.
@@ -64,17 +62,17 @@ The same `pre-execute` hook watches for the main agent doing implementation work
 The settings page registers under the host's `settings.section`, titled "Leader Contract / Leader 合同", and holds two cards. The page follows the DSH GUI locale.
 
 - **Status card (read-only).** Reports what the plugin has taken over: contract injection (source, line count), self-execution gates (mutating calls, run-window calls), dispatch gates (route gate, model/effort check), and runtime counters (active subagents, audit events, version when the host exposes it). Its only control is a corner **Refresh** button: one more read-only `GET /state`, no polling, and a failed manual read keeps the previous numbers on screen.
-- **Subagent model card (settings page only; the plugin detail page stays status-only).** Two defaults, both empty = "Follow main model". Model options come from the official "Allow the agent to choose models for subagents" setting through `GET /models`; when that allow-list is empty, switched off, or unavailable, the model row is hidden and a line points at the official setting instead of rendering a dead control. Effort options follow the selected model's declared reasoning efforts (the `efforts` / `declared` fields of `GET /models`); the static fallback vocabulary is `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `none`, and an effort outside the model's declaration is rejected with the allowed list. Each choice writes one key — `dispatchModel` or `dispatchEffort` — through `PATCH /config`; deleting a key (back to the cordis/default value) uses `DELETE /config` with `{"keys":[…]}`.
+- **Subagent settings guide card (settings page only; the plugin detail page stays status-only).** One read-only card explains that subagent recursion depth, concurrency and allowed models are configured in DSH's official Subagent page, with an **Open plugin page** button that opens the Plugins panel. The plugin does not own a concurrency slider, a dispatch gate, or a default-model takeover; it only adds a parallel cost/quota reminder.
 
 Host routes, loopback only, method allowlist, request body up to 64 KB, JSON errors throughout:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/dsh-leader/api/state` | Effective state and counters, including the dispatch cap (`effectiveMaxActiveSubagents`, `capSource`, `hostMaxActiveSubagents`, `hostCapSource`, `concurrencyLimit`), `effortSource`, `globalOverride` and `auditCounts.auditWriteFailures` |
+| GET | `/dsh-leader/api/state` | Effective state and counters: `activeCount`, `effortSource`, `globalOverride` and `auditCounts.auditWriteFailures` |
 | GET | `/dsh-leader/api/models` | Official subagent allow-list (`models`, `source`, `enabled`, `selectionDisabled`, `defaultModel`, `note`, `degraded`). Each model carries `efforts` / `declared` (host-declared reasoning efforts; `[]` + `false` when the host declares none) and `effortSource` tells whether that came from the host (`host-llm`), could not be read (`unavailable`) or was not read yet (`pending`) |
-| PATCH | `/dsh-leader/api/config` | Partial config write; returns `{ok, config, errors}` and allows partial success. `dispatchEffort` must also be one of the target model's declared efforts when it declares any (the error carries `allowedEfforts`) |
-| DELETE | `/dsh-leader/api/config` | Delete config keys from the runtime layer: body `{"keys":["dispatchEffort"]}`. Whitelisted keys only; returns `{ok, config, errors, removed}`. Use this — not `PATCH null` — to return a key to the cordis/default value |
-| POST | `/dsh-leader/api/config/reset` | Same implementation as `DELETE /config` (compatibility alias used by the model card's preset buttons) |
+| PATCH | `/dsh-leader/api/config` | Partial config write; returns `{ok, config, errors}` and allows partial success |
+| DELETE | `/dsh-leader/api/config` | Delete config keys from the runtime layer: body `{"keys":[…]}`. Whitelisted keys only; returns `{ok, config, errors, removed}`. Use this — not `PATCH null` — to return a key to the cordis/default value |
+| POST | `/dsh-leader/api/config/reset` | Same implementation as `DELETE /config` |
 | GET | `/dsh-leader/api/protocol` | Contract text in effect and its source (`override` or `default`) |
 | PUT | `/dsh-leader/api/protocol` | Write the override file (a `.bak` is written first) |
 | DELETE | `/dsh-leader/api/protocol` | Delete the override file, back to the packaged text |
@@ -104,18 +102,10 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 | `order` | `8000` | Section order |
 | `routeGate` | `audit` | `off` / `audit` / `enforce`: checks that the prompt header exists and that slices do not conflict |
 | `routeModelCheck` | `audit` | `off` / `audit` / `enforce`: compares the `model=` / `effort=` declared in `[ROUTE]` with the actual dispatch arguments |
-| `dispatchModel` | `null` | Default subagent model (`provider/model` or bare model). `null` = follow the main model |
-| `dispatchEffort` | `null` | Default reasoning effort: `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `none`. `null` = follow the main model. When the target model declares its own efforts, the value must be one of them |
-| `dispatchModelRequired` | `off` | `off` / `audit` / `enforce`: what to do when `[ROUTE]` omits or contradicts those defaults; declarations only, arguments are never rewritten |
 | `selfExecCheck` | `enforce` | `off` / `audit` / `enforce`: the main agent's own mutating calls before it dispatches (second distinct path is denied under enforce) |
 | `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`: the main agent's run actions in a sliding window (`selfExecRunThreshold`-th call is denied); read-only tools are free |
 | `selfExecRunThreshold` | `3` | Positive integer: how many run actions inside the window trigger the run gate |
 | `selfExecRunWindowMinutes` | `10` | Positive number of minutes for the sliding run window |
-| `parallelFirst` | `false` | Normalized and exposed; the contract text is not interpolated from it, so nothing is wired to it yet |
-| `sliceGroupSize` | `5` | Capacity display bucket width (math only; no physical groups are created) |
-| `maxActiveSubagents` | `8` | Fallback cap, used only when the host's `subagent.maxActiveSubagents` setting cannot be read (it mirrors the host default). At the cap, `dispatchCapMode` decides whether a new start is refused before the host errors |
-| `concurrencyLimit` | `null` | Plugin-side soft cap on concurrently running agents, `1`–`4096`, `null` = not set (default, selected). No limit: the plugin won't block or reuse existing subagents — every dispatch spawns a fresh agent, so busy stretches pile up and lag. Set a cap so idle agents get reused. Effective value is `pluginLimit ?? hostLimit`: a set value is used as-is and is never lowered or capped by the host setting; the host value is reference-only |
-| `dispatchCapMode` | `enforce` | `audit` / `enforce`: `audit` records `dispatch-cap` and allows the start; `enforce` denies that new start |
 | `routeHeaderRequired` | `true` | The contract requires a `[ROUTE]` header on every dispatch; the gate always parses it, and this key does not change the decision |
 | `archiveOnComplete` | `true` | Archive a finished subagent after the reuse window with `stopActivity:false` (reversible) |
 | `reuseWindowMinutes` | `15` | Only applies when `archiveOnComplete=true` |
@@ -126,7 +116,7 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 
 Illegal values fall back to defaults in `normalizeConfig`; unknown keys are kept and do not raise errors.
 
-**Runtime config layer.** `$DSH_HOME/dsh-leader/config.json` takes precedence over the cordis config, which takes precedence over the factory defaults. It is read hot by mtime+size and written atomically (tmp + rename). The subagent model card writes this layer through `PATCH /config`; delete the file to fall back to the cordis config.
+**Runtime config layer.** `$DSH_HOME/dsh-leader/config.json` takes precedence over the cordis config, which takes precedence over the factory defaults. It is read hot by mtime+size and written atomically (tmp + rename). Delete the file to fall back to the cordis config.
 
 Note on precedence: `/leader on|off` without a session id writes a **runtime global override**, which also outranks `config.json`. `PATCH /config` with a boolean `enabled` afterwards clears that override and takes effect immediately (`globalOverride` in `GET /state` shows the diagnosis).
 
@@ -155,7 +145,7 @@ Both are cached by mtime+size. Edits apply on the next turn; no restart.
 
 ## Audit and state files
 
-- `$DSH_HOME/dsh-leader/audit.jsonl`: append-only JSONL, rotated by `auditLogMaxMB` (current plus two archives). Events: `dispatch`, `route-gate`, `slice-conflict`, `dispatch-cap`, `subagent-start`, `subagent-end`, `session-disposed`, `team-retire`, `archive`, `watchdog`, `degraded`, `self-execution`. Append failures are counted independently and exposed as `GET /state` → `auditCounts.auditWriteFailures`.
+- `$DSH_HOME/dsh-leader/audit.jsonl`: append-only JSONL, rotated by `auditLogMaxMB` (current plus two archives). Events: `dispatch`, `route-gate`, `slice-conflict`, `subagent-start`, `subagent-end`, `session-disposed`, `team-retire`, `archive`, `watchdog`, `degraded`, `self-execution`. Append failures are counted independently and exposed as `GET /state` → `auditCounts.auditWriteFailures`.
 - `$DSH_HOME/dsh-leader/session-state.json`: per-session switches (atomic writes).
 - `$DSH_HOME/dsh-leader/runs.json`: tracked-subagent ledger for the startup idle sweep; every tracked run with a session id is written (no fixed row cap).
 
@@ -164,7 +154,7 @@ Both are cached by mtime+size. Edits apply on the next turn; no restart.
 - It does not remove tools, rewrite arguments, or pretend to be a physical limit. `deny` is not a sandbox.
 - Conflicts are judged from declarations only: it does not read the disk and does not verify that a declaration is true.
 - Team-retire archiving is best effort: it archives only when a session id resolves from arguments, results, or the `team/member` map; otherwise it records `degraded` instead of guessing.
-- No model menu row (`conversation.input.model.options`): per-session switching is `/leader on|off` or `POST /dsh-leader/api/session`. The subagent allow-list is never duplicated — it is read from the official setting, and the plugin stores only its own two default values.
+- No model menu row (`conversation.input.model.options`): per-session switching is `/leader on|off` or `POST /dsh-leader/api/session`. Subagent depth, concurrency and allowed models are configured in DSH's official Subagent page; the plugin neither duplicates the allow-list nor takes over default models.
 
 ## What it does not do
 

@@ -1,3 +1,5 @@
+> **已作废 / OBSOLETE (2026-11-28):** This is a historical verification record describing the removed concurrency slider / soft cap / dispatch gate / default-model takeover. Do not implement from it. 本文为历史验证记录，描述的是被删除的并发滑杆 / 软限额 / 派活门禁 / 默认模型接管实现，勿据此实现。
+
 # VERIFY — W1（思考档位声明）/ W2（配置删键）/ W3（上限跟随）+ 插件并发限额
 
 日期：2026-11-28。范围：宿主侧（`index.js`、`lib/*`、`protocol.*.md`、`README*.md`、`docs/*`、`test/*`）。
