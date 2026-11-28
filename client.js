@@ -360,7 +360,7 @@ window.__ModuleLoader__.load({
       summary: { display: "flex", alignItems: "center", gap: 8, flexWrap: "nowrap", minWidth: 0, flex: "0 0 auto", fontSize: 13, lineHeight: 1.5 },
       dotOn: { width: 8, height: 8, borderRadius: 999, background: C.success, flex: "0 0 auto" },
       dotOff: { width: 8, height: 8, borderRadius: 999, background: C.faint, flex: "0 0 auto" },
-      tagOn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.success, background: "rgba(46,160,67,0.10)", color: C.success, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
+      tagOn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.border, background: C.layer1, color: C.text, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagOff: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.border, background: "transparent", color: C.faint, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagWarn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.danger, background: "rgba(192,57,43,0.08)", color: C.danger, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagInfo: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.accent, background: C.accentSoft, color: C.accent, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
@@ -404,9 +404,9 @@ window.__ModuleLoader__.load({
       switch: { position: "relative", display: "inline-flex", width: 40, height: 24, flex: "0 0 auto", boxSizing: "border-box" },
       switchInput: { position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, margin: 0, cursor: "pointer", zIndex: 1 },
       switchTrack: { position: "absolute", inset: 0, boxSizing: "border-box", borderRadius: 999, background: C.layer1, border: "1px solid " + C.border, pointerEvents: "none", transition: "background .15s, border-color .15s" },
-      switchTrackOn: { position: "absolute", inset: 0, boxSizing: "border-box", borderRadius: 999, background: C.success, border: "1px solid " + C.success, pointerEvents: "none", transition: "background .15s, border-color .15s" },
+      switchTrackOn: { position: "absolute", inset: 0, boxSizing: "border-box", borderRadius: 999, background: C.layer1, border: "1px solid " + C.border, pointerEvents: "none", transition: "background .15s, border-color .15s" },
       switchKnob: { position: "absolute", top: 2, left: 2, width: 18, height: 18, boxSizing: "border-box", borderRadius: 999, background: C.knob, border: "1px solid " + C.border, pointerEvents: "none", transition: "transform .15s, border-color .15s" },
-      switchKnobOn: { position: "absolute", top: 2, left: 2, width: 18, height: 18, boxSizing: "border-box", borderRadius: 999, background: C.knob, border: "1px solid " + C.success, pointerEvents: "none", transform: "translateX(16px)", transition: "transform .15s, border-color .15s" },
+      switchKnobOn: { position: "absolute", top: 2, left: 2, width: 18, height: 18, boxSizing: "border-box", borderRadius: 999, background: C.knob, border: "1px solid " + C.border, pointerEvents: "none", transform: "translateX(16px)", transition: "transform .15s, border-color .15s" },
       numInput: { width: 76, height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.text, fontFamily: "inherit", fontSize: 12.5, fontVariantNumeric: "tabular-nums", boxSizing: "border-box" },
       numInputDisabled: { width: 76, height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.faint, fontFamily: "inherit", fontSize: 12.5, fontVariantNumeric: "tabular-nums", boxSizing: "border-box", cursor: "not-allowed", opacity: 0.65 },
       unit: { fontSize: 12, color: C.faint },
@@ -804,57 +804,6 @@ window.__ModuleLoader__.load({
 
       const data = stateData
       const DASH = "—"
-      const amount = (value, unit) => {
-        if (typeof value !== "number" || !Number.isFinite(value)) return DASH
-        return unit ? value + " " + unit : String(value)
-      }
-      const choice = (value, key) => {
-        if (typeof value !== "string" || value.length === 0) return DASH
-        return t(key)
-      }
-
-      const status = data
-        ? h("div", { style: S.summary },
-          h("span", { style: data.enabled === true ? S.dotOn : S.dotOff, "aria-hidden": true }),
-          h(Tag, { tone: data.enabled === true ? "on" : "off" }, data.enabled === true ? t("summary.on") : t("summary.off")),
-          data.globalOverride === true ? h(Tag, { tone: "info" }, t("summary.runtimeOverride")) : null)
-        : h("p", { style: S.muted }, stateLoading ? t("section.loading") : "")
-
-      const refreshButton = h("button", {
-        type: "button",
-        "data-dsh-leader-refresh": "refresh",
-        disabled: busy,
-        "aria-busy": busy ? "true" : undefined,
-        style: busy ? S.refreshBusy : S.refresh,
-        onClick: onRefresh,
-      }, busy ? t("action.refreshing") : t("action.refresh"))
-
-      const statusList = data
-        ? h("div", { style: S.groupList, "data-dsh-leader-groups": "grid" },
-          h(StatGroup, { title: t("group.contract") },
-            h(Stat, { label: t("stat.source") }, choice(data.source, data.source === "override" ? "status.sourceOverride" : "status.sourceDefault")),
-            h(Stat, { label: t("stat.lines") }, amount(data.lines, t("unit.lines")))),
-          h(StatGroup, { title: t("group.selfExec") },
-            h(Stat, { label: t("stat.selfExecWrite") }, h(ModeTag, { mode: data.selfExecCheck, t: t })),
-            h(Stat, { label: t("stat.selfExecRead") }, h(ModeTag, { mode: data.selfExecReadRun, t: t }))),
-          h(StatGroup, { title: t("group.runtime") },
-            h(Stat, { label: t("stat.active") }, amount(data.activeCount, null)),
-            h(Stat, { label: t("stat.audit") }, amount(data.auditCounts && data.auditCounts.entries, t("unit.entries"))),
-            typeof data.version === "string" && data.version.length > 0
-              ? h(Stat, { label: t("stat.version") }, data.version)
-              : null))
-        : null
-
-      const stateAlert = stateError ? h("div", { role: "alert", style: S.error }, stateError) : null
-
-      const statusCard = h("div", { style: S.card, "data-dsh-leader-card": "card", "data-dsh-leader-status": "readonly" },
-        h("div", { style: S.headerBlock },
-          h("div", { style: S.titleRow }, h("h2", { style: S.title }, t("nav.label")), status, refreshButton),
-          h("p", { style: S.desc }, t("page.desc")),
-          stateAlert),
-        h("div", { style: S.headerRule, role: "separator", "data-dsh-leader-rule": "header" }),
-        statusList)
-
       /* ---------- Card 1: Subagent Model ---------- */
       const controlsBusy = saving !== null
       const hostModels = modelListOf(modelsInfo)
@@ -1171,9 +1120,20 @@ window.__ModuleLoader__.load({
         h("span", { style: S.readout, "data-dsh-leader-concurrency-readout": "readout" },
           fillAll(t("conc.readout"), [unset ? t("conc.unset") : (effectiveValue ?? shownValue), hostMax === null ? DASH : hostMax])))
 
+      const refreshButton = h("button", {
+        type: "button",
+        "data-dsh-leader-refresh": "refresh",
+        disabled: busy,
+        "aria-busy": busy ? "true" : undefined,
+        style: busy ? S.refreshBusy : S.refresh,
+        onClick: onRefresh,
+      }, busy ? t("action.refreshing") : t("action.refresh"))
+
       const concurrencyCard = h("div", { style: S.card, "data-dsh-leader-card": "concurrency" },
         h("div", { style: S.headerBlock },
-          h("h3", { style: S.cardTitle }, t("conc.title")),
+          h("div", { style: S.titleRow },
+            h("h3", { style: S.cardTitle }, t("conc.title")),
+            refreshButton),
           h("p", { style: S.cardDesc }, fillCopy(t("conc.desc"), CONCURRENCY_SLIDER_MAX)),
           concurrencyAlert),
         h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "concurrency" }),
@@ -1188,7 +1148,6 @@ window.__ModuleLoader__.load({
         "data-dsh-leader-page": "plugins-detail",
         "data-dsh-leader-settings": "settings",
       },
-      statusCard,
       concurrencyCard,
       modelCard,
       govCard,

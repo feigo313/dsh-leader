@@ -378,17 +378,13 @@ test("插件详情页：只注册 plugins.detail.section，状态卡 + 四张配
   assert.equal(page.props["data-dsh-leader-settings"], "settings", "scoped style hook sits on the page")
   assert.deepEqual(
     cardsOf(tree).map((card) => card.props["data-dsh-leader-card"]),
-    ["card", "concurrency", "model", "governance", "archive"],
+    ["concurrency", "model", "governance", "archive"],
   )
-  assert.equal(cardOf(tree, "card").props["data-dsh-leader-status"], "readonly")
-
-  const statusCard = cardOf(tree, "card")
-  assert.equal(findAll(statusCard, (node) => node.type === "select").length, 0, "status card is not writable")
-  assert.equal(findAll(statusCard, (node) => node.type === "input").length, 0, "status card has no input")
-  assert.equal(findAll(statusCard, (node) => node.type === "button").length, 1, "only the refresh button")
+  assert.equal(findAll(tree, (node) => node.props && node.props["data-dsh-leader-status"] === "readonly").length, 0, "readonly status card is gone")
+  assert.equal(findAll(tree, (node) => node.props && node.props["data-dsh-leader-groups"] === "grid").length, 0, "no status group DOM")
 
   const cards = cardsOf(tree)
-  assert.equal(cards.length, 5, "status + four control cards")
+  assert.equal(cards.length, 4, "four writable control cards, no readonly status card")
   assert.equal(textOf(cardOf(tree, "model")).includes("Subagent Model"), true)
   assert.equal(textOf(cardOf(tree, "governance")).includes("Governance Strength"), true)
   assert.equal(textOf(cardOf(tree, "archive")).includes("Archive"), true)
@@ -407,16 +403,16 @@ test("插件详情页：非 dsh-leader 主体不渲染任何内容", async (t) =
   assert.equal(tree, null)
 })
 
-test("状态卡：标题/说明/三组徽标仍在，刷新按钮在右上角", async (t) => {
+test("状态卡：只读信息区整块移除，刷新入口仍在并发卡标题行", async (t) => {
   const mounted = await mount(t)
-  const card = cardOf(mounted.tree, "card")
-  assert.equal(card.children.length, 3, "heading block, rule, grid")
-  assert.match(textOf(card), /Read-only status/)
-  const grid = oneAttr(card, "data-dsh-leader-groups", "grid")
-  assert.equal(grid.children.filter((node) => node.type === "div").length, 3)
-  const refresh = oneAttr(card, "data-dsh-leader-refresh", "refresh")
+  assert.equal(attrCount(mounted.tree, "data-dsh-leader-groups", "grid"), 0, "no status groups")
+  assert.equal(attrCount(mounted.tree, "data-dsh-leader-status", "readonly"), 0, "no status shell")
+  assert.doesNotMatch(textOf(mounted.tree), /Leader Contract|Read-only status|Contract injection/)
+  const refresh = oneAttr(mounted.tree, "data-dsh-leader-refresh", "refresh")
   assert.equal(refresh.type, "button")
   assert.equal(refresh.props.disabled, false)
+  const conc = cardOf(mounted.tree, "concurrency")
+  assert.equal(findAll(conc, (node) => node.props && node.props["data-dsh-leader-refresh"] === "refresh").length, 1, "refresh lives in the concurrency card")
 })
 
 /* —— 卡 1：子代理模型 —— */
@@ -928,7 +924,7 @@ test("刷新按钮：一次只读 GET，不写；失败时静默保留旧数据"
   const mounted = await mount(t)
   assert.equal(mounted.server.stateCalls().length, 1, "mount reads /state once")
   assert.equal(mounted.server.modelCalls().length, 1, "mount reads /models once")
-  const refresh = oneAttr(cardOf(mounted.tree, "card"), "data-dsh-leader-refresh", "refresh")
+  const refresh = oneAttr(mounted.tree, "data-dsh-leader-refresh", "refresh")
 
   mounted.server.enqueueState(Object.assign({}, STATE, { routeGate: "enforce" }))
   await refresh.props.onClick()
@@ -939,11 +935,11 @@ test("刷新按钮：一次只读 GET，不写；失败时静默保留旧数据"
   assert.equal(tagTextOf(gateOf(cardOf(tree, "governance"), "routeGate")), "enforce")
 
   mounted.server.enqueueState(new Error("offline"))
-  await oneAttr(cardOf(tree, "card"), "data-dsh-leader-refresh", "refresh").props.onClick()
+  await oneAttr(tree, "data-dsh-leader-refresh", "refresh").props.onClick()
   await flush()
   tree = await mounted.render()
   assert.equal(findAll(tree, (node) => node.props.role === "alert").length, 0, "a silent refresh failure does not take over the error row")
-  assert.match(textOf(cardOf(tree, "card")), /Active/, "old data stays on screen")
+  assert.match(textOf(cardOf(tree, "governance")), /audit/, "old data stays on screen")
 })
 
 test("样式：注入一份 scoped sheet，只用 [data-dsh-leader-settings]，无 :root", async (t) => {
@@ -990,15 +986,10 @@ test("中文 locale：三卡标题、档位、归档与跟随文案全部中文"
   assert.doesNotMatch(textOf(conc), /No limit: the plugin won't block/, "no English mixed in Chinese locale")
 })
 
-test("状态卡：派门禁令徽标组已移除，三列保留，治理强度卡仍展示五键", async (t) => {
+test("状态卡信息区已整块移除，治理强度卡仍展示五键映射", async (t) => {
   const mounted = await mount(t)
-  const grid = oneAttr(mounted.tree, "data-dsh-leader-groups", "grid")
-  assert.equal(findAll(grid, (node) => node.props && node.props["data-dsh-leader-gate"]).length, 0, "no duplicate gate badges in status card")
-  const statusText = textOf(cardOf(mounted.tree, "card"))
-  assert.doesNotMatch(statusText, /Dispatch gate|派活门禁/)
-  assert.match(statusText, /Contract injection|合同注入/)
-  assert.match(statusText, /Self-execution gate|自我执行门禁/)
-  assert.match(statusText, /Runtime|运行/)
+  assert.equal(attrCount(mounted.tree, "data-dsh-leader-groups", "grid"), 0)
+  assert.doesNotMatch(textOf(mounted.tree), /Contract injection|合同注入|Self-execution gate|自我执行门禁|Runtime|运行/)
   const gov = cardOf(mounted.tree, "governance")
   assert.equal(findAll(gov, (node) => node.props && node.props["data-dsh-leader-gate"]).length, 5)
 })
@@ -1025,14 +1016,14 @@ test("并发卡：读数在滑杆下方一行，helper 分两级但文案逐字�
 test("模型列表：刷新会重拉 /models，反映宿主官方允许列表的当前值", async (t) => {
   const mounted = await mount(t)
   assert.equal(mounted.server.modelCalls().length, 1)
-  const refresh = oneAttr(cardOf(mounted.tree, "card"), "data-dsh-leader-refresh", "refresh")
+  const refresh = oneAttr(mounted.tree, "data-dsh-leader-refresh", "refresh")
   await refresh.props.onClick()
   await flush()
   assert.equal(mounted.server.modelCalls().length, 2, "refresh re-reads /models from dsh-leader API")
   assert.equal(optionValuesOf(modelsSelectOf(cardOf(await mounted.render(), "model"))).length, 4)
 })
 
-test("归档开关：开态拨杆与标签同用成功色 token，不出现蓝拨杆配绿标签", async (t) => {
+test("归档开关：开态为中性深色，不含绿色 token，靠旋钮位置区分", async (t) => {
   const mounted = await mount(t)
   const card = cardOf(mounted.tree, "archive")
   const track = oneAttr(card, "data-dsh-leader-switch-track", "track")
@@ -1040,9 +1031,19 @@ test("归档开关：开态拨杆与标签同用成功色 token，不出现蓝�
     node.type === "span" && node.props.style && node.props.style.transform === "translateX(16px)"
   ))[0]
   const tag = findAll(card, (node) => node.type === "span" && node.props.style && node.props.style.height === 20)[0]
-  assert.equal(track.props.style.background, tag.props.style.color, "track and on-tag share the same success token")
-  assert.equal(knob.props.style.border, "1px solid " + tag.props.style.color, "knob border shares the same token")
-  assert.notEqual(track.props.style.background, "#2F62F0", "no blue track")
+  const neutralBorder = "var(--dsw-alias-border-l2, rgba(127,127,127,0.35))"
+  const neutralLayer = "var(--dsw-alias-bg-layer-1, rgba(127,127,127,0.12))"
+  const neutralText = "var(--dsw-alias-label-primary, inherit)"
+  assert.equal(track.props.style.background, neutralLayer, "on track uses neutral layer, no green")
+  assert.equal(track.props.style.border, "1px solid " + neutralBorder)
+  assert.equal(knob.props.style.border, "1px solid " + neutralBorder, "knob border matches neutral token")
+  assert.equal(knob.props.style.transform, "translateX(16px)", "on state distinguished by knob position")
+  assert.equal(tag.props.style.color, neutralText, "on-tag text neutral, no green")
+  assert.equal(tag.props.style.background, neutralLayer, "on-tag background neutral, no green")
+  assert.equal(tag.props.style.border, "1px solid " + neutralBorder)
+  for (const value of Object.values(track.props.style).concat(Object.values(knob.props.style), Object.values(tag.props.style))) {
+    assert.doesNotMatch(String(value), /success|2EA043|46,160,67|green/i, "no green token in on-state")
+  }
 })
 
 test("卡1：src=host-service 标注为 DSH 官方允许列表，并说明不随主模型联动", async (t) => {
