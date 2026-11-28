@@ -407,13 +407,13 @@ test("插件详情页：非 dsh-leader 主体不渲染任何内容", async (t) =
   assert.equal(tree, null)
 })
 
-test("状态卡：标题/说明/徽标/四组仍在，刷新按钮在右上角", async (t) => {
+test("状态卡：标题/说明/三组徽标仍在，刷新按钮在右上角", async (t) => {
   const mounted = await mount(t)
   const card = cardOf(mounted.tree, "card")
   assert.equal(card.children.length, 3, "heading block, rule, grid")
   assert.match(textOf(card), /Read-only status/)
   const grid = oneAttr(card, "data-dsh-leader-groups", "grid")
-  assert.equal(grid.children.filter((node) => node.type === "div").length, 4)
+  assert.equal(grid.children.filter((node) => node.type === "div").length, 3)
   const refresh = oneAttr(card, "data-dsh-leader-refresh", "refresh")
   assert.equal(refresh.type, "button")
   assert.equal(refresh.props.disabled, false)
@@ -988,4 +988,67 @@ test("中文 locale：三卡标题、档位、归档与跟随文案全部中文"
   assert.match(textOf(conc), /不设上限＝插件不拦截，但也不会复用已有子代理/, "Boss final Chinese helper copy")
   assert.match(textOf(conc), /建议设一个上限，让闲置 agent 被复用/, "Boss final Chinese helper copy")
   assert.doesNotMatch(textOf(conc), /No limit: the plugin won't block/, "no English mixed in Chinese locale")
+})
+
+test("状态卡：派门禁令徽标组已移除，三列保留，治理强度卡仍展示五键", async (t) => {
+  const mounted = await mount(t)
+  const grid = oneAttr(mounted.tree, "data-dsh-leader-groups", "grid")
+  assert.equal(findAll(grid, (node) => node.props && node.props["data-dsh-leader-gate"]).length, 0, "no duplicate gate badges in status card")
+  const statusText = textOf(cardOf(mounted.tree, "card"))
+  assert.doesNotMatch(statusText, /Dispatch gate|派活门禁/)
+  assert.match(statusText, /Contract injection|合同注入/)
+  assert.match(statusText, /Self-execution gate|自我执行门禁/)
+  assert.match(statusText, /Runtime|运行/)
+  const gov = cardOf(mounted.tree, "governance")
+  assert.equal(findAll(gov, (node) => node.props && node.props["data-dsh-leader-gate"]).length, 5)
+})
+
+test("并发卡：读数在滑杆下方一行，helper 分两级但文案逐字保留", async (t) => {
+  const mounted = await mount(t)
+  const card = cardOf(mounted.tree, "concurrency")
+  const order = findAll(card, (node) => node.props && (
+    node.props["data-dsh-leader-row"] === "concurrency"
+    || node.props["data-dsh-leader-concurrency-readout"] === "readout"
+    || node.props["data-dsh-leader-concurrency-note"] === "helper"
+    || node.props["data-dsh-leader-concurrency-note"] === "scale"
+  )).map((node) => node.props["data-dsh-leader-row"] || node.props["data-dsh-leader-concurrency-readout"] || node.props["data-dsh-leader-concurrency-note"])
+  assert.deepEqual(order, ["concurrency", "readout", "helper", "scale"])
+  const helper = oneAttr(card, "data-dsh-leader-concurrency-note", "helper")
+  assert.equal(textOf(helper), "No limit: the plugin won't block or reuse existing subagents — every dispatch spawns a fresh agent, so busy stretches pile up and lag. Set a cap so idle agents get reused.")
+  assert.equal(textOf(oneAttr(card, "data-dsh-leader-concurrency-note", "scale")), "The 1..32 scale is just a convenient range; if the host cap is lower, the host blocks first.")
+
+  const zh = await mount(t, { locale: "zh-CN" })
+  const zhCard = cardOf(zh.tree, "concurrency")
+  assert.equal(textOf(oneAttr(zhCard, "data-dsh-leader-concurrency-note", "helper")), "不设上限＝插件不拦截，但也不会复用已有子代理；每次派活都新拉一个 agent，任务一多就容易无限堆积、造成卡顿。建议设一个上限，让闲置 agent 被复用。")
+})
+
+test("模型列表：刷新会重拉 /models，反映宿主官方允许列表的当前值", async (t) => {
+  const mounted = await mount(t)
+  assert.equal(mounted.server.modelCalls().length, 1)
+  const refresh = oneAttr(cardOf(mounted.tree, "card"), "data-dsh-leader-refresh", "refresh")
+  await refresh.props.onClick()
+  await flush()
+  assert.equal(mounted.server.modelCalls().length, 2, "refresh re-reads /models from dsh-leader API")
+  assert.equal(optionValuesOf(modelsSelectOf(cardOf(await mounted.render(), "model"))).length, 4)
+})
+
+test("归档开关：开态拨杆与标签同用成功色 token，不出现蓝拨杆配绿标签", async (t) => {
+  const mounted = await mount(t)
+  const card = cardOf(mounted.tree, "archive")
+  const track = oneAttr(card, "data-dsh-leader-switch-track", "track")
+  const knob = findAll(oneAttr(card, "data-dsh-leader-archive", "switch"), (node) => (
+    node.type === "span" && node.props.style && node.props.style.transform === "translateX(16px)"
+  ))[0]
+  const tag = findAll(card, (node) => node.type === "span" && node.props.style && node.props.style.height === 20)[0]
+  assert.equal(track.props.style.background, tag.props.style.color, "track and on-tag share the same success token")
+  assert.equal(knob.props.style.border, "1px solid " + tag.props.style.color, "knob border shares the same token")
+  assert.notEqual(track.props.style.background, "#2F62F0", "no blue track")
+})
+
+test("卡1：src=host-service 标注为 DSH 官方允许列表，并说明不随主模型联动", async (t) => {
+  const mounted = await mount(t)
+  const modelCard = cardOf(mounted.tree, "model")
+  const note = oneAttr(modelCard, "data-dsh-leader-model-note", "source")
+  assert.match(textOf(note), /Source: DSH official allow-list/)
+  assert.match(textOf(modelCard), /The list follows the official allow-list, not the leader model/)
 })

@@ -128,9 +128,11 @@ window.__ModuleLoader__.load({
         "宿主没有可用子代理模型：请到官方设置「允许 Agent 为子智能体选择模型」里添加。",
         "No subagent models are available: add them in the official setting “Allow the agent to choose models for subagents”."),
       "models.other": m("其它", "Other"),
+      "model.sourceHost": m("来源：DSH 官方允许列表（GET /models）", "Source: DSH official allow-list (GET /models)"),
+      "model.sourceFallback": m("来源：本地兜底模型列表（官方设置未就绪）", "Source: local fallback list (official setting unavailable)"),
       "model.note": m(
-        "选项（以及宿主提供时的成本倍率）同源自宿主模型列表；allow-list（“允许 Agent 为子智能体选择模型”）为空或关闭时此行隐藏，不渲染死控件。思考等级按所选模型自己的声明渲染，未声明则隐藏等级行，不写死枚举。每次选择只写一个键（dispatchModel / dispatchEffort），走 PATCH /config。",
-        "Options — and cost multipliers when the host supplies them — mirror the host model list; when the allow-list (“Allow the agent to choose models for subagents”) is empty or off, this row hides instead of rendering a dead control. Effort levels render from the selected model's own declaration — models without one hide the effort row; nothing is hard-coded. Each choice writes exactly one key (dispatchModel / dispatchEffort) via PATCH /config."),
+        "选项（以及宿主提供时的成本倍率）来自 DSH 官方设置「允许 Agent 为子智能体选择模型」的允许列表，经 GET /models 读取；该列表不随主模型切换联动，切换后请点状态卡「刷新」重新拉取。allow-list 为空或关闭时此行隐藏，不渲染死控件。思考等级按所选模型自己的声明渲染，未声明则隐藏等级行，不写死枚举。每次选择只写一个键（dispatchModel / dispatchEffort），走 PATCH /config。",
+        "Options — and cost multipliers when the host supplies them — come from DSH's official allow-list (“Allow the agent to choose models for subagents”), read via GET /models. The list follows the official allow-list, not the leader model; click Refresh in the status card after switching leader models to re-read it. When the allow-list is empty or off, this row hides instead of rendering a dead control. Effort levels render from the selected model's own declaration — models without one hide the effort row; nothing is hard-coded. Each choice writes exactly one key (dispatchModel / dispatchEffort) via PATCH /config."),
 
       /* Card 3 — Governance Strength. */
       "gov.title": m("治理强度", "Governance Strength"),
@@ -402,9 +404,9 @@ window.__ModuleLoader__.load({
       switch: { position: "relative", display: "inline-flex", width: 40, height: 24, flex: "0 0 auto", boxSizing: "border-box" },
       switchInput: { position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, margin: 0, cursor: "pointer", zIndex: 1 },
       switchTrack: { position: "absolute", inset: 0, boxSizing: "border-box", borderRadius: 999, background: C.layer1, border: "1px solid " + C.border, pointerEvents: "none", transition: "background .15s, border-color .15s" },
-      switchTrackOn: { position: "absolute", inset: 0, boxSizing: "border-box", borderRadius: 999, background: C.accent, border: "1px solid " + C.accent, pointerEvents: "none", transition: "background .15s, border-color .15s" },
+      switchTrackOn: { position: "absolute", inset: 0, boxSizing: "border-box", borderRadius: 999, background: C.success, border: "1px solid " + C.success, pointerEvents: "none", transition: "background .15s, border-color .15s" },
       switchKnob: { position: "absolute", top: 2, left: 2, width: 18, height: 18, boxSizing: "border-box", borderRadius: 999, background: C.knob, border: "1px solid " + C.border, pointerEvents: "none", transition: "transform .15s, border-color .15s" },
-      switchKnobOn: { position: "absolute", top: 2, left: 2, width: 18, height: 18, boxSizing: "border-box", borderRadius: 999, background: C.knob, border: "1px solid " + C.accent, pointerEvents: "none", transform: "translateX(16px)", transition: "transform .15s, border-color .15s" },
+      switchKnobOn: { position: "absolute", top: 2, left: 2, width: 18, height: 18, boxSizing: "border-box", borderRadius: 999, background: C.knob, border: "1px solid " + C.success, pointerEvents: "none", transform: "translateX(16px)", transition: "transform .15s, border-color .15s" },
       numInput: { width: 76, height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.text, fontFamily: "inherit", fontSize: 12.5, fontVariantNumeric: "tabular-nums", boxSizing: "border-box" },
       numInputDisabled: { width: 76, height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.faint, fontFamily: "inherit", fontSize: 12.5, fontVariantNumeric: "tabular-nums", boxSizing: "border-box", cursor: "not-allowed", opacity: 0.65 },
       unit: { fontSize: 12, color: C.faint },
@@ -417,6 +419,8 @@ window.__ModuleLoader__.load({
       secondaryBusy: Object.assign({}, REFRESH_BASE, { marginLeft: 0, minWidth: 0, padding: "0 10px", color: C.faint, cursor: "default", opacity: 0.65 }),
     }
     S.cardAlert = Object.assign({}, S.error, { margin: "8px 0 0" })
+    /* Concurrency helper: reads as a second tier below the slider + readout. */
+    S.helperLead = Object.assign({}, S.note, { margin: "10px 0 0", paddingTop: "8px", borderTop: "1px solid " + C.border })
 
     const messageOf = (error, t) => (error instanceof Error && error.message ? error.message : t("err.unknown"))
 
@@ -564,7 +568,9 @@ window.__ModuleLoader__.load({
       const onRefresh = useCallback(() => {
         if (busy) return
         loadState(true, true)
-      }, [busy, loadState])
+        /* Re-read /models as well: the host's official allow-list can change. */
+        loadModels()
+      }, [busy, loadState, loadModels])
 
       useEffect(() => {
         loadState(false)
@@ -831,9 +837,6 @@ window.__ModuleLoader__.load({
           h(StatGroup, { title: t("group.selfExec") },
             h(Stat, { label: t("stat.selfExecWrite") }, h(ModeTag, { mode: data.selfExecCheck, t: t })),
             h(Stat, { label: t("stat.selfExecRead") }, h(ModeTag, { mode: data.selfExecReadRun, t: t }))),
-          h(StatGroup, { title: t("group.dispatch") },
-            h(Stat, { label: t("stat.routeGate") }, h(ModeTag, { mode: data.routeGate, t: t })),
-            h(Stat, { label: t("stat.modelCheck") }, h(ModeTag, { mode: data.routeModelCheck, t: t }))),
           h(StatGroup, { title: t("group.runtime") },
             h(Stat, { label: t("stat.active") }, amount(data.activeCount, null)),
             h(Stat, { label: t("stat.audit") }, amount(data.auditCounts && data.auditCounts.entries, t("unit.entries"))),
@@ -967,7 +970,13 @@ window.__ModuleLoader__.load({
           modelRow,
           effortRow,
           effortNote,
-          h("p", { style: S.noteSpaced }, t("model.note"))))
+          h("p", { style: S.noteSpaced }, t("model.note")),
+          hostModels.length > 0
+            ? h("p", { style: S.note, "data-dsh-leader-model-note": "source" },
+              modelsInfo && modelsInfo.source === "host-service"
+                ? t("model.sourceHost")
+                : t("model.sourceFallback"))
+            : null))
 
       /* ---------- Card 2: Governance Strength ---------- */
       let currentTier = null
@@ -1169,10 +1178,10 @@ window.__ModuleLoader__.load({
           concurrencyAlert),
         h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "concurrency" }),
         h("div", { style: S.cardBody, "aria-busy": controlsBusy ? "true" : undefined },
-          concurrencyMeta,
           concurrencyControl,
-          h("p", { style: S.noteSpaced }, t("conc.note")),
-          h("p", { style: S.note }, fillCopy(t("conc.scaleNote"), CONCURRENCY_SLIDER_MAX))))
+          concurrencyMeta,
+          h("p", { style: S.helperLead, "data-dsh-leader-concurrency-note": "helper" }, t("conc.note")),
+          h("p", { style: S.note, "data-dsh-leader-concurrency-note": "scale" }, fillCopy(t("conc.scaleNote"), CONCURRENCY_SLIDER_MAX))))
 
       return h("section", {
         style: S.page,
