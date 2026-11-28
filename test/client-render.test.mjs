@@ -408,11 +408,9 @@ test("状态卡：只读信息区整块移除，刷新入口仍在并发卡标�
   assert.equal(attrCount(mounted.tree, "data-dsh-leader-groups", "grid"), 0, "no status groups")
   assert.equal(attrCount(mounted.tree, "data-dsh-leader-status", "readonly"), 0, "no status shell")
   assert.doesNotMatch(textOf(mounted.tree), /Leader Contract|Read-only status|Contract injection/)
-  const refresh = oneAttr(mounted.tree, "data-dsh-leader-refresh", "refresh")
-  assert.equal(refresh.type, "button")
-  assert.equal(refresh.props.disabled, false)
+  assert.equal(attrCount(mounted.tree, "data-dsh-leader-refresh", "refresh"), 0, "refresh button is gone")
   const conc = cardOf(mounted.tree, "concurrency")
-  assert.equal(findAll(conc, (node) => node.props && node.props["data-dsh-leader-refresh"] === "refresh").length, 1, "refresh lives in the concurrency card")
+  assert.equal(findAll(conc, (node) => node.props && node.props["data-dsh-leader-concurrency"] === "unset").length, 1, "'Not set' lives in the concurrency title row")
 })
 
 /* —— 卡 1：子代理模型 —— */
@@ -813,21 +811,24 @@ test("卡3：回车提交窗口，两个键各写各的", async (t) => {
 
 /* —— 卡 4：并发 —— */
 
-test("卡1：默认不设置（null）选中，滑杆 1..32 刻度，宿主上限仅供参考", async (t) => {
+test("卡1：默认不设置（null）选中，滑杆 8/16/24/32 四档，宿主上限仅供参考", async (t) => {
   const mounted = await mount(t, { state: HOST_STATE })
   const card = cardOf(mounted.tree, "concurrency")
   assert.match(textOf(card), /You decide how many/)
   const range = oneAttr(card, "data-dsh-leader-concurrency", "range")
   assert.equal(range.type, "input")
   assert.equal(range.props.type, "range")
-  assert.equal(range.props.min, 1)
-  assert.equal(range.props.max, 32, "scale is 1..32, not the host cap")
-  assert.equal(range.props.step, 1)
-  assert.equal(range.props.value, "1", "slider sits at minimum while 'Not set' is selected")
+  assert.equal(range.props.min, 8)
+  assert.equal(range.props.max, 32, "four stops, not the host cap")
+  assert.equal(range.props.step, 8, "8/16/24/32")
+  assert.equal(range.props.value, "8", "slider sits at minimum stop while 'Not set' is selected")
   assert.equal(range.props.disabled, false, "slider is the way to choose a cap")
   assert.equal(textOf(oneAttr(card, "data-dsh-leader-concurrency-value", "value")), "Not set")
   assert.match(textOf(oneAttr(card, "data-dsh-leader-concurrency-readout", "readout")), /Plugin soft limit Not set; host cap 8/)
-  assert.equal(oneAttr(card, "data-dsh-leader-concurrency", "unset").props.disabled, true, "already unset")
+  const unset = oneAttr(card, "data-dsh-leader-concurrency", "unset")
+  assert.equal(unset.props.disabled, true, "already unset")
+  const titleAncestor = findAll(card, (node) => node.props && node.props.style && node.props.style.flexWrap === "wrap" && findAll(node, (n) => n === unset).length)[0]
+  assert.ok(titleAncestor, "'Not set' button sits in the title S.titleRow")
   // Boss 定稿文案：中文/英文按 locale 单选，声明不设上限的后果与设上限的好处。
   const helper = findAll(card, (node) => node.props && node.props["data-dsh-leader-note"] !== undefined)
   assert.ok(textOf(card).includes("No limit: the plugin won't block or reuse existing subagents"), "final helper copy present")
@@ -840,8 +841,8 @@ test("卡1：/state 的 concurrencyLimit 作为滑杆初值，25 等超过 8 不
     state: Object.assign({}, HOST_STATE, { concurrencyLimit: 25, effectiveMaxActiveSubagents: 25 }),
   })
   const card = cardOf(mounted.tree, "concurrency")
-  assert.equal(oneAttr(card, "data-dsh-leader-concurrency", "range").props.value, "25")
-  assert.match(textOf(oneAttr(card, "data-dsh-leader-concurrency-readout", "readout")), /Plugin soft limit 25; host cap 8/)
+  assert.equal(oneAttr(card, "data-dsh-leader-concurrency", "range").props.value, "24", "25 snaps nearest tick for the thumb")
+  assert.match(textOf(oneAttr(card, "data-dsh-leader-concurrency-readout", "readout")), /Plugin soft limit 25; host cap 8/, "readout shows the real config value")
   assert.equal(oneAttr(card, "data-dsh-leader-concurrency", "unset").props.disabled, false)
 })
 
@@ -851,18 +852,18 @@ test("卡1：拖动不写，松手 PATCH concurrencyLimit；不设置写 null", 
 
   // 从「不设置」点击范围滑杆：先选值，再松手写入。
   oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "range")
-    .props.onChange({ target: { value: "3" } })
+    .props.onChange({ target: { value: "16" } })
   tree = await mounted.render()
   assert.equal(mounted.server.configCalls().length, 0, "dragging alone writes nothing")
-  assert.equal(textOf(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency-value", "value")), "3")
+  assert.equal(textOf(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency-value", "value")), "16")
 
-  mounted.server.enqueueConfig({ ok: true, config: { concurrencyLimit: 3 }, errors: [] })
+  mounted.server.enqueueConfig({ ok: true, config: { concurrencyLimit: 16 }, errors: [] })
   oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "range").props.onPointerUp()
   await flush()
   tree = await mounted.render()
   assert.equal(mounted.server.configCalls().length, 1)
-  assert.deepEqual(JSON.parse(mounted.server.configCalls()[0].init.body), { concurrencyLimit: 3 })
-  assert.match(textOf(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency-readout", "readout")), /Plugin soft limit 3; host cap 8/)
+  assert.deepEqual(JSON.parse(mounted.server.configCalls()[0].init.body), { concurrencyLimit: 16 })
+  assert.match(textOf(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency-readout", "readout")), /Plugin soft limit 16; host cap 8/)
   assert.equal(oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "unset").props.disabled, false)
 
   mounted.server.enqueueConfig({ ok: true, config: { concurrencyLimit: null }, errors: [] })
@@ -881,7 +882,7 @@ test("卡1：输入最多到 32 刻度；宿主上限缺失仍显示滑杆（不
     .props.onChange({ target: { value: "99" } })
   tree = await mounted.render()
   const range = oneAttr(cardOf(tree, "concurrency"), "data-dsh-leader-concurrency", "range")
-  assert.equal(range.props.value, "32", "clamped to visible scale 32")
+  assert.equal(range.props.value, "32", "clamped to top stop 32")
   assert.equal(range.props.max, 32)
 
   const noHost = await mount(t)
@@ -920,26 +921,13 @@ test("治理写失败：只出错误行，徽标不回退", async (t) => {
   assert.equal(radioOf(tierLabelOf(card, "standard")).props.checked, true)
 })
 
-test("刷新按钮：一次只读 GET，不写；失败时静默保留旧数据", async (t) => {
+test("刷新按钮已移除：挂载只读 /state 一次、/models 一次，无手动刷新入口", async (t) => {
   const mounted = await mount(t)
   assert.equal(mounted.server.stateCalls().length, 1, "mount reads /state once")
   assert.equal(mounted.server.modelCalls().length, 1, "mount reads /models once")
-  const refresh = oneAttr(mounted.tree, "data-dsh-leader-refresh", "refresh")
-
-  mounted.server.enqueueState(Object.assign({}, STATE, { routeGate: "enforce" }))
-  await refresh.props.onClick()
-  await flush()
-  let tree = await mounted.render()
-  assert.equal(mounted.server.stateCalls().length, 2)
-  assert.equal(mounted.server.configCalls().length, 0, "refresh never writes")
-  assert.equal(tagTextOf(gateOf(cardOf(tree, "governance"), "routeGate")), "enforce")
-
-  mounted.server.enqueueState(new Error("offline"))
-  await oneAttr(tree, "data-dsh-leader-refresh", "refresh").props.onClick()
-  await flush()
-  tree = await mounted.render()
-  assert.equal(findAll(tree, (node) => node.props.role === "alert").length, 0, "a silent refresh failure does not take over the error row")
-  assert.match(textOf(cardOf(tree, "governance")), /audit/, "old data stays on screen")
+  assert.equal(attrCount(mounted.tree, "data-dsh-leader-refresh", "refresh"), 0)
+  assert.equal(mounted.server.configCalls().length, 0, "mount never writes")
+  assert.equal(tagTextOf(gateOf(cardOf(mounted.tree, "governance"), "routeGate")), "audit")
 })
 
 test("样式：注入一份 scoped sheet，只用 [data-dsh-leader-settings]，无 :root", async (t) => {
@@ -1006,21 +994,18 @@ test("并发卡：读数在滑杆下方一行，helper 分两级但文案逐字�
   assert.deepEqual(order, ["concurrency", "readout", "helper", "scale"])
   const helper = oneAttr(card, "data-dsh-leader-concurrency-note", "helper")
   assert.equal(textOf(helper), "No limit: the plugin won't block or reuse existing subagents — every dispatch spawns a fresh agent, so busy stretches pile up and lag. Set a cap so idle agents get reused.")
-  assert.equal(textOf(oneAttr(card, "data-dsh-leader-concurrency-note", "scale")), "The 1..32 scale is just a convenient range; if the host cap is lower, the host blocks first.")
+  assert.equal(textOf(oneAttr(card, "data-dsh-leader-concurrency-note", "scale")), "The 8/16/24/32 four-stop scale is just a convenient range; if you set 32 and the host cap is lower, the host blocks first.")
 
   const zh = await mount(t, { locale: "zh-CN" })
   const zhCard = cardOf(zh.tree, "concurrency")
   assert.equal(textOf(oneAttr(zhCard, "data-dsh-leader-concurrency-note", "helper")), "不设上限＝插件不拦截，但也不会复用已有子代理；每次派活都新拉一个 agent，任务一多就容易无限堆积、造成卡顿。建议设一个上限，让闲置 agent 被复用。")
 })
 
-test("模型列表：刷新会重拉 /models，反映宿主官方允许列表的当前值", async (t) => {
+test("模型列表：挂载即读取 DSH 官方允许列表，不依赖手动刷新", async (t) => {
   const mounted = await mount(t)
-  assert.equal(mounted.server.modelCalls().length, 1)
-  const refresh = oneAttr(mounted.tree, "data-dsh-leader-refresh", "refresh")
-  await refresh.props.onClick()
-  await flush()
-  assert.equal(mounted.server.modelCalls().length, 2, "refresh re-reads /models from dsh-leader API")
-  assert.equal(optionValuesOf(modelsSelectOf(cardOf(await mounted.render(), "model"))).length, 4)
+  assert.equal(mounted.server.modelCalls().length, 1, "mount reads /models")
+  assert.equal(attrCount(mounted.tree, "data-dsh-leader-refresh", "refresh"), 0)
+  assert.equal(optionValuesOf(modelsSelectOf(cardOf(mounted.tree, "model"))).length, 4)
 })
 
 test("归档开关：开态为中性深色，不含绿色 token，靠旋钮位置区分", async (t) => {

@@ -2,8 +2,8 @@
  * dsh-leader — Client half.
  *
  * One surface: the plugin detail section (plugins.detail.section). It holds
- * the read-only status card with its single manual refresh, then the agent
- * count slider, Subagent Model, Governance Strength and Archive.
+ * four writable cards: the agent count slider, Subagent Model, Governance
+ * Strength and Archive. Reads happen once on mount; there is no manual refresh.
  *
  * Every write goes through the host HTTP API under /dsh-leader/api; no JSX, no
  * imports, no build. Styling is inline on the host's --dsw-alias-* tokens plus
@@ -59,9 +59,18 @@ window.__ModuleLoader__.load({
       dispatchCapMode: "gate.dispatchCapMode",
     }
     const DEFAULT_REUSE_MINUTES = 15
-    /* Native range cannot express "unlimited": 1..32 ticks plus an explicit
-       "not set" option (null, selected by default). 32 is a scale, not a cap. */
+    /* Native range cannot express "unlimited": four host-default ticks
+       (8/16/24/32) plus an explicit "not set" option (null, default).
+       32 is a scale, not a cap; historic values snap for the thumb only. */
+    const CONCURRENCY_SLIDER_MIN = 8
+    const CONCURRENCY_SLIDER_STEP = 8
     const CONCURRENCY_SLIDER_MAX = 32
+    const snapSliderTick = (value) => {
+      const parsed = Number(value)
+      if (!Number.isFinite(parsed)) return CONCURRENCY_SLIDER_MIN
+      const tick = Math.round(parsed / CONCURRENCY_SLIDER_STEP) * CONCURRENCY_SLIDER_STEP
+      return Math.min(CONCURRENCY_SLIDER_MAX, Math.max(CONCURRENCY_SLIDER_MIN, tick))
+    }
     const MIN_REUSE_MINUTES = 1
     const MAX_REUSE_MINUTES = 120
     const MODES = ["off", "audit", "enforce"]
@@ -131,8 +140,8 @@ window.__ModuleLoader__.load({
       "model.sourceHost": m("来源：DSH 官方允许列表（GET /models）", "Source: DSH official allow-list (GET /models)"),
       "model.sourceFallback": m("来源：本地兜底模型列表（官方设置未就绪）", "Source: local fallback list (official setting unavailable)"),
       "model.note": m(
-        "选项（以及宿主提供时的成本倍率）来自 DSH 官方设置「允许 Agent 为子智能体选择模型」的允许列表，经 GET /models 读取；该列表不随主模型切换联动，切换后请点状态卡「刷新」重新拉取。allow-list 为空或关闭时此行隐藏，不渲染死控件。思考等级按所选模型自己的声明渲染，未声明则隐藏等级行，不写死枚举。每次选择只写一个键（dispatchModel / dispatchEffort），走 PATCH /config。",
-        "Options — and cost multipliers when the host supplies them — come from DSH's official allow-list (“Allow the agent to choose models for subagents”), read via GET /models. The list follows the official allow-list, not the leader model; click Refresh in the status card after switching leader models to re-read it. When the allow-list is empty or off, this row hides instead of rendering a dead control. Effort levels render from the selected model's own declaration — models without one hide the effort row; nothing is hard-coded. Each choice writes exactly one key (dispatchModel / dispatchEffort) via PATCH /config."),
+        "选项（以及宿主提供时的成本倍率）来自 DSH 官方设置「允许 Agent 为子智能体选择模型」的允许列表，经 GET /models 读取；该列表不随主模型切换联动，切换后重新打开页面即可读取当前允许列表。allow-list 为空或关闭时此行隐藏，不渲染死控件。思考等级按所选模型自己的声明渲染，未声明则隐藏等级行，不写死枚举。每次选择只写一个键（dispatchModel / dispatchEffort），走 PATCH /config。",
+        "Options — and cost multipliers when the host supplies them — come from DSH's official allow-list (“Allow the agent to choose models for subagents”), read via GET /models. The list follows the official allow-list, not the leader model; reopen the page after switching leader models to read the current allow-list. When the allow-list is empty or off, this row hides instead of rendering a dead control. Effort levels render from the selected model's own declaration — models without one hide the effort row; nothing is hard-coded. Each choice writes exactly one key (dispatchModel / dispatchEffort) via PATCH /config."),
 
       /* Card 3 — Governance Strength. */
       "gov.title": m("治理强度", "Governance Strength"),
@@ -174,10 +183,10 @@ window.__ModuleLoader__.load({
       /* Card 1 — Agent count soft limit (rendered above Model). */
       "conc.title": m("同时开启的 agent 数量", "Agent Count Limit"),
       "conc.desc": m(
-        "用多少由你决定：1 到 %s，或选「不设置」。设一个上限可让闲置 agent 被复用。",
-        "You decide how many: 1 to %s, or choose “Not set”. A cap lets idle agents get reused."),
+        "用多少由你决定：8 到 %s、每档 8（共四档），或选「不设置」。设一个上限可让闲置 agent 被复用。",
+        "You decide how many: 8 to %s in steps of 8 (four stops), or choose “Not set”. A cap lets idle agents get reused."),
       "conc.label": m("同时开启的 agent", "Simultaneous agents"),
-      "conc.aria": m("同时开启的 agent 数量，1 到 %s；不设置则不拦", "Simultaneous agents, 1 to %s; not set means no plugin block"),
+      "conc.aria": m("同时开启的 agent 数量，8 到 %s、每档 8；不设置则不拦", "Simultaneous agents, 8 to %s in steps of 8; not set means no plugin block"),
       "conc.readout": m("插件软限额 %s；宿主上限 %s（仅供参考）", "Plugin soft limit %s; host cap %s (reference only)"),
       "conc.unset": m("不设置", "Not set"),
       "conc.followHost": m("不设置（不拦）", "Not set (no block)"),
@@ -185,8 +194,8 @@ window.__ModuleLoader__.load({
         "不设上限＝插件不拦截，但也不会复用已有子代理；每次派活都新拉一个 agent，任务一多就容易无限堆积、造成卡顿。建议设一个上限，让闲置 agent 被复用。",
         "No limit: the plugin won't block or reuse existing subagents — every dispatch spawns a fresh agent, so busy stretches pile up and lag. Set a cap so idle agents get reused."),
       "conc.scaleNote": m(
-        "滑块刻度 1..%s 只是常用范围；设到 %s 时若宿主上限更低，由宿主先拦。",
-        "The 1..%s scale is just a convenient range; if the host cap is lower, the host blocks first."),
+        "滑块刻度 8/16/24/32 四档只是常用范围；设到 %s 时若宿主上限更低，由宿主先拦。",
+        "The 8/16/24/32 four-stop scale is just a convenient range; if you set %s and the host cap is lower, the host blocks first."),
     }
 
     const isZh = (snapshot) => {
@@ -309,7 +318,7 @@ window.__ModuleLoader__.load({
     }
     const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
 
-    /* The status card still owns exactly one control: a read-only refresh. */
+    /* Manual-refresh button base (kept for host-theme parity; no button is rendered). */
     const REFRESH_BASE = {
       display: "inline-flex",
       alignItems: "center",
@@ -414,7 +423,7 @@ window.__ModuleLoader__.load({
       rangeDisabled: { flex: "1 1 200px", minWidth: 120, height: 24, margin: 0, accentColor: C.accent, cursor: "default", opacity: 0.65 },
       valueBadge: { fontFamily: MONO, fontSize: 12.5, fontVariantNumeric: "tabular-nums", color: C.text, minWidth: 24, textAlign: "right" },
       readout: { fontSize: 12.5, color: C.sub, fontVariantNumeric: "tabular-nums", lineHeight: 1.5 },
-      metaRow: { display: "flex", flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", width: "100%", minWidth: 0, margin: "8px 0 0" },
+      metaRow: { display: "block", width: "100%", minWidth: 0, margin: "8px 0 0" },
       secondary: Object.assign({}, REFRESH_BASE, { marginLeft: 0, minWidth: 0, padding: "0 10px" }),
       secondaryBusy: Object.assign({}, REFRESH_BASE, { marginLeft: 0, minWidth: 0, padding: "0 10px", color: C.faint, cursor: "default", opacity: 0.65 }),
     }
@@ -502,7 +511,7 @@ window.__ModuleLoader__.load({
       const [windowMinutes, setWindowMinutes] = useState(DEFAULT_REUSE_MINUTES)
       const [windowDraft, setWindowDraft] = useState(String(DEFAULT_REUSE_MINUTES))
       const [concurrencyLimit, setConcurrencyLimit] = useState(null)
-      // "unset" = 不设置（null，默认选中）；numeric string = 1..32 刻度值。
+      // "unset" = 不设置（null，默认选中）；numeric string = 配置原值（滑块只按 8/16/24/32 定位）。
       const [concurrencyDraft, setConcurrencyDraft] = useState("unset")
       const [effectiveMax, setEffectiveMax] = useState(null)
       const [saving, setSaving] = useState(null)
@@ -536,7 +545,7 @@ window.__ModuleLoader__.load({
             setWindowMinutes(minutes)
             setWindowDraft(String(minutes))
           }
-          /* 并发软限额：null = 不设置（默认）；设置值按 1..32 刻度展示，超出刻度仍如实显示数值。 */
+          /* 并发软限额：null = 不设置（默认）；滑块按 8/16/24/32 四档定位，读数仍如实显示配置原值。 */
           if (savingRef.current !== "concurrency") {
             const hostMax = positiveIntOrNull(data.hostMaxActiveSubagents)
             const limit = positiveIntOrNull(data.concurrencyLimit)
@@ -564,13 +573,6 @@ window.__ModuleLoader__.load({
           setModelsInfo(null)
         }
       }, [t])
-
-      const onRefresh = useCallback(() => {
-        if (busy) return
-        loadState(true, true)
-        /* Re-read /models as well: the host's official allow-list can change. */
-        loadModels()
-      }, [busy, loadState, loadModels])
 
       useEffect(() => {
         loadState(false)
@@ -749,8 +751,8 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /* Card 1: the slider scale is 1..32 (a scale, not a cap); "unset" writes null.
-         Host cap is reference only — the plugin never clamps the user's choice. */
+      /* Card 1: the slider has four stops (8/16/24/32; a scale, not a cap);
+         "unset" writes null. Host cap is reference only and never clamps the choice. */
       const saveConcurrency = async (raw) => {
         if (savingRef.current !== null) return
         const parsed = Number.parseInt(String(raw), 10)
@@ -1084,14 +1086,16 @@ window.__ModuleLoader__.load({
         ? h("div", { role: "alert", style: S.cardAlert, "data-dsh-leader-save-error": "concurrency" }, saveError.message)
         : null
       // "unset" is an independent option above the range; when selected the slider sits at its minimum tick.
-      const sliderValue = concurrencyDraft === "unset" ? "1" : concurrencyDraft
+      const sliderValue = concurrencyDraft === "unset"
+        ? String(CONCURRENCY_SLIDER_MIN)
+        : String(snapSliderTick(concurrencyDraft))
       const concurrencyControl = h("div", { style: S.controlRow, "data-dsh-leader-row": "concurrency" },
         h("span", { style: S.controlLabel }, t("conc.label")),
         h("input", {
           type: "range",
-          min: 1,
+          min: CONCURRENCY_SLIDER_MIN,
           max: CONCURRENCY_SLIDER_MAX,
-          step: 1,
+          step: CONCURRENCY_SLIDER_STEP,
           value: sliderValue,
           disabled: controlsBusy,
           "aria-label": fillCopy(t("conc.aria"), CONCURRENCY_SLIDER_MAX),
@@ -1101,7 +1105,7 @@ window.__ModuleLoader__.load({
           onChange: (event) => {
             const raw = Number.parseInt(String(event && event.target ? event.target.value : ""), 10)
             if (!Number.isFinite(raw)) return
-            setConcurrencyDraft(String(Math.min(CONCURRENCY_SLIDER_MAX, Math.max(1, raw))))
+            setConcurrencyDraft(String(snapSliderTick(raw)))
           },
           onPointerUp: () => { saveConcurrency(concurrencyDraft) },
           onKeyUp: () => { saveConcurrency(concurrencyDraft) },
@@ -1110,30 +1114,20 @@ window.__ModuleLoader__.load({
         h("span", { style: S.valueBadge, "data-dsh-leader-concurrency-value": "value" },
           concurrencyDraft === "unset" ? t("conc.unset") : concurrencyDraft))
       const concurrencyMeta = h("div", { style: S.metaRow },
-        h("button", {
-          type: "button",
-          "data-dsh-leader-concurrency": "unset",
-          disabled: unsetDisabled,
-          style: unsetDisabled ? S.secondaryBusy : S.secondary,
-          onClick: () => { unsetConcurrency() },
-        }, t("conc.followHost")),
         h("span", { style: S.readout, "data-dsh-leader-concurrency-readout": "readout" },
           fillAll(t("conc.readout"), [unset ? t("conc.unset") : (effectiveValue ?? shownValue), hostMax === null ? DASH : hostMax])))
-
-      const refreshButton = h("button", {
-        type: "button",
-        "data-dsh-leader-refresh": "refresh",
-        disabled: busy,
-        "aria-busy": busy ? "true" : undefined,
-        style: busy ? S.refreshBusy : S.refresh,
-        onClick: onRefresh,
-      }, busy ? t("action.refreshing") : t("action.refresh"))
 
       const concurrencyCard = h("div", { style: S.card, "data-dsh-leader-card": "concurrency" },
         h("div", { style: S.headerBlock },
           h("div", { style: S.titleRow },
             h("h3", { style: S.cardTitle }, t("conc.title")),
-            refreshButton),
+            h("button", {
+              type: "button",
+              "data-dsh-leader-concurrency": "unset",
+              disabled: unsetDisabled,
+              style: unsetDisabled ? S.secondaryBusy : S.secondary,
+              onClick: () => { unsetConcurrency() },
+            }, t("conc.followHost"))),
           h("p", { style: S.cardDesc }, fillCopy(t("conc.desc"), CONCURRENCY_SLIDER_MAX)),
           concurrencyAlert),
         h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "concurrency" }),
