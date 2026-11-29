@@ -4,6 +4,12 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.4.3 (2026-11-29)
+
+### Fixed
+
+- Stripped the Chinese route field names (`形态` / `理由` / `写入范围` / `产出` / `验收`) from the `[ROUTE]` header in the English `README.md`, so the README snapshot displayed on npmjs matches the English contract in `protocol.default.md` and the GitHub README. Documentation-only fix; no functional changes.
+
 ## 0.4.2 (2026-11-28)
 
 ### Added

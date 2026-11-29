@@ -4,6 +4,12 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.4.3 (2026-11-29)
+
+### 修复
+
+- 从英文 `README.md` 的 `[ROUTE]` 段移除中文字段名（`形态` / `理由` / `写入范围` / `产出` / `验收`），使 npmjs 展示的 README 快照与英文合同 `protocol.default.md` 及 GitHub README 一致。纯文档修复，无功能变更。
+
 ## 0.4.2 (2026-11-28)
 
 ### 新增
