@@ -1078,7 +1078,7 @@ test("输入栏开关：官方开关失败只降级，插件保持 ON 且记录�
   assert.ok(logs[1].includes("offline"))
 })
 
-test("输入栏开关：关闭插件时不联动关闭官方开关", async (t) => {
+test("输入栏开关：关闭插件时同步关闭官方开关", async (t) => {
   const calls = []
   const agentTeams = {
     setEnabled: async (sessionId, enabled) => { calls.push([sessionId, enabled]); return { ok: true } },
@@ -1088,8 +1088,34 @@ test("输入栏开关：关闭插件时不联动关闭官方开关", async (t) =
   })
   await toggleOf(mounted.tree).props.onClick()
   await flush()
-  assert.deepEqual(calls, [], "OFF never writes the official switch")
+  assert.deepEqual(calls, [["s-team-off", false]], "OFF mirrors the official switch to false")
+  assert.equal(mounted.server.postSessionCalls().length, 1, "our /session write still happens")
   assert.equal(toggleOf(await mounted.render()).props["data-dsh-leader-toggle-state"], "off")
+})
+
+test("输入栏开关：关闭官方开关失败也不阻断插件关闭", async (t) => {
+  const previousInfo = console.info
+  const logs = []
+  console.info = (message) => { logs.push(String(message)) }
+  t.after(() => { console.info = previousInfo })
+  const cases = [
+    { name: "not-ok", setEnabled: async () => ({ ok: false, error: { message: "root only" } }) },
+    { name: "rejected", setEnabled: async () => { throw new Error("offline") } },
+  ]
+  for (const item of cases) {
+    const mounted = await mountInput(t, {
+      sessionId: "s-team-off-" + item.name,
+      session: { enabled: true, overridden: false },
+      agentTeams: { setEnabled: item.setEnabled },
+    })
+    await toggleOf(mounted.tree).props.onClick()
+    await flush()
+    assert.equal(toggleOf(await mounted.render()).props["data-dsh-leader-toggle-state"], "off", item.name + ": our plugin stays off")
+    assert.equal(mounted.server.postSessionCalls().length, 1, item.name + ": /session write completed")
+  }
+  assert.equal(logs.length, 2, "each official failure is logged once")
+  assert.ok(logs[0].includes("root only"))
+  assert.ok(logs[1].includes("offline"))
 })
 
 test("输入栏开关：remote.agentTeams 缺失或无 setEnabled 时照常切换，不抛错", async (t) => {

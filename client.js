@@ -358,7 +358,7 @@ window.__ModuleLoader__.load({
     function SessionOrchestrationToggle(props) {
       const t = props.t
       const sessionId = props.sessionId
-      const enableOfficialTeam = props.enableOfficialTeam
+      const syncOfficialTeam = props.syncOfficialTeam
       const validSession = typeof sessionId === "string" && sessionId.trim().length > 0
       const [enabled, setEnabled] = useState(null)
       const [readFailed, setReadFailed] = useState(false)
@@ -413,11 +413,11 @@ window.__ModuleLoader__.load({
           }, t)
           if (own !== seq.current) return
           if (typeof body.enabled === "boolean") setEnabled(body.enabled)
-          /* One-way best effort: turning our robot on also enables the host's
-             "Enable agent teamwork" switch when that remote is available.
-             No symmetric write on OFF — disabling teams asks for user consent. */
-          if (next === true && body.enabled !== false && typeof enableOfficialTeam === "function") {
-            try { enableOfficialTeam(sessionId) } catch (error) { /* best effort only */ }
+          /* Two-way best effort: our toggle and the host's "Enable agent
+             teamwork" switch move together when that remote is available.
+             A failed mirror never rolls back our /session write. */
+          if (typeof syncOfficialTeam === "function") {
+            try { syncOfficialTeam(sessionId, next) } catch (error) { /* best effort only */ }
           }
         } catch (error) {
           if (own === seq.current) setEnabled(!next)
@@ -954,17 +954,17 @@ window.__ModuleLoader__.load({
         }
         const BoundPluginSection = LocaleBound(LeaderPluginSection, { openSubagent: openSubagent })
 
-        /* Best-effort alignment with the official "Enable agent teamwork"
+        /* Best-effort two-way mirror of the official "Enable agent teamwork"
            switch. remote.agentTeams is optional (the team plugin may be off),
            the setter only accepts root sessions, and any failure — a missing
            service, a thrown call, response.ok === false — is logged and
            swallowed. It must never roll back our own /session write. */
-        const enableOfficialTeam = (sessionId) => {
+        const syncOfficialTeam = (sessionId, enabled) => {
           let call
           try {
             const agentTeams = ctx.remote && ctx.remote.agentTeams
             if (!agentTeams || typeof agentTeams.setEnabled !== "function") return
-            call = agentTeams.setEnabled(sessionId, true)
+            call = agentTeams.setEnabled(sessionId, enabled)
           } catch (error) {
             console.info("[dsh-leader] official agent-team switch unavailable: " + messageOf(error, () => "unknown error"))
             return
@@ -972,13 +972,13 @@ window.__ModuleLoader__.load({
           Promise.resolve(call).then((response) => {
             if (response && response.ok === true) return
             const detail = response && response.error && response.error.message
-            console.info("[dsh-leader] official agent-team switch not enabled: " + (detail || "request failed"))
+            console.info("[dsh-leader] official agent-team switch could not be mirrored: " + (detail || "request failed"))
           }, (error) => {
             console.info("[dsh-leader] official agent-team switch unavailable: " + messageOf(error, () => "unknown error"))
           })
         }
 
-        const BoundSessionToggle = LocaleBound(SessionOrchestrationToggle, { enableOfficialTeam })
+        const BoundSessionToggle = LocaleBound(SessionOrchestrationToggle, { syncOfficialTeam })
         ctx.slots.inject("conversation.input.left", () => ctx.slots.register({
           name: "conversation.input.left",
           id: "dsh-leader-toggle",
