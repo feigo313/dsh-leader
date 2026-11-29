@@ -357,9 +357,13 @@ const cardOf = (tree, name) => {
   assert.equal(cards.length, 1, "exactly one " + name + " card")
   return cards[0]
 }
+const statusTagOf = (row) => findAll(row, (node) => (
+  node.type === "span" && node.props.style && node.props.style.height === 20 &&
+  !node.props["data-dsh-leader-archive"] && !node.props["data-dsh-leader-ui"]
+))[0]
 const tagTextOf = (row) => {
-  const tags = findAll(row, (node) => node.type === "span" && node.props.style && node.props.style.height === 20)
-  return tags.length > 0 ? textOf(tags[0]) : ""
+  const tag = statusTagOf(row)
+  return tag ? textOf(tag) : ""
 }
 const gateOf = (card, key) => oneAttr(card, "data-dsh-leader-gate", key)
 const tierLabelOf = (card, tier) => oneAttr(card, "data-dsh-leader-tier", tier)
@@ -767,7 +771,7 @@ test("卡4：显示输入栏开关默认开，关闭只写 showInputToggle 一�
   assert.equal(findAll(titleRowOf(card, "ui"), (node) => node.props && node.props["data-dsh-leader-ui"] === "switch").length, 1, "ui switch sits in the title row")
   assert.equal(attrCount(card, "data-dsh-leader-row", "ui"), 0, "no separate control row in the body")
   assert.equal(attrCount(card, "data-dsh-leader-rule", "ui"), 0, "no decorative divider under the ui switch")
-  assert.equal(findAll(card, (node) => node.type === "span" && node.props.style && node.props.style.height === 20).length, 0, "no decorative tag bar after the switch")
+  assert.equal(statusTagOf(card), undefined, "no decorative tag bar after the switch")
 
   mounted.server.enqueueConfig({ ok: true, config: { showInputToggle: false }, errors: [] })
   await uiSwitchOf(card).props.onChange()
@@ -780,7 +784,7 @@ test("卡4：显示输入栏开关默认开，关闭只写 showInputToggle 一�
   assert.equal(mounted.server.postSessionCalls().length, 0, "visibility setting never writes /session")
   const again = cardOf(tree, "ui")
   assert.equal(uiSwitchOf(again).props.checked, false)
-  assert.equal(findAll(again, (node) => node.type === "span" && node.props.style && node.props.style.height === 20).length, 0, "still no tag bar after the write")
+  assert.equal(statusTagOf(again), undefined, "still no tag bar after the write")
 })
 
 /* —— 写失败、刷新、样式、双语 —— */
@@ -815,6 +819,7 @@ test("样式：注入一份 scoped sheet，只用 [data-dsh-leader-settings]，�
   assert.match(style.textContent, /\[data-dsh-leader-settings\]/)
   assert.match(style.textContent, /:hover/)
   assert.match(style.textContent, /:focus-visible/)
+  assert.match(style.textContent, /\[data-dsh-leader-archive="switch"\]:focus-within \[data-dsh-leader-switch-track="track"\] \{ outline: 2px solid var\(--dsw-focus-ring-color, var\(--dsw-alias-state-business-primary\)\); outline-offset: 2px; \}/, "switch focus uses the host focus-ring token")
   assert.match(style.textContent, /@media/)
   assert.doesNotMatch(style.textContent, /:root/)
 })
@@ -856,27 +861,52 @@ test("状态卡信息区已整块移除，门禁强度卡仍展示四键映射",
   assert.equal(findAll(gov, (node) => node.props && node.props["data-dsh-leader-gate"]).length, 4)
 })
 
-test("归档开关：开态为中性深色，不含绿色 token，靠旋钮位置区分", async (t) => {
+test("归档开关：尺寸/配色对齐 DSH 原生 Switch，开态靠旋钮位移区分", async (t) => {
   const mounted = await mount(t)
-  const card = cardOf(mounted.tree, "archive")
-  const track = oneAttr(card, "data-dsh-leader-switch-track", "track")
-  const knob = findAll(oneAttr(card, "data-dsh-leader-archive", "switch"), (node) => (
-    node.type === "span" && node.props.style && node.props.style.transform === "translateX(16px)"
+  let card = cardOf(mounted.tree, "archive")
+  const trackOf = (c) => oneAttr(c, "data-dsh-leader-switch-track", "track")
+  const knobOf = (c) => findAll(oneAttr(c, "data-dsh-leader-archive", "switch"), (node) => (
+    node.type === "span" && node.props.style && node.props.style.width === 16
   ))[0]
-  const tag = findAll(card, (node) => node.type === "span" && node.props.style && node.props.style.height === 20)[0]
+  const wrapper = oneAttr(card, "data-dsh-leader-archive", "switch")
+  const onTrack = trackOf(card)
+  const onKnob = knobOf(card)
+  const tag = statusTagOf(card)
   const neutralBorder = "var(--dsw-alias-border-l2, rgba(127,127,127,0.35))"
   const neutralLayer = "var(--dsw-alias-bg-layer-1, rgba(127,127,127,0.12))"
   const neutralText = "var(--dsw-alias-label-primary, inherit)"
-  assert.equal(track.props.style.background, neutralLayer, "on track uses neutral layer, no green")
-  assert.equal(track.props.style.border, "1px solid " + neutralBorder)
-  assert.equal(knob.props.style.border, "1px solid " + neutralBorder, "knob border matches neutral token")
-  assert.equal(knob.props.style.transform, "translateX(16px)", "on state distinguished by knob position")
+  const offTrackBg = "var(--dsw-alias-border-l3, rgba(127,127,127,0.16))"
+  const onTrackBg = "var(--dsw-alias-brand-primary, #0F1115)"
+  const offKnobBg = "var(--dsw-alias-switch-thumb, #ADB2B8)"
+  const onKnobBg = "var(--dsw-alias-label-primary-foreground, #FFFFFF)"
+
+  assert.equal(wrapper.props.style.width, 36, "native switch width 36")
+  assert.equal(wrapper.props.style.height, 20, "native switch height 20")
+  assert.equal(wrapper.props.style.padding, 2, "native switch padding 2")
+  assert.equal(onTrack.props.style.background, onTrackBg, "on track uses brand-primary token")
+  assert.equal(onTrack.props.style.border, 0, "track has no border")
+  assert.equal(onKnob.props.style.width, 16, "native thumb width 16")
+  assert.equal(onKnob.props.style.height, 16, "native thumb height 16")
+  assert.equal(onKnob.props.style.borderRadius, "50%", "native thumb is a circle")
+  assert.equal(onKnob.props.style.background, onKnobBg, "on thumb uses label-primary-foreground token")
+  assert.equal(onKnob.props.style.border, 0, "thumb has no border")
+  assert.equal(onKnob.props.style.transform, "translateX(16px)", "on state distinguished by knob position")
+  assert.notEqual(onTrack.props.style.background, offTrackBg, "on track differs from off track")
+  assert.notEqual(onKnob.props.style.background, offKnobBg, "on thumb differs from off thumb")
   assert.equal(tag.props.style.color, neutralText, "on-tag text neutral, no green")
   assert.equal(tag.props.style.background, neutralLayer, "on-tag background neutral, no green")
   assert.equal(tag.props.style.border, "1px solid " + neutralBorder)
-  for (const value of Object.values(track.props.style).concat(Object.values(knob.props.style), Object.values(tag.props.style))) {
+  for (const value of Object.values(onTrack.props.style).concat(Object.values(onKnob.props.style), Object.values(tag.props.style))) {
     assert.doesNotMatch(String(value), /success|2EA043|46,160,67|green/i, "no green token in on-state")
   }
+
+  mounted.server.enqueueConfig({ ok: true, config: { archiveOnComplete: false }, errors: [] })
+  await switchInputOf(card).props.onChange()
+  await flush()
+  card = cardOf(await mounted.render(), "archive")
+  assert.equal(trackOf(card).props.style.background, offTrackBg, "off track uses border-l3 token")
+  assert.equal(knobOf(card).props.style.background, offKnobBg, "off thumb uses switch-thumb token")
+  assert.equal(knobOf(card).props.style.transform, undefined, "off thumb stays at origin")
 })
 /* —— 输入栏一键启停（conversation.input.left） —— */
 
