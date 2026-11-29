@@ -2708,6 +2708,47 @@ export function apply(ctx, config = {}) {
     )
   })
 
+  // 插件 ON 时把官方「启用智能体团队协作」钉在 ON：team/mode 是根会话标准事件，
+  // 官方 UI 关掉会立刻被本监听纠正。无条件注册（不跟 teamArchiveOnRetire 走），
+  // 默认配置也能收到事件；只对 enabled===false 反应，官方幂等保证不自激。
+  safely('team-mode-keep-on', () => {
+    if (!ctx || typeof ctx.on !== 'function' || typeof ctx.effect !== 'function') return
+    ctx.effect(
+      () => ctx.on('session/event', (session, event) => {
+        try {
+          if (!isPlainObject(event) || event.type !== 'team/mode') return
+          const data = isPlainObject(event.data) ? event.data : {}
+          if (data.enabled !== false) return
+          const sessionId = asString(session?.id) ?? asString(session?.header?.id)
+          if (!sessionId) return
+          if (runtime.sessionEnabled(sessionId) !== true) return
+          const header = isPlainObject(session?.header) ? session.header : null
+          if (header && (header.origin === 'subagent'
+            || (typeof header.delegationDepth === 'number' && header.delegationDepth > 0)
+            || asString(header.parentSession) || asString(header.parentSessionId))) return
+          const agent = typeof ctx.agents?.get === 'function' ? ctx.agents.get(sessionId) : null
+          if (!agent) return
+          let service = null
+          try {
+            service = ctx.get('agentTeams', false)
+          } catch {
+            service = null
+          }
+          if (!service || typeof service.setEnabled !== 'function') return
+          const outcome = service.setEnabled(agent, true)
+          if (outcome && typeof outcome.then === 'function' && typeof outcome.catch === 'function') {
+            outcome.catch((error) => {
+              try { runtime.degrade('team-mode-keep-on', error) } catch { /* noop */ }
+            })
+          }
+        } catch (error) {
+          try { runtime.degrade('team-mode-keep-on', error) } catch { /* noop */ }
+        }
+      }),
+      'dsh-leader: keep official team mode on',
+    )
+  })
+
   safely('team-member-events', () => {
     // 只有开启 teamArchiveOnRetire 才需要 name→session 映射；默认零开销。
     if (!runtime.config.teamArchiveOnRetire) return
