@@ -46,7 +46,9 @@ import {
 import { createScopeRegistry, normalizeScope, overlaps, PUBLIC_FILES } from './lib/slices.js'
 
 export const name = 'dsh-leader'
-export const inject = ['systemPrompt']
+// 显式声明依赖（? = 可选：宿主没装对应服务时照样加载）。
+// 声明后 cordis 才会把 agentTeams / agents 注入上下文，ctx.get 不再因未 inject 取空或抛错。
+export const inject = ['systemPrompt', 'agentTeams?', 'agents?']
 export const SECTION_NAME = 'dsh-leader:protocol'
 
 /** /leader 命令名（宿主要求小写，不带斜杠）。 */
@@ -582,6 +584,7 @@ export function createLeaderRuntime(options = {}) {
 
   let audit = null
   let teamServiceRef = null
+  let agentsServiceRef = null
   let sessionStore = null
   let sessionStoreOk = false
   let auditMaxMB = cfg().auditLogMaxMB
@@ -727,17 +730,28 @@ export function createLeaderRuntime(options = {}) {
   }
 
   /**
-   * 取根 agent：cordis 对未 inject 的服务属性 getter 会直接抛（可选链挡不住），
-   * 所以统一走 ctx.get('agents', false) 并单独 try/catch。
+   * 取根 agent：优先用 inject(['agents']) 缓存的实例，再 fallback ctx.get('agents', false)。
+   * cordis 对未 inject 的服务属性 getter 会直接抛（可选链挡不住），所以全程 try/catch。
    */
   function rootAgentOf(sessionId) {
     try {
-      const agents = options.ctx && typeof options.ctx.get === 'function' ? options.ctx.get('agents', false) : null
+      const agents = agentsServiceRef
+        ?? (options.ctx && typeof options.ctx.get === 'function' ? options.ctx.get('agents', false) : null)
       if (!agents || typeof agents.get !== 'function') return null
       return agents.get(sessionId) ?? null
     } catch {
       return null
     }
+  }
+
+  /** 缓存 inject(['agents']) 拿到的实例；形状不对就当没有。 */
+  function setAgentsService(service) {
+    agentsServiceRef = service && typeof service.get === 'function' ? service : null
+  }
+
+  /** 当前根会话 id（apply 期快照，供启动初始态对账用）。 */
+  function rootSessionId() {
+    return initialRootSessionId ?? state.currentRootSessionId ?? null
   }
 
   /**
@@ -750,7 +764,12 @@ export function createLeaderRuntime(options = {}) {
   function syncTeamModeOn(agent, sessionId, tuning = {}) {
     try {
       if (!agent || effectiveEnabled(sessionId) !== true) return false
-      const service = options.ctx && typeof options.ctx.get === 'function' ? options.ctx.get('agentTeams', false) : null
+      // 用 teamService()（inject 缓存优先），不再裸调 ctx.get('agentTeams', false)：
+      // 后者在未 inject 的宿主体上可能取空，正是首次纠正失败的一个来源。
+      // teamService() 为探测而要求 isEnabled；纠正只需要 setEnabled，
+      // 所以再兜一次 ctx.get，兼容只暴露 setEnabled 的服务形状。
+      const service = teamService()
+        ?? (options.ctx && typeof options.ctx.get === 'function' ? options.ctx.get('agentTeams', false) : null)
       if (!service || typeof service.setEnabled !== 'function') return false
       if (!tuning.skipProbe && typeof service.isEnabled === 'function') {
         try {
@@ -759,17 +778,37 @@ export function createLeaderRuntime(options = {}) {
           // 读不到开关就照推一次，官方 setEnabled 幂等
         }
       }
+      const noteSynced = () => {
+        try {
+          record({ event: 'team-mode-synced', session: sessionId ?? null, source: tuning.source ?? 'runtime' })
+        } catch { /* 审计失败只计数，不影响纠正 */ }
+      }
       const outcome = service.setEnabled(agent, true)
       if (outcome && typeof outcome.then === 'function' && typeof outcome.catch === 'function') {
-        outcome.catch((error) => {
-          try { degrade('team-mode-keep-on', error) } catch { /* noop */ }
-        })
+        outcome.then(
+          () => noteSynced(),
+          (error) => { try { degrade('team-mode-keep-on', error) } catch { /* noop */ } },
+        )
+      } else {
+        noteSynced()
       }
       return true
     } catch (error) {
       try { degrade('team-mode-keep-on', error) } catch { /* noop */ }
       return false
     }
+  }
+
+  /**
+   * 把纠正动作推到当前 append 发布结束后执行。
+   * session/event 回调发生在 append 发布期间，直接调 setEnabled 会被宿主拒绝
+   * （session append cannot reenter while another append is being published）。
+   * setImmediate 是宏任务，晚于本轮 append 的 promise 微任务链，毫秒级完成。
+   */
+  function afterAppend(fn) {
+    if (typeof setImmediate === 'function') return setImmediate(fn)
+    if (typeof queueMicrotask === 'function') return queueMicrotask(fn)
+    return setTimeout(fn, 0)
   }
 
   /**
@@ -829,7 +868,8 @@ export function createLeaderRuntime(options = {}) {
       if (!effectiveEnabled(sessionId)) return ''
       // 默认态对账：官方开关默认 false 且不写 team/mode 事件，事件监听收不到初始态。
       // 根会话首次拼装 system prompt 时幂等推一次 ON，之后由事件监听持续纠正。
-      syncTeamModeOn(rootAgentOf(sessionId) ?? context?.agent ?? context?.scope ?? null, sessionId)
+      // AssembleContext 的 agent 一定是活根，优先于按 id 反查（反查可能取到失效实例）。
+      syncTeamModeOn(context?.agent ?? rootAgentOf(sessionId) ?? context?.scope ?? null, sessionId, { source: 'text' })
       const base = protocolText()
       // 团队开关提醒：宿主开关关着就追加 1 行提示；开着时逐字不变（teamNotice=off 等于升级前）。
       return appendTeamNotice(base, teamProbe(context), cfg())
@@ -2406,6 +2446,9 @@ export function createLeaderRuntime(options = {}) {
     subscribe,
     sessionEnabled,
     rootAgentOf,
+    setAgentsService,
+    rootSessionId,
+    afterAppend,
     syncTeamModeOn,
     sessionOverridden,
     sessionStateAvailable,
@@ -2564,6 +2607,9 @@ function createFallbackRuntime(config) {
     setSessionState: () => ({ ok: false, code: 'unavailable', reason: '运行期初始化失败' }),
     globalOverridden: () => false,
     degrade: () => {},
+    afterAppend: (fn) => setTimeout(fn, 0),
+    setAgentsService: () => {},
+    rootSessionId: () => null,
     dispose: () => {},
     paths: { audit: null, sessionState: null, config: null },
   }
@@ -2660,6 +2706,13 @@ export function apply(ctx, config = {}) {
         runtime.setTeamService(child?.agentTeams)
       } catch {
         // 取不到就继续走 ctx.get 兜底
+      }
+    })
+    ctx.inject(['agents'], (child) => {
+      try {
+        runtime.setAgentsService(child?.agents)
+      } catch {
+        // 取不到就继续走 ctx.get('agents') 兜底
       }
     })
   })
@@ -2773,18 +2826,42 @@ export function apply(ctx, config = {}) {
           if (data.enabled !== false) return
           const sessionId = asString(session?.id) ?? asString(session?.header?.id)
           if (!sessionId) return
-          if (runtime.sessionEnabled(sessionId) !== true) return
           const header = isPlainObject(session?.header) ? session.header : null
           if (header && (header.origin === 'subagent'
             || (typeof header.delegationDepth === 'number' && header.delegationDepth > 0)
             || asString(header.parentSession) || asString(header.parentSessionId))) return
-          runtime.syncTeamModeOn(runtime.rootAgentOf(sessionId), sessionId, { skipProbe: true })
+          // 根因修复：append 发布中直接 setEnabled 会被宿主拒绝（cannot reenter）。
+          // 推到宏任务，等当前 append 的发布链结束后再纠正，毫秒级生效。
+          runtime.afterAppend(() => {
+            try {
+              if (runtime.sessionEnabled(sessionId) !== true) return
+              runtime.syncTeamModeOn(runtime.rootAgentOf(sessionId), sessionId, { skipProbe: true, source: 'team/mode' })
+            } catch (error) {
+              try { runtime.degrade('team-mode-keep-on', error) } catch { /* noop */ }
+            }
+          })
         } catch (error) {
           try { runtime.degrade('team-mode-keep-on', error) } catch { /* noop */ }
         }
       }),
       'dsh-leader: keep official team mode on',
     )
+  })
+
+  safely('team-mode-initial', () => {
+    // 重启后若不发新消息，text() 不会被拼装，官方默认 OFF 永远推不到 ON。
+    // apply 期用根会话 id + inject 缓存的 agents 服务再推一次（同样延后到 append 之后）。
+    const sessionId = runtime.rootSessionId()
+    if (!sessionId || runtime.sessionEnabled(sessionId) !== true) return
+    runtime.afterAppend(() => {
+      try {
+        const agent = runtime.rootAgentOf(sessionId)
+        if (!agent) return
+        runtime.syncTeamModeOn(agent, sessionId, { source: 'init' })
+      } catch (error) {
+        try { runtime.degrade('team-mode-keep-on', error) } catch { /* noop */ }
+      }
+    })
   })
 
   safely('team-member-events', () => {
