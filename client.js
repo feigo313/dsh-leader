@@ -375,12 +375,21 @@ window.__ModuleLoader__.load({
             const body = await requestJson("/session?sessionId=" + encodeURIComponent(sessionId), undefined, t)
             if (!live || own !== seq.current) return
             setEnabled(body.enabled === true)
+            /* Close the default-state gap at load: our plugin defaults ON while
+               the official "Enable agent teamwork" switch defaults OFF. Mirror
+               the freshly loaded state once so both sides start in sync. Null
+               enabled means no authoritative state, so do not mirror it. A
+               failed mirror is logged inside syncOfficialTeam and never blocks
+               the button from rendering or rolls back our own state. */
+            if (typeof body.enabled === "boolean" && typeof syncOfficialTeam === "function") {
+              try { syncOfficialTeam(sessionId, body.enabled === true) } catch (error) { /* best effort only */ }
+            }
           } catch (error) {
             if (live && own === seq.current) setReadFailed(true)
           }
         })()
         return () => { live = false }
-      }, [sessionId, validSession, t])
+      }, [sessionId, validSession, t, syncOfficialTeam])
 
       /* Visibility is UI-only: /state.showInputToggle (default true) decides
          whether this button renders at all. It never reads or writes the
