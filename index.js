@@ -727,6 +727,52 @@ export function createLeaderRuntime(options = {}) {
   }
 
   /**
+   * 取根 agent：cordis 对未 inject 的服务属性 getter 会直接抛（可选链挡不住），
+   * 所以统一走 ctx.get('agents', false) 并单独 try/catch。
+   */
+  function rootAgentOf(sessionId) {
+    try {
+      const agents = options.ctx && typeof options.ctx.get === 'function' ? options.ctx.get('agents', false) : null
+      if (!agents || typeof agents.get !== 'function') return null
+      return agents.get(sessionId) ?? null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 插件 ON 时把官方团队开关钉在 ON，fail-open：服务缺失 / 读不到 / 抛错一律吞掉。
+   * @param {unknown} agent 根 agent（必须是根会话的活 agent，否则官方会拒绝）
+   * @param {string|null} sessionId 会话 id，用于判定插件开关
+   * @param {{ skipProbe?: boolean }} [options] skipProbe=true 时跳过 isEnabled 预读
+   * @returns {boolean} 是否实际调用了 setEnabled
+   */
+  function syncTeamModeOn(agent, sessionId, tuning = {}) {
+    try {
+      if (!agent || effectiveEnabled(sessionId) !== true) return false
+      const service = options.ctx && typeof options.ctx.get === 'function' ? options.ctx.get('agentTeams', false) : null
+      if (!service || typeof service.setEnabled !== 'function') return false
+      if (!tuning.skipProbe && typeof service.isEnabled === 'function') {
+        try {
+          if (service.isEnabled(agent) === true) return false
+        } catch {
+          // 读不到开关就照推一次，官方 setEnabled 幂等
+        }
+      }
+      const outcome = service.setEnabled(agent, true)
+      if (outcome && typeof outcome.then === 'function' && typeof outcome.catch === 'function') {
+        outcome.catch((error) => {
+          try { degrade('team-mode-keep-on', error) } catch { /* noop */ }
+        })
+      }
+      return true
+    } catch (error) {
+      try { degrade('team-mode-keep-on', error) } catch { /* noop */ }
+      return false
+    }
+  }
+
+  /**
    * 探测一次团队开关状态；teamNotice=off 时直接跳过（不探测、不注入）。
    * 一切异常收敛成 unknown（注入静态回退句），绝不抛进拼装链路。
    * @param {unknown} context systemPrompt 的 AssembleContext，或 pre-execute 的 exec。
@@ -781,6 +827,9 @@ export function createLeaderRuntime(options = {}) {
       const sessionId = getSessionId(context)
       rememberRootSessionId(sessionId)
       if (!effectiveEnabled(sessionId)) return ''
+      // 默认态对账：官方开关默认 false 且不写 team/mode 事件，事件监听收不到初始态。
+      // 根会话首次拼装 system prompt 时幂等推一次 ON，之后由事件监听持续纠正。
+      syncTeamModeOn(rootAgentOf(sessionId) ?? context?.agent ?? context?.scope ?? null, sessionId)
       const base = protocolText()
       // 团队开关提醒：宿主开关关着就追加 1 行提示；开着时逐字不变（teamNotice=off 等于升级前）。
       return appendTeamNotice(base, teamProbe(context), cfg())
@@ -2356,6 +2405,8 @@ export function createLeaderRuntime(options = {}) {
     unsetConfig,
     subscribe,
     sessionEnabled,
+    rootAgentOf,
+    syncTeamModeOn,
     sessionOverridden,
     sessionStateAvailable,
     setSessionState,
@@ -2709,8 +2760,9 @@ export function apply(ctx, config = {}) {
   })
 
   // 插件 ON 时把官方「启用智能体团队协作」钉在 ON：team/mode 是根会话标准事件，
-  // 官方 UI 关掉会立刻被本监听纠正。无条件注册（不跟 teamArchiveOnRetire 走），
-  // 默认配置也能收到事件；只对 enabled===false 反应，官方幂等保证不自激。
+  // 官方 UI 关掉会立刻被本监听纠正；初始态（官方默认 false 且不写事件）由 text() 首次拼装推一次。
+  // 无条件注册（不跟 teamArchiveOnRetire 走），默认配置也能收到事件；只对 enabled===false 反应，
+  // 官方幂等保证不自激。
   safely('team-mode-keep-on', () => {
     if (!ctx || typeof ctx.on !== 'function' || typeof ctx.effect !== 'function') return
     ctx.effect(
@@ -2726,21 +2778,7 @@ export function apply(ctx, config = {}) {
           if (header && (header.origin === 'subagent'
             || (typeof header.delegationDepth === 'number' && header.delegationDepth > 0)
             || asString(header.parentSession) || asString(header.parentSessionId))) return
-          const agent = typeof ctx.agents?.get === 'function' ? ctx.agents.get(sessionId) : null
-          if (!agent) return
-          let service = null
-          try {
-            service = ctx.get('agentTeams', false)
-          } catch {
-            service = null
-          }
-          if (!service || typeof service.setEnabled !== 'function') return
-          const outcome = service.setEnabled(agent, true)
-          if (outcome && typeof outcome.then === 'function' && typeof outcome.catch === 'function') {
-            outcome.catch((error) => {
-              try { runtime.degrade('team-mode-keep-on', error) } catch { /* noop */ }
-            })
-          }
+          runtime.syncTeamModeOn(runtime.rootAgentOf(sessionId), sessionId, { skipProbe: true })
         } catch (error) {
           try { runtime.degrade('team-mode-keep-on', error) } catch { /* noop */ }
         }
