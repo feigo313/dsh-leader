@@ -188,7 +188,7 @@ function createDocumentStub() {
   return document
 }
 
-function loadClient(document, locale = "en", pluginNavigation, navigation) {
+function loadClient(document, locale = "en", pluginNavigation, navigation, agentTeams) {
   const source = readFileSync(CLIENT, "utf8")
   let captured = null
   const windowStub = { __ModuleLoader__: { load: (module) => { captured = module } } }
@@ -218,8 +218,9 @@ function loadClient(document, locale = "en", pluginNavigation, navigation) {
     },
     pluginNavigation: pluginNavigation,
     layout: navigation ? navigation.layout : undefined,
+    remote: { agentTeams: agentTeams },
   })
-  return { runtime, slots, metas, injected: document.injected }
+  return { runtime, slots, metas, inject: module.inject || [], injected: document.injected }
 }
 
 function setupClient(t, options = {}) {
@@ -228,7 +229,7 @@ function setupClient(t, options = {}) {
   globalThis.document = document
   let client
   try {
-    client = loadClient(document, options.locale, options.pluginNavigation, options.navigation)
+    client = loadClient(document, options.locale, options.pluginNavigation, options.navigation, options.agentTeams)
   } catch (error) {
     globalThis.document = previousDocument
     throw error
@@ -881,7 +882,7 @@ test("归档开关：开态为中性深色，不含绿色 token，靠旋钮位�
 
 async function mountInput(t, options = {}) {
   const server = serveApi(t, options)
-  const client = setupClient(t, { locale: options.locale })
+  const client = setupClient(t, { locale: options.locale, agentTeams: options.agentTeams })
   const props = "sessionId" in options ? { sessionId: options.sessionId } : {}
   const render = (override) => client.runtime.render(client.slots["conversation.input.left"], override || props)
   return { server, client, render, tree: await render() }
@@ -1025,5 +1026,83 @@ test("输入栏开关：写入失败回滚到原状态，不抛错", async (t) =
   await flush()
   const tree = await mounted.render()
   assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "on", "failed write restores the previous state")
+})
+
+test("输入栏开关：客户端声明注入 remote，但不硬依赖 remote.agentTeams", async (t) => {
+  const mounted = await mountInput(t, { sessionId: "s-inject", session: { enabled: false, overridden: false } })
+  assert.ok(mounted.client.inject.includes("remote"), "remote is part of the client inject declaration")
+  assert.equal(mounted.client.inject.includes("remote.agentTeams"), false,
+    "the optional team namespace is not hard-injected — a missing service must not stop apply()")
+})
+
+test("输入栏开关：开启插件时一并打开官方智能体团队协作开关", async (t) => {
+  const calls = []
+  const agentTeams = {
+    setEnabled: async (sessionId, enabled) => {
+      calls.push([sessionId, enabled])
+      return { ok: true, value: undefined }
+    },
+  }
+  const mounted = await mountInput(t, {
+    sessionId: "s-team-on", session: { enabled: false, overridden: false }, agentTeams,
+  })
+  await toggleOf(mounted.tree).props.onClick()
+  await flush()
+  assert.deepEqual(calls, [["s-team-on", true]], "official switch gets the slot session id and ON")
+  assert.equal(mounted.server.postSessionCalls().length, 1, "our /session write still happens")
+  assert.equal(toggleOf(await mounted.render()).props["data-dsh-leader-toggle-state"], "on")
+})
+
+test("输入栏开关：官方开关失败只降级，插件保持 ON 且记录日志", async (t) => {
+  const previousInfo = console.info
+  const logs = []
+  console.info = (message) => { logs.push(String(message)) }
+  t.after(() => { console.info = previousInfo })
+  const cases = [
+    { name: "not-ok", setEnabled: async () => ({ ok: false, error: { message: "root only" } }) },
+    { name: "rejected", setEnabled: async () => { throw new Error("offline") } },
+  ]
+  for (const item of cases) {
+    const mounted = await mountInput(t, {
+      sessionId: "s-team-" + item.name,
+      session: { enabled: false, overridden: false },
+      agentTeams: { setEnabled: item.setEnabled },
+    })
+    await toggleOf(mounted.tree).props.onClick()
+    await flush()
+    assert.equal(toggleOf(await mounted.render()).props["data-dsh-leader-toggle-state"], "on", item.name + ": our plugin stays on")
+    assert.equal(mounted.server.postSessionCalls().length, 1, item.name + ": /session write completed")
+  }
+  assert.equal(logs.length, 2, "each official failure is logged once")
+  assert.ok(logs[0].includes("root only"))
+  assert.ok(logs[1].includes("offline"))
+})
+
+test("输入栏开关：关闭插件时不联动关闭官方开关", async (t) => {
+  const calls = []
+  const agentTeams = {
+    setEnabled: async (sessionId, enabled) => { calls.push([sessionId, enabled]); return { ok: true } },
+  }
+  const mounted = await mountInput(t, {
+    sessionId: "s-team-off", session: { enabled: true, overridden: false }, agentTeams,
+  })
+  await toggleOf(mounted.tree).props.onClick()
+  await flush()
+  assert.deepEqual(calls, [], "OFF never writes the official switch")
+  assert.equal(toggleOf(await mounted.render()).props["data-dsh-leader-toggle-state"], "off")
+})
+
+test("输入栏开关：remote.agentTeams 缺失或无 setEnabled 时照常切换，不抛错", async (t) => {
+  for (const agentTeams of [undefined, {}]) {
+    const mounted = await mountInput(t, {
+      sessionId: "s-no-team",
+      session: { enabled: false, overridden: false },
+      agentTeams,
+    })
+    await toggleOf(mounted.tree).props.onClick()
+    await flush()
+    assert.equal(toggleOf(await mounted.render()).props["data-dsh-leader-toggle-state"], "on")
+    assert.equal(mounted.server.postSessionCalls().length, 1)
+  }
 })
 

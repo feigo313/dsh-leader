@@ -358,6 +358,7 @@ window.__ModuleLoader__.load({
     function SessionOrchestrationToggle(props) {
       const t = props.t
       const sessionId = props.sessionId
+      const enableOfficialTeam = props.enableOfficialTeam
       const validSession = typeof sessionId === "string" && sessionId.trim().length > 0
       const [enabled, setEnabled] = useState(null)
       const [readFailed, setReadFailed] = useState(false)
@@ -412,6 +413,12 @@ window.__ModuleLoader__.load({
           }, t)
           if (own !== seq.current) return
           if (typeof body.enabled === "boolean") setEnabled(body.enabled)
+          /* One-way best effort: turning our robot on also enables the host's
+             "Enable agent teamwork" switch when that remote is available.
+             No symmetric write on OFF — disabling teams asks for user consent. */
+          if (next === true && body.enabled !== false && typeof enableOfficialTeam === "function") {
+            try { enableOfficialTeam(sessionId) } catch (error) { /* best effort only */ }
+          }
         } catch (error) {
           if (own === seq.current) setEnabled(!next)
         }
@@ -882,7 +889,11 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ["slots", "locale", "pluginNavigation", "layout"],
+      /* "remote" is a baseline host service. "remote.agentTeams" is
+         deliberately NOT declared here: injecting a missing namespace would
+         stop apply() from running when the team plugin is off. The button
+         reads it guarded at click time instead. */
+      inject: ["slots", "locale", "pluginNavigation", "layout", "remote"],
       apply(ctx) {
         if (typeof document !== "undefined") ensureStyles(document)
         const readLocale = () => {
@@ -943,7 +954,31 @@ window.__ModuleLoader__.load({
         }
         const BoundPluginSection = LocaleBound(LeaderPluginSection, { openSubagent: openSubagent })
 
-        const BoundSessionToggle = LocaleBound(SessionOrchestrationToggle)
+        /* Best-effort alignment with the official "Enable agent teamwork"
+           switch. remote.agentTeams is optional (the team plugin may be off),
+           the setter only accepts root sessions, and any failure — a missing
+           service, a thrown call, response.ok === false — is logged and
+           swallowed. It must never roll back our own /session write. */
+        const enableOfficialTeam = (sessionId) => {
+          let call
+          try {
+            const agentTeams = ctx.remote && ctx.remote.agentTeams
+            if (!agentTeams || typeof agentTeams.setEnabled !== "function") return
+            call = agentTeams.setEnabled(sessionId, true)
+          } catch (error) {
+            console.info("[dsh-leader] official agent-team switch unavailable: " + messageOf(error, () => "unknown error"))
+            return
+          }
+          Promise.resolve(call).then((response) => {
+            if (response && response.ok === true) return
+            const detail = response && response.error && response.error.message
+            console.info("[dsh-leader] official agent-team switch not enabled: " + (detail || "request failed"))
+          }, (error) => {
+            console.info("[dsh-leader] official agent-team switch unavailable: " + messageOf(error, () => "unknown error"))
+          })
+        }
+
+        const BoundSessionToggle = LocaleBound(SessionOrchestrationToggle, { enableOfficialTeam })
         ctx.slots.inject("conversation.input.left", () => ctx.slots.register({
           name: "conversation.input.left",
           id: "dsh-leader-toggle",
