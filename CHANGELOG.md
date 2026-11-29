@@ -4,6 +4,12 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.4.4 (2026-11-29)
+
+### Fixed
+
+- Pinned the npm package's `readme` field to the full English `README.md`. The field was previously absent, so npm's `PackageJson.prepare()` discovery matched `README.zh.md` through the `README.*` glob and the npmjs page rendered the Chinese document. Registry metadata now carries the English text; both `README.md` and `README.zh.md` remain in the tarball. Documentation-only fix; no functional changes.
+
 ## 0.4.3 (2026-11-29)
 
 ### Fixed

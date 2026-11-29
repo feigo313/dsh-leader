@@ -4,6 +4,12 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.4.4 (2026-11-29)
+
+### 修复
+
+- 在 npm 包的 `readme` 字段固定写入英文 `README.md` 全文。此前该字段缺失，npm 的 `PackageJson.prepare()` 探测经 `README.*` 通配先命中 `README.zh.md`，npmjs 页因此展示中文文档。现在 registry 元数据携带英文全文；tarball 中 `README.md` 与 `README.zh.md` 双语文件均保留。纯文档修复，无功能变更。
+
 ## 0.4.3 (2026-11-29)
 
 ### 修复
