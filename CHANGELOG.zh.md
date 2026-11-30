@@ -4,12 +4,13 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
-## Unreleased
+## 0.5.0 (2026-11-30)
 
 ### 变更
 
 - **合同出厂默认关闭。** `lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 默认 `false`。在会话内开启之前，新装不注入合同、不跑派活门禁与自我执行门禁，自动路径同样静默：不记生命周期、不写 subagent/session 审计、不自动归档、不跑启动清扫、不归档被关闭会话的子代理。开启是会话级动作（输入栏机器人按钮，或 `/leader on`）；显式命令（`/leader close`、`/leader close --idle`、`/leader reset`）不受此限。README（中英双语）、市场条目与本更新日志均已按此默认值更新。
 - **本地 HTTP 写接口更严格。** `/dsh-leader/api/*` 下的 `POST` / `PATCH` / `PUT` / `DELETE` 现在要求 `content-type: application/json`（其他类型返回 415，同时会强制浏览器预检）。携带 `Sec-Fetch-Site` 且既非 `same-origin` 也非 `none` 的浏览器写请求返回 403；没有该头时 `Origin` 必须与 `Host` 匹配。两个头都不带的请求（curl、本地脚本）照常放行，`GET` 保持开放；无 body 的 `DELETE` 同样需要 JSON content type。
+- **团队退役开关改为事件时读取。** `teamArchiveOnRetire` 不再在 apply 期决定 `tools/post-execute` 与 `session/event` 监听器是否注册：两者恒注册，回调内按实时配置判定，因此在 `$DSH_HOME/dsh-leader/config.json` 里开或关后，下一次事件即生效，不再需要重启宿主。开关关闭时回调先返回、不做任何工作，默认仍是零副作用。
 
 ### 新增
 

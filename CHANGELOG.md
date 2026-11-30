@@ -4,12 +4,13 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
-## Unreleased
+## 0.5.0 (2026-11-30)
 
 ### Changed
 
 - **The contract now ships off.** `enabled` defaults to `false` in `lib/config.js` and `cordis.patch.yml`. Until a session is turned on, a fresh install injects no contract, runs no dispatch or self-execution gate, and keeps every automatic path silent: no lifecycle accounting, no subagent/session audit events, no automatic archiving, no startup idle sweep and no session-close archive. Turning on is a per-session action (the robot button in the input bar, or `/leader on`); explicit commands (`/leader close`, `/leader close --idle`, `/leader reset`) still work. The README (both languages), the market entry and this changelog state that default.
 - **Local HTTP write endpoints are stricter.** `POST` / `PATCH` / `PUT` / `DELETE` under `/dsh-leader/api/*` now require `content-type: application/json` (anything else gets 415, which also forces a browser preflight). A browser write is rejected with 403 when `Sec-Fetch-Site` is present and is neither `same-origin` nor `none`; without that header an `Origin` must match `Host`. Requests with neither header — curl and local scripts — still pass, and `GET` stays open. A bodyless `DELETE` also needs the JSON content type.
+- **The team-retire switch is now read at event time.** `teamArchiveOnRetire` no longer decides at apply whether the `tools/post-execute` and `session/event` observers exist: both are always registered and each callback checks the live config, so flipping the switch in `$DSH_HOME/dsh-leader/config.json` takes effect on the next event instead of needing a host restart. While the switch is off the callbacks return before doing any work, so the default stays zero-side-effect.
 
 ### Added
 
