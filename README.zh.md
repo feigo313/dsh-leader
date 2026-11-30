@@ -39,7 +39,7 @@
 - **注入**：只对根会话返回合同文本；`origin=subagent`、`delegationDepth>0`、有 `parentSession(Id)` 的会话一律返回空串。
 - **开关**：出厂默认关闭——`lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 都是 `false`，新装不注入、不拦任何调用。在会话内点输入栏机器人按钮或执行 `/leader on` 开启，`/leader off` 关闭。取得 session id 且会话状态可写时开关是会话级；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 `sessionScoped:false`。关闭期间：不注入合同、不跑派活门禁与自我执行门禁；自动路径同样静默——生命周期记账、subagent/session 审计、自动归档、启动清扫、会话关闭归档全部不做；显式命令（`/leader close`、`/leader close --idle`、`/leader reset`）不受此限。
 - **官方团队开关提示**：从输入栏机器人按钮开启会话时，若官方「启用智能体团队协作」开关为关，按钮上方弹出可关闭提示，请用户打开官方开关以获取完整权限。插件只读该开关（`isEnabled`），永不写入。
-- **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不解析。
+- **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不解析。单条派活正文上限 20000 字符（`MAX_PROMPT_CHARS`）：超长会在解析 `[ROUTE]` 头之前被拒，原因码 `prompt-too-long`，错误文案写明实际字符数；请拆成多条派活——改 `[ROUTE]` 头不会让它通过。
 - **模型 / effort 对账**：`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
 - **切片登记**：会话级 scope 表；同一产物路径只允许一个 owner（按声明判定）。公共文件（README / package.json / index.js / 锁文件）默认单 owner。`enforce` 下后到的冲突调用被整次拒绝，已派出的不撤销。
 - **生命周期**：`subagent/end` 记 runId / 子会话 id / 父会话 id / stopReason / 耗时；`activeCount` 按父会话分别计数。默认**自动归档**：完成的子代理在 `reuseWindowMinutes` 后归档，窗口内仍可复用，窗口外清出名单（`archiveOnComplete=true`，计时器 `unref`，进程可退出）。自动归档调 `archiveSession(childId, {stopActivity:false})`，不让宿主背着用户停活动；`/leader close <agent>` 传 `stopActivity:true`（活跃 / 未知会话错误分开提示）。每个自动计时器捕获自己这一代的 run，只清同代记录：同一 child id 期间起了新 run 时，在途归档不动新记录与计时器（如实报 `superseded`）。另两个归档时机：`session/disposed`（会话关闭）归档该会话已跟踪的直接子代理；`teamArchiveOnRetire=true` 时在 `agent_teams_remove_member` 成功后，用参数 / 结果 / `team/member` 映射解析 session id 归档，解析不到记 `degraded` 跳过。
@@ -67,7 +67,7 @@
 - **门禁强度卡**：一个旋钮统管四个门禁键（`routeGate` / `routeModelCheck` / `selfExecCheck` / `selfExecReadRun`），分宽松 / 标准 / 严格三档。
 - **子代理归档卡**：切换完成即归档并设置复用窗口（分钟）。
 
-宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）：
+宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）。写方法（`POST` / `PATCH` / `PUT` / `DELETE`）必须带 `content-type: application/json`，否则 415（浏览器因此必发预检）；浏览器写请求带 `Sec-Fetch-Site` 且不是 `same-origin` / `none` 时 403，该头缺失时 `Origin` 必须与 `Host` 一致。两个头都没有的本机客户端（curl / node 脚本）放行；`GET` 只读，保持宽松。无 body 的 `DELETE` 同样要带 JSON content-type：
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |

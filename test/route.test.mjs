@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseDispatchHeader, normalizeRouteForm, MAX_PROMPT_CHARS } from '../lib/route.js'
+import {
+  parseDispatchHeader,
+  normalizeRouteForm,
+  MAX_PROMPT_CHARS,
+  PARSE_REASON,
+} from '../lib/route.js'
 
 const good = [
   '[ROUTE] 形态=subagent｜理由=单点实现｜写入范围=src/a/｜验收=npm test 全绿',
@@ -97,22 +102,43 @@ test('非字符串 prompt：ok=false 并说明收到的类型', () => {
   }
 })
 
-test('超长 prompt：按长度先拒，不做解析', () => {
+test('超长 prompt：按长度先拒，reason 专用，不与缺头混淆', () => {
   const r = parseDispatchHeader('x'.repeat(MAX_PROMPT_CHARS + 1))
   assert.equal(r.ok, false)
+  assert.equal(r.reason, PARSE_REASON.PROMPT_TOO_LONG)
+  assert.equal(r.reason, 'prompt-too-long')
   assert.equal(r.route, null)
-  assert.ok(r.errors[0].includes('超长'), r.errors[0])
+  assert.deepEqual(r.slices, [])
+  assert.ok(r.errors[0].includes('派活正文超长'), r.errors[0])
+  assert.ok(r.errors[0].includes(String(MAX_PROMPT_CHARS + 1)), r.errors[0])
   assert.ok(r.errors[0].includes(String(MAX_PROMPT_CHARS)), r.errors[0])
+  assert.ok(r.errors[0].includes('请先拆小'), r.errors[0])
+  assert.ok(r.errors[0].includes('不是缺 [ROUTE] 头'), r.errors[0])
+})
+
+test('长度边界：恰好 20000 字符的合法派活头通过，20001 被拒', () => {
+  const head = '[ROUTE] 形态=subagent｜理由=边界｜写入范围=src/｜验收=ok\n'
+  const exact = head + 'x'.repeat(MAX_PROMPT_CHARS - head.length)
+  assert.equal(exact.length, MAX_PROMPT_CHARS)
+  const edge = parseDispatchHeader(exact)
+  assert.equal(edge.ok, true, edge.errors.join(' / '))
+  assert.equal(edge.reason, null)
+
+  const over = parseDispatchHeader(exact + 'x')
+  assert.equal(over.ok, false)
+  assert.equal(over.reason, PARSE_REASON.PROMPT_TOO_LONG)
 })
 
 test('空 prompt / 首行不是 ROUTE / ROUTE 不在第一行', () => {
   const empty = parseDispatchHeader('   \n\n')
   assert.equal(empty.ok, false)
+  assert.equal(empty.reason, PARSE_REASON.PROMPT_EMPTY)
   assert.ok(empty.errors[0].includes('[ROUTE]'), empty.errors[0])
 
   // [ROUTE] 只在行中间出现（不是头）→ 按「首行不是头」报，不误判成位置错误
   const noHead = parseDispatchHeader('先做点别的\n再写 [ROUTE]')
   assert.equal(noHead.ok, false)
+  assert.equal(noHead.reason, PARSE_REASON.ROUTE_HEADER_MISSING)
   assert.ok(noHead.errors[0].includes('首行不是 [ROUTE] 头'), noHead.errors[0])
 
   const misplaced = parseDispatchHeader('任务标题\n[ROUTE] 形态=subagent｜理由=x｜写入范围=s｜验收=ok')
@@ -153,6 +179,7 @@ test('切片编号重复 / 坏切片头都要报错', () => {
 
 test('字段重复声明与坏字段段', () => {
   const r = parseDispatchHeader('[ROUTE] 形态=subagent｜理由=a｜理由=b｜写入范围=src/｜验收=ok｜孤段')
+  assert.equal(r.reason, PARSE_REASON.INVALID_DECLARATION)
   assert.equal(r.ok, false)
   assert.ok(r.errors.some((e) => e.includes('重复声明')), r.errors.join(' / '))
   assert.ok(r.errors.some((e) => e.includes('坏字段段')), r.errors.join(' / '))

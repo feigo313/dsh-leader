@@ -77,12 +77,21 @@ function harness(t, options = {}) {
   return { home, ctx, routes, sections, handlers, runtime }
 }
 
-/** Node 请求桩：Readable 负责 data/end，附加 method/url/socket。 */
+/** 写方法：与 lib/http-api.js 的守卫口径一致，请求桩默认补 JSON content-type。 */
+const WRITE_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE'])
+
+/**
+ * Node 请求桩：Readable 负责 data/end，附加 method/url/socket。
+ * 写方法默认带 content-type: application/json（真实客户端口径）；
+ * contentType: null 显式不带头，字符串覆盖具体取值；headers 用于 Sec-Fetch-Site / Origin。
+ */
 function makeRequest({
   method = 'GET',
   url = '/',
   body,
   remoteAddress = '127.0.0.1',
+  headers,
+  contentType,
 } = {}) {
   const chunks = body === undefined
     ? []
@@ -90,7 +99,12 @@ function makeRequest({
   const req = Readable.from(chunks)
   req.method = method
   req.url = url
-  req.headers = {}
+  const merged = Object.assign({}, headers ?? {})
+  const hasContentType = Object.keys(merged).some((key) => key.toLowerCase() === 'content-type')
+  if (WRITE_METHODS.has(String(method).toUpperCase()) && contentType !== null && !hasContentType) {
+    merged['content-type'] = typeof contentType === 'string' ? contentType : 'application/json'
+  }
+  req.headers = merged
   req.socket = remoteAddress === null ? {} : { remoteAddress }
   return req
 }
@@ -356,6 +370,128 @@ test('405：路径存在但方法不在白名单', async (t) => {
     assert.equal(json.error.code, 'method_not_allowed')
     assert.ok(String(headers.allow ?? '').length > 0)
   }
+})
+
+// —— 写方法守卫（CSRF）：非 JSON → 415；跨站 → 403；same-origin / 无头 → 放行 ——
+
+test('写方法守卫：非 application/json 的 content-type 一律 415，且写不生效', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const cases = [
+    { method: 'POST', url: api('/session'), body: { sessionId: 's1', enabled: true }, contentType: 'text/plain' },
+    { method: 'PATCH', url: api('/config'), body: { order: 9100 }, contentType: 'application/x-www-form-urlencoded' },
+    { method: 'PUT', url: api('/protocol'), body: 'x', contentType: null },
+    { method: 'DELETE', url: api('/config'), body: { keys: ['order'] }, contentType: 'text/plain; charset=utf-8' },
+  ]
+  for (const item of cases) {
+    const { status, json } = await call(route, item)
+    assert.equal(status, 415, item.method + ' ' + item.url + ' / ' + String(item.contentType))
+    assert.equal(json.ok, false)
+    assert.equal(json.error.code, 'unsupported_media_type')
+  }
+  const state = await call(route, { url: api('/state') })
+  assert.equal(state.json.order, 8000, '被 415 拦下的写不得生效')
+  assert.equal(
+    (await call(route, { url: api('/session?sessionId=s1') })).json.overridden,
+    false,
+    '被 415 拦下的会话开关不得落库',
+  )
+})
+
+test('写方法守卫：application/json 带 charset 参数仍放行', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const { status, json } = await call(route, {
+    method: 'POST',
+    url: api('/session'),
+    body: { sessionId: 's-json', enabled: true },
+    contentType: 'application/json; charset=utf-8',
+  })
+  assert.equal(status, 200)
+  assert.equal(json.ok, true)
+})
+
+test('写方法守卫：浏览器跨站写 403，且写不生效', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const sites = ['cross-site', 'same-site', ' Cross-Site ']
+  for (const site of sites) {
+    const blocked = await call(route, {
+      method: 'PATCH',
+      url: api('/config'),
+      body: { routeGate: 'off' },
+      headers: { 'sec-fetch-site': site },
+    })
+    assert.equal(blocked.status, 403, site)
+    assert.equal(blocked.json.error.code, 'cross_site_write')
+  }
+  // 头名大小写不敏感（Node 会小写，纯对象桩也要兼容）
+  const upper = await call(route, {
+    method: 'POST',
+    url: api('/session'),
+    body: { sessionId: 's-upper', enabled: true },
+    headers: { 'Sec-Fetch-Site': 'cross-site' },
+  })
+  assert.equal(upper.status, 403)
+  assert.equal((await call(route, { url: api('/state') })).json.routeGate, 'audit', '跨站写不得生效')
+})
+
+test('写方法守卫：same-origin / none 放行；GET 不受 Sec-Fetch-Site 影响', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  for (const site of ['same-origin', 'none']) {
+    const ok = await call(route, {
+      method: 'PATCH',
+      url: api('/config'),
+      body: { order: 9100 },
+      headers: { 'sec-fetch-site': site },
+    })
+    assert.equal(ok.status, 200, site)
+  }
+  const get = await call(route, { url: api('/state'), headers: { 'sec-fetch-site': 'cross-site' } })
+  assert.equal(get.status, 200, 'GET 只读，保持宽松')
+})
+
+test('写方法守卫：缺 Sec-Fetch-Site 时用 Origin 对齐 Host', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const allowed = await call(route, {
+    method: 'POST',
+    url: api('/session'),
+    body: { sessionId: 's-origin', enabled: true },
+    headers: { origin: 'http://127.0.0.1:64643', host: '127.0.0.1:64643' },
+  })
+  assert.equal(allowed.status, 200)
+
+  const blocked = await call(route, {
+    method: 'POST',
+    url: api('/session'),
+    body: { sessionId: 's-evil', enabled: true },
+    headers: { origin: 'https://evil.example', host: '127.0.0.1:64643' },
+  })
+  assert.equal(blocked.status, 403)
+  assert.equal(blocked.json.error.code, 'cross_origin_write')
+
+  const opaque = await call(route, {
+    method: 'DELETE',
+    url: api('/config'),
+    body: { keys: ['order'] },
+    headers: { origin: 'null', host: '127.0.0.1:64643' },
+  })
+  assert.equal(opaque.status, 403)
+  assert.equal(opaque.json.error.code, 'cross_origin_write')
+})
+
+test('写方法守卫：没有任何 Fetch 元数据的本机客户端放行（curl / node 口径）', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const { status, json } = await call(route, {
+    method: 'POST',
+    url: api('/session'),
+    body: { sessionId: 's-curl', enabled: true },
+  })
+  assert.equal(status, 200)
+  assert.equal(json.ok, true)
 })
 
 test('PATCH /config：合法补丁 200，且 /state、section 实时生效', async (t) => {

@@ -32,6 +32,7 @@ First line of the subagent prompt, format (full-width or half-width separators b
 - model is provider/model or a bare model; effort is one of the target model's declared efforts (off|minimal|low|medium|high|xhigh|max|none when the host declares none).
 - A declared model/effort must match the actual dispatch parameters; the plugin reconciles it, records mismatches, and denies under enforce.
 - The plugin only checks that declarations exist and do not conflict; it cannot verify they are true — so do not write boilerplate.
+- A prompt is capped at 20,000 characters. A longer prompt is rejected before the header is parsed, with its own reason (prompt-too-long) that states N > 20000; split it into smaller dispatches instead of retrying with an edited header.
 
 4. Slicing and parallelism
 Parallelism is not writing the same task several times; it is cutting the work into disjoint slices, each written separately.

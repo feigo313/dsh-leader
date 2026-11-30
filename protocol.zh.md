@@ -32,6 +32,7 @@ Boss 的指令随时可能进来。任何时刻你都要能立刻回话；不许
 - model 写 provider/model 或纯 model；effort 必须取目标模型声明的档位（宿主没声明时用 off|minimal|low|medium|high|xhigh|max|none）。
 - 声明了 model/effort 就必须与实际派发参数一致，插件会对账；不一致会被记账，enforce 下会被拒。
 - 插件只验证「声明存在且互不冲突」，不验证声明是否属实——所以别写场面话。
+- 单条派活正文上限 20000 字符；超长会在解析 [ROUTE] 头之前被拒，原因码 prompt-too-long，文案写明 N > 20000 字符。请拆成多条派活，不要靠改 [ROUTE] 头重试。
 
 四、切片与并行
 并行不是同题多写，是把活切成互不相交的片，各写各的。
