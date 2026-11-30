@@ -79,7 +79,7 @@ function harness(options = {}) {
 function mount(t, { config = {}, ...options } = {}) {
   tempHome(t)
   const h = harness(options)
-  const runtime = apply(h.ctx, config)
+  const runtime = apply(h.ctx, { enabled: true, ...config })
   t.after(() => runtime.dispose())
   return { ...h, runtime }
 }
@@ -749,7 +749,7 @@ test('selfExecReadRun=enforce：deny 理由带窗口余量（当前窗口 X/Y、
   let now = 1_000_000
   const runtime = createLeaderRuntime({
     now: () => now,
-    config: { selfExecCheck: 'off', selfExecReadRun: 'enforce' },
+    config: { enabled: true, selfExecCheck: 'off', selfExecReadRun: 'enforce' },
   })
   t.after(() => runtime.dispose())
 

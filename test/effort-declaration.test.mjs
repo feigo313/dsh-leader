@@ -88,6 +88,7 @@ function harness(t, options = {}) {
     return () => {}
   }
   const runtime = apply(ctx, {
+    enabled: true,
     routeGate: 'audit',
     selfExecCheck: 'off',
     selfExecReadRun: 'off',

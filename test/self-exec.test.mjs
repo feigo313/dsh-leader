@@ -51,7 +51,7 @@ function harness(t, config = {}) {
       return () => {}
     },
   }
-  const runtime = apply(ctx, config)
+  const runtime = apply(ctx, { enabled: true, ...config })
   t.after(() => runtime.dispose())
   return { handlers, routes, runtime }
 }
@@ -75,7 +75,7 @@ function clockAt(start = 1_000_000) {
 function clockRuntime(t, config = {}) {
   tempHome(t)
   const clock = clockAt()
-  const runtime = createLeaderRuntime({ now: clock.now, config })
+  const runtime = createLeaderRuntime({ now: clock.now, config: { enabled: true, ...config } })
   t.after(() => runtime.dispose())
   return { runtime, clock, gate: (exec, next = allowNext) => runtime.preExecute(exec, next) }
 }
@@ -510,6 +510,22 @@ test('off：不拦截也不记账', async (t) => {
     assert.deepEqual(await g(exec, allowNext), { kind: 'allow' })
   }
   assert.equal(selfEvents(h).length, 0)
+})
+
+test('合同关闭（出厂默认 OFF）：self-exec 不拦、不记 denied 审计', async (t) => {
+  tempHome(t)
+  const runtime = createLeaderRuntime({ config: {} })
+  t.after(() => runtime.dispose())
+  assert.equal(runtime.config.enabled, false, '出厂默认必须是 OFF')
+
+  const allow = async () => ({ kind: 'allow' })
+  assert.deepEqual(await runtime.preExecute(writeExec('src/a.js'), allow), { kind: 'allow' })
+  assert.deepEqual(await runtime.preExecute(writeExec('src/b.js'), allow), { kind: 'allow' },
+    'OFF 时第 2 个不同路径的写也不拦')
+  assert.equal(runtime.stats().deniedCount, 0, 'OFF 不记 denied')
+  assert.equal(runtime.stats().deniesByGate['self-execution'], 0)
+  assert.equal(runtime.readAudit().filter((row) => row.event === 'self-execution').length, 0,
+    'OFF 不记 self-execution 审计')
 })
 
 test('子代理 / 嵌套会话：两条判定线都不生效', async (t) => {

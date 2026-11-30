@@ -63,10 +63,16 @@ function harness(t, options = {}) {
     }
   }
   // D2：宿主 settings 服务桩（describe() → [{ ns, value }]），不传就当读不到。
-  if (options.settings) {
-    ctx.get = (name) => (name === 'settings' ? options.settings : undefined)
+  // 官方团队开关 / 根 agent 也只在这里暴露，用于 /session.teamMode 的只读快照。
+  if (options.settings || 'agentTeams' in options || 'agents' in options) {
+    ctx.get = (name) => {
+      if (name === 'settings') return options.settings
+      if (name === 'agentTeams') return options.agentTeams
+      if (name === 'agents') return options.agents
+      return undefined
+    }
   }
-  const runtime = apply(ctx, options.config ?? {})
+  const runtime = apply(ctx, Object.assign({ enabled: true }, options.config))
   t.after(() => runtime.dispose())
   return { home, ctx, routes, sections, handlers, runtime }
 }
@@ -651,7 +657,7 @@ test('GET/POST /session：会话级读写与状态文件', async (t) => {
 
   const initial = await call(route, { url: api('/session?sessionId=s-a') })
   assert.equal(initial.status, 200)
-  assert.deepEqual(initial.json, { enabled: true, overridden: false })
+  assert.deepEqual(initial.json, { enabled: true, overridden: false, teamMode: null })
 
   const written = await call(route, {
     method: 'POST',
@@ -662,11 +668,11 @@ test('GET/POST /session：会话级读写与状态文件', async (t) => {
   assert.equal(written.json.ok, true)
 
   const after = await call(route, { url: api('/session?sessionId=s-a') })
-  assert.deepEqual(after.json, { enabled: false, overridden: true })
+  assert.deepEqual(after.json, { enabled: false, overridden: true, teamMode: null })
 
   // 其它会话不受影响
   const other = await call(route, { url: api('/session?sessionId=s-b') })
-  assert.deepEqual(other.json, { enabled: true, overridden: false })
+  assert.deepEqual(other.json, { enabled: true, overridden: false, teamMode: null })
 
   // 注入侧同样实时生效
   assert.equal(h.runtime.text({ agent: { id: 's-a' } }), '')
@@ -674,6 +680,48 @@ test('GET/POST /session：会话级读写与状态文件', async (t) => {
 
   const stateFile = JSON.parse(readFileSync(join(h.home, 'dsh-leader', 'session-state.json'), 'utf8'))
   assert.equal(stateFile.sessions['s-a'].enabled, false)
+})
+
+test('GET/POST /session：teamMode 是官方开关的只读快照，插件永不写它', async (t) => {
+  let official = false
+  let setCalls = 0
+  const agentTeams = {
+    isEnabled: () => official,
+    setEnabled: () => { setCalls += 1 },
+  }
+  const agents = { get: (sessionId) => ({ id: sessionId }) }
+  const h = harness(t, { agentTeams, agents })
+  const route = prefixRoute(h.routes)
+
+  const off = await call(route, { url: api('/session?sessionId=s-team') })
+  assert.equal(off.json.teamMode, false, 'official switch is off')
+
+  official = true
+  const on = await call(route, { url: api('/session?sessionId=s-team') })
+  assert.equal(on.json.teamMode, true)
+
+  const written = await call(route, {
+    method: 'POST',
+    url: api('/session'),
+    body: { sessionId: 's-team', enabled: true },
+  })
+  assert.equal(written.status, 200)
+  assert.equal(written.json.teamMode, true)
+  assert.equal(setCalls, 0, 'writing our own session state never touches the official switch')
+})
+
+test('GET /session：官方服务、根 agent 或读值不可用时 teamMode 为 null', async (t) => {
+  const missing = harness(t)
+  const none = await call(prefixRoute(missing.routes), { url: api('/session?sessionId=s-1') })
+  assert.equal(none.json.teamMode, null, 'no official service -> null')
+
+  const noAgent = harness(t, { agentTeams: { isEnabled: () => true }, agents: { get: () => null } })
+  const noneAgent = await call(prefixRoute(noAgent.routes), { url: api('/session?sessionId=s-1') })
+  assert.equal(noneAgent.json.teamMode, null, 'no live root agent -> null, never a guess')
+
+  const boom = harness(t, { agentTeams: { isEnabled: () => { throw new Error('closed') } }, agents: { get: (id) => ({ id }) } })
+  const threw = await call(prefixRoute(boom.routes), { url: api('/session?sessionId=s-1') })
+  assert.equal(threw.json.teamMode, null, 'a throwing probe degrades to null')
 })
 
 test('GET/POST /session：参数缺失或类型错都 400', async (t) => {

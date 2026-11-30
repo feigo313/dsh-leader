@@ -40,7 +40,7 @@ test('无文件时回落到 cordis 配置 + 出厂默认', (t) => {
   const cfg = store.get()
   assert.equal(cfg.order, 9000)
   assert.equal(cfg.routeGate, 'audit')
-  assert.equal(cfg.enabled, true)
+  assert.equal(cfg.enabled, false) // 出厂默认 OFF：开启由用户点击触发
   assert.equal(cfg.watchdog.silentMinutes, 10)
   assert.equal(store.overridden(), false)
   assert.deepEqual(normalizeConfig({ order: 9000 }), cfg)

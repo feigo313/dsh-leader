@@ -9,7 +9,7 @@ import {
 
 test('默认值与 PLAN §4.1 表格一致', () => {
   assert.deepEqual(normalizeConfig({}), {
-    enabled: true,
+    enabled: false,
     order: 8000,
     routeGate: 'audit',
     routeModelCheck: 'audit',
@@ -117,8 +117,9 @@ test('非负数窗口与正数上限的边界', () => {
 })
 
 test('布尔项只认真布尔，字符串/数字不猜', () => {
-  assert.equal(normalizeConfig({ enabled: 'false' }).enabled, true)
-  assert.equal(normalizeConfig({ enabled: 0 }).enabled, true)
+  assert.equal(normalizeConfig({ enabled: 'false' }).enabled, false)
+  assert.equal(normalizeConfig({ enabled: 0 }).enabled, false)
+  assert.equal(normalizeConfig({ enabled: true }).enabled, true)
   assert.equal(normalizeConfig({ enabled: false }).enabled, false)
   assert.equal(normalizeConfig({ routeHeaderRequired: 0 }).routeHeaderRequired, true)
   assert.equal(normalizeConfig({ archiveOnComplete: 'true' }).archiveOnComplete, true)

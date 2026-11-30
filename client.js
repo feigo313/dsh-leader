@@ -55,10 +55,6 @@ window.__ModuleLoader__.load({
       selfExecReadRun: "gate.selfExecReadRun",
     }
     const DEFAULT_REUSE_MINUTES = 15
-    /* Official team switch → robot icon refresh cadence. The client slot has no
-       session/event channel; the server mirrors team/mode into the same session
-       state read below, so re-reading /session is enough to follow the switch. */
-    const OFFICIAL_SYNC_POLL_MS = 1500
     const MIN_REUSE_MINUTES = 1
     const MAX_REUSE_MINUTES = 120
     const MODES = ["off", "audit", "enforce"]
@@ -154,6 +150,13 @@ window.__ModuleLoader__.load({
       "ui.toggle": m("显示输入栏开关", "Show input-bar toggle"),
       "ui.shown": m("显示", "Shown"),
       "ui.hidden": m("隐藏", "Hidden"),
+
+      /* Composer hint — the plugin never writes the official switch, so turning
+         the plugin ON while it is off has to be reported to the user instead. */
+      "teamHint": m(
+        "请打开官方『启用智能体团队协作』按钮以获取完整权限",
+        "Turn on the official “Enable agent teamwork” toggle to get full permissions."),
+      "teamHintClose": m("关闭提示", "Dismiss"),
     }
 
     const isZh = (snapshot) => {
@@ -289,6 +292,10 @@ window.__ModuleLoader__.load({
       unit: { fontSize: 12, color: C.faint },
       inputToggle: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", width: 28, height: 28, padding: 0, border: "none", background: "none", color: C.faint, fontFamily: "inherit", lineHeight: 1, cursor: "pointer" },
       inputToggleOn: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", width: 28, height: 28, padding: 0, border: "none", borderRadius: 7, background: C.accentWash, color: C.accent, fontFamily: "inherit", lineHeight: 1, cursor: "pointer" },
+      toggleWrap: { position: "relative", display: "inline-flex", flex: "0 0 auto" },
+      teamHint: { position: "absolute", left: 0, bottom: "calc(100% + 8px)", zIndex: 20, display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 8, boxSizing: "border-box", width: 288, maxWidth: "70vw", padding: "10px 12px", border: "1px solid " + C.accent, borderLeft: "3px solid " + C.accent, borderRadius: 8, background: "var(--dsw-alias-bg-base, #FFFFFF)", boxShadow: "0 6px 20px rgba(0,0,0,0.16)", color: C.text, fontSize: 12.5, lineHeight: 1.55, textAlign: "left", whiteSpace: "normal" },
+      teamHintText: { flex: "1 1 auto", minWidth: 0 },
+      teamHintClose: { flex: "0 0 auto", width: 20, height: 20, padding: 0, border: "none", borderRadius: 4, background: "transparent", color: C.sub, fontFamily: "inherit", fontSize: 15, lineHeight: "20px", cursor: "pointer" },
       secondary: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", height: 24, padding: "0 10px", flex: "0 0 auto", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, fontFamily: "inherit", fontSize: 12, lineHeight: "20px", cursor: "pointer", whiteSpace: "nowrap" },
       secondaryBusy: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", height: 24, padding: "0 10px", flex: "0 0 auto", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.faint, fontFamily: "inherit", fontSize: 12, lineHeight: "20px", cursor: "default", opacity: 0.65, whiteSpace: "nowrap" },
     }
@@ -362,11 +369,11 @@ window.__ModuleLoader__.load({
     function SessionOrchestrationToggle(props) {
       const t = props.t
       const sessionId = props.sessionId
-      const syncOfficialTeam = props.syncOfficialTeam
       const validSession = typeof sessionId === "string" && sessionId.trim().length > 0
       const [enabled, setEnabled] = useState(null)
       const [readFailed, setReadFailed] = useState(false)
       const [showToggle, setShowToggle] = useState(true)
+      const [teamHint, setTeamHint] = useState(false)
       const seq = useRef(0)
 
       useEffect(() => {
@@ -379,64 +386,11 @@ window.__ModuleLoader__.load({
             const body = await requestJson("/session?sessionId=" + encodeURIComponent(sessionId), undefined, t)
             if (!live || own !== seq.current) return
             setEnabled(body.enabled === true)
-            /* Close the default-state gap at load: our plugin defaults ON while
-               the official "Enable agent teamwork" switch defaults OFF. Mirror
-               the freshly loaded state once so both sides start in sync. Null
-               enabled means no authoritative state, so do not mirror it. A
-               failed mirror is logged inside syncOfficialTeam and never blocks
-               the button from rendering or rolls back our own state. */
-            if (typeof body.enabled === "boolean" && typeof syncOfficialTeam === "function") {
-              try { syncOfficialTeam(sessionId, body.enabled === true) } catch (error) { /* best effort only */ }
-            }
           } catch (error) {
             if (live && own === seq.current) setReadFailed(true)
           }
         })()
         return () => { live = false }
-      }, [sessionId, validSession, t, syncOfficialTeam])
-
-      /* Official switch → robot icon: the server half mirrors the host's
-         team/mode event into the per-session state read above, so a periodic
-         re-read keeps the icon in step when the official switch is turned off
-         (or on) from the host UI. This path never calls syncOfficialTeam —
-         mirror-driven state is already authoritative on both sides, and
-         pushing it back would fight the user's last click. Poll only while the
-         tab is visible; focus/visibility refresh covers the switch-tab case.
-         Environments without window/document events (the Node render harness)
-         skip the effect entirely. */
-      useEffect(() => {
-        if (!validSession) return undefined
-        if (typeof window === "undefined" || typeof document === "undefined") return undefined
-        if (typeof window.addEventListener !== "function") return undefined
-        if (typeof document.addEventListener !== "function") return undefined
-        let live = true
-        const refresh = async () => {
-          if (!live) return
-          const own = seq.current
-          try {
-            const body = await requestJson("/session?sessionId=" + encodeURIComponent(sessionId), undefined, t)
-            if (!live || own !== seq.current) return
-            if (typeof body.enabled === "boolean") setEnabled(body.enabled === true)
-          } catch (error) {
-            /* Keep the last known state; the next tick retries. */
-          }
-        }
-        const onVisibility = () => {
-          if (typeof document.visibilityState === "string" && document.visibilityState === "hidden") return
-          refresh()
-        }
-        const timer = setInterval(() => {
-          if (document.visibilityState === "hidden") return
-          refresh()
-        }, OFFICIAL_SYNC_POLL_MS)
-        window.addEventListener("focus", refresh)
-        document.addEventListener("visibilitychange", onVisibility)
-        return () => {
-          live = false
-          clearInterval(timer)
-          window.removeEventListener("focus", refresh)
-          document.removeEventListener("visibilitychange", onVisibility)
-        }
       }, [sessionId, validSession, t])
 
       /* Visibility is UI-only: /state.showInputToggle (default true) decides
@@ -470,33 +424,50 @@ window.__ModuleLoader__.load({
           }, t)
           if (own !== seq.current) return
           if (typeof body.enabled === "boolean") setEnabled(body.enabled)
-          /* Two-way best effort: our toggle and the host's "Enable agent
-             teamwork" switch move together when that remote is available.
-             A failed mirror never rolls back our /session write. */
-          if (typeof syncOfficialTeam === "function") {
-            try { syncOfficialTeam(sessionId, next) } catch (error) { /* best effort only */ }
-          }
+          /* The official switch is never written by this plugin. If the server
+             reports it off after an OFF -> ON click, show the one actionable
+             hint (and clear it when the user switches back off). */
+          if (next === true && body.teamMode === false) setTeamHint(true)
+          if (next === false) setTeamHint(false)
         } catch (error) {
           if (own === seq.current) setEnabled(!next)
         }
       }
 
       const title = enabled ? "Leader ON" : "Leader OFF"
-      return h("button", {
-        type: "button",
-        "data-dsh-leader-input": "orchestration",
-        "data-dsh-leader-toggle-state": enabled ? "on" : "off",
-        title: title,
-        "aria-label": title,
-        "aria-pressed": enabled ? "true" : "false",
-        style: enabled ? S.inputToggleOn : S.inputToggle,
-        onClick: () => { toggle() },
-      },
-      h("svg", { viewBox: "0 0 16 16", width: 18, height: 18, "aria-hidden": "true", focusable: "false", "data-dsh-leader-toggle-icon": "robot" },
-        h("path", { d: "M8 1.5v2.2M4.6 3.2 5.6 5", fill: "none", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" }),
-        h("rect", { x: 3.2, y: 5, width: 9.6, height: 7.3, rx: 2.2, fill: "none", stroke: "currentColor", strokeWidth: 1.4 }),
-        h("circle", { cx: 6, cy: 8.6, r: 0.9, fill: "currentColor" }),
-        h("circle", { cx: 10, cy: 8.6, r: 0.9, fill: "currentColor" })))
+      const hint = teamHint === true
+        ? h("div", {
+            style: S.teamHint,
+            role: "note",
+            "data-dsh-leader-team-hint": "1",
+          },
+          h("span", { style: S.teamHintText }, t("teamHint")),
+          h("button", {
+            type: "button",
+            "data-dsh-leader-team-hint-close": "1",
+            title: t("teamHintClose"),
+            "aria-label": t("teamHintClose"),
+            style: S.teamHintClose,
+            onClick: () => { setTeamHint(false) },
+          }, "\u00d7"))
+        : null
+      return h("div", { style: S.toggleWrap, "data-dsh-leader-toggle-wrap": "1" },
+        hint,
+        h("button", {
+          type: "button",
+          "data-dsh-leader-input": "orchestration",
+          "data-dsh-leader-toggle-state": enabled ? "on" : "off",
+          title: title,
+          "aria-label": title,
+          "aria-pressed": enabled ? "true" : "false",
+          style: enabled ? S.inputToggleOn : S.inputToggle,
+          onClick: () => { toggle() },
+        },
+        h("svg", { viewBox: "0 0 16 16", width: 18, height: 18, "aria-hidden": "true", focusable: "false", "data-dsh-leader-toggle-icon": "robot" },
+          h("path", { d: "M8 1.5v2.2M4.6 3.2 5.6 5", fill: "none", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" }),
+          h("rect", { x: 3.2, y: 5, width: 9.6, height: 7.3, rx: 2.2, fill: "none", stroke: "currentColor", strokeWidth: 1.4 }),
+          h("circle", { cx: 6, cy: 8.6, r: 0.9, fill: "currentColor" }),
+          h("circle", { cx: 10, cy: 8.6, r: 0.9, fill: "currentColor" }))))
     }
 
     function LeaderPluginPage(props) {
@@ -946,11 +917,10 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      /* "remote" is a baseline host service. "remote.agentTeams" is
-         deliberately NOT declared here: injecting a missing namespace would
-         stop apply() from running when the team plugin is off. The button
-         reads it guarded at click time instead. */
-      inject: ["slots", "locale", "pluginNavigation", "layout", "remote"],
+      /* No official-service dependency: this client never reads or writes the
+         host's agent-team switch. The server reports its state as a read-only
+         teamMode field on /session for the one-off hint. */
+      inject: ["slots", "locale", "pluginNavigation", "layout"],
       apply(ctx) {
         if (typeof document !== "undefined") ensureStyles(document)
         const readLocale = () => {
@@ -1011,31 +981,7 @@ window.__ModuleLoader__.load({
         }
         const BoundPluginSection = LocaleBound(LeaderPluginSection, { openSubagent: openSubagent })
 
-        /* Best-effort two-way mirror of the official "Enable agent teamwork"
-           switch. remote.agentTeams is optional (the team plugin may be off),
-           the setter only accepts root sessions, and any failure — a missing
-           service, a thrown call, response.ok === false — is logged and
-           swallowed. It must never roll back our own /session write. */
-        const syncOfficialTeam = (sessionId, enabled) => {
-          let call
-          try {
-            const agentTeams = ctx.remote && ctx.remote.agentTeams
-            if (!agentTeams || typeof agentTeams.setEnabled !== "function") return
-            call = agentTeams.setEnabled(sessionId, enabled)
-          } catch (error) {
-            console.info("[dsh-leader] official agent-team switch unavailable: " + messageOf(error, () => "unknown error"))
-            return
-          }
-          Promise.resolve(call).then((response) => {
-            if (response && response.ok === true) return
-            const detail = response && response.error && response.error.message
-            console.info("[dsh-leader] official agent-team switch could not be mirrored: " + (detail || "request failed"))
-          }, (error) => {
-            console.info("[dsh-leader] official agent-team switch unavailable: " + messageOf(error, () => "unknown error"))
-          })
-        }
-
-        const BoundSessionToggle = LocaleBound(SessionOrchestrationToggle, { syncOfficialTeam })
+        const BoundSessionToggle = LocaleBound(SessionOrchestrationToggle, {})
         ctx.slots.inject("conversation.input.left", () => ctx.slots.register({
           name: "conversation.input.left",
           id: "dsh-leader-toggle",

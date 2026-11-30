@@ -9,7 +9,7 @@ function mount(config = {}) {
     effect: (fn) => { fn(); return () => {} },
     systemPrompt: { section: (s) => { section = s; return () => {} } },
   }
-  apply(ctx, config)
+  apply(ctx, { enabled: true, ...config })
   return section
 }
 
@@ -65,8 +65,8 @@ test('加载期 ctx 服务未就绪（属性访问抛）不会让运行期初始
   const ctx = {}
   Object.defineProperty(ctx, 'agent', { get() { throw new Error('service not ready') } })
   const runtime = createLeaderRuntime({ ctx })
-  assert.equal(runtime.config.enabled, true)
-  assert.equal(runtime.status(null, true).enabled, true)
+  assert.equal(runtime.config.enabled, false, '出厂默认必须是 OFF')
+  assert.equal(runtime.status(null, true).enabled, false)
 })
 
 
@@ -82,9 +82,9 @@ test('坏 runs.json 不会让运行期初始化失败（TDZ 回归）', async ()
     process.env.DSH_HOME = dir
     const { createLeaderRuntime } = await import('../index.js')
     const runtime = createLeaderRuntime({ ctx: {} })
-    assert.equal(runtime.config.enabled, true)
+    assert.equal(runtime.config.enabled, false, '出厂默认必须是 OFF')
     assert.equal(typeof runtime.status, 'function')
-    assert.equal(runtime.status(null, true).enabled, true)
+    assert.equal(runtime.status(null, true).enabled, false)
   } finally {
     if (prev === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = prev

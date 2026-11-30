@@ -287,7 +287,7 @@ function serveApi(t, options = {}) {
     if (target.indexOf("/session") !== -1) {
       if (target.endsWith("/session") && init && init.method === "POST") {
         const body = JSON.parse(init.body || "{}")
-        const next = "sessionPost" in options ? options.sessionPost : { ok: true, sessionId: body.sessionId, enabled: body.enabled, overridden: true }
+        const next = "sessionPost" in options ? options.sessionPost : { ok: true, sessionId: body.sessionId, enabled: body.enabled, overridden: true, teamMode: null }
         return answer(typeof next === "function" ? next(body) : next)
       }
       return answer(sessionValue)
@@ -1065,207 +1065,81 @@ test("输入栏开关：写入失败回滚到原状态，不抛错", async (t) =
   assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "on", "failed write restores the previous state")
 })
 
-test("输入栏开关：客户端声明注入 remote，但不硬依赖 remote.agentTeams", async (t) => {
+test("输入栏开关：客户端不再注入 remote —— 不读也不写官方团队开关", async (t) => {
   const mounted = await mountInput(t, { sessionId: "s-inject", session: { enabled: false, overridden: false } })
-  assert.ok(mounted.client.inject.includes("remote"), "remote is part of the client inject declaration")
-  assert.equal(mounted.client.inject.includes("remote.agentTeams"), false,
-    "the optional team namespace is not hard-injected — a missing service must not stop apply()")
+  assert.equal(mounted.client.inject.includes("remote"), false,
+    "the client has no official-team dependency any more")
+  assert.equal(mounted.client.inject.includes("remote.agentTeams"), false)
 })
 
-test("输入栏开关：开启插件时一并打开官方智能体团队协作开关", async (t) => {
-  const calls = []
-  const agentTeams = {
-    setEnabled: async (sessionId, enabled) => {
-      calls.push([sessionId, enabled])
-      return { ok: true, value: undefined }
-    },
-  }
+test("输入栏开关：OFF→ON 且官方开关关着 → 弹可关闭提示", async (t) => {
   const mounted = await mountInput(t, {
-    sessionId: "s-team-on", session: { enabled: false, overridden: false }, agentTeams,
+    sessionId: "s-hint-off",
+    session: { enabled: false, overridden: false },
+    sessionPost: { ok: true, sessionId: "s-hint-off", enabled: true, overridden: true, teamMode: false },
   })
+  assert.equal(attrCount(mounted.tree, "data-dsh-leader-team-hint", "1"), 0, "load never shows the hint")
   await toggleOf(mounted.tree).props.onClick()
-  await flush()
-  assert.deepEqual(calls, [["s-team-on", false], ["s-team-on", true]],
-    "load mirrors the plugin's OFF state, then the click mirrors ON")
-  assert.equal(mounted.server.postSessionCalls().length, 1, "our /session write still happens")
-  assert.equal(toggleOf(await mounted.render()).props["data-dsh-leader-toggle-state"], "on")
-})
-
-test("输入栏开关：官方开关失败只降级，插件保持 ON 且记录日志", async (t) => {
-  const previousInfo = console.info
-  const logs = []
-  console.info = (message) => { logs.push(String(message)) }
-  t.after(() => { console.info = previousInfo })
-  const cases = [
-    { name: "not-ok", setEnabled: async () => ({ ok: false, error: { message: "root only" } }) },
-    { name: "rejected", setEnabled: async () => { throw new Error("offline") } },
-  ]
-  for (const item of cases) {
-    const mounted = await mountInput(t, {
-      sessionId: "s-team-" + item.name,
-      session: { enabled: false, overridden: false },
-      agentTeams: { setEnabled: item.setEnabled },
-    })
-    await toggleOf(mounted.tree).props.onClick()
-    await flush()
-    assert.equal(toggleOf(await mounted.render()).props["data-dsh-leader-toggle-state"], "on", item.name + ": our plugin stays on")
-    assert.equal(mounted.server.postSessionCalls().length, 1, item.name + ": /session write completed")
-  }
-  assert.equal(logs.length, 4, "each official failure is logged once at load and once at click")
-  assert.ok(logs[0].includes("root only"))
-  assert.ok(logs[1].includes("root only"))
-  assert.ok(logs[2].includes("offline"))
-  assert.ok(logs[3].includes("offline"))
-})
-
-test("输入栏开关：关闭插件时同步关闭官方开关", async (t) => {
-  const calls = []
-  const agentTeams = {
-    setEnabled: async (sessionId, enabled) => { calls.push([sessionId, enabled]); return { ok: true } },
-  }
-  const mounted = await mountInput(t, {
-    sessionId: "s-team-off", session: { enabled: true, overridden: false }, agentTeams,
-  })
-  await toggleOf(mounted.tree).props.onClick()
-  await flush()
-  assert.deepEqual(calls, [["s-team-off", true], ["s-team-off", false]],
-    "load mirrors the plugin's ON state, then the click mirrors OFF")
-  assert.equal(mounted.server.postSessionCalls().length, 1, "our /session write still happens")
-  assert.equal(toggleOf(await mounted.render()).props["data-dsh-leader-toggle-state"], "off")
-})
-
-test("输入栏开关：关闭官方开关失败也不阻断插件关闭", async (t) => {
-  const previousInfo = console.info
-  const logs = []
-  console.info = (message) => { logs.push(String(message)) }
-  t.after(() => { console.info = previousInfo })
-  const cases = [
-    { name: "not-ok", setEnabled: async () => ({ ok: false, error: { message: "root only" } }) },
-    { name: "rejected", setEnabled: async () => { throw new Error("offline") } },
-  ]
-  for (const item of cases) {
-    const mounted = await mountInput(t, {
-      sessionId: "s-team-off-" + item.name,
-      session: { enabled: true, overridden: false },
-      agentTeams: { setEnabled: item.setEnabled },
-    })
-    await toggleOf(mounted.tree).props.onClick()
-    await flush()
-    assert.equal(toggleOf(await mounted.render()).props["data-dsh-leader-toggle-state"], "off", item.name + ": our plugin stays off")
-    assert.equal(mounted.server.postSessionCalls().length, 1, item.name + ": /session write completed")
-  }
-  assert.equal(logs.length, 4, "each official failure is logged once at load and once at click")
-  assert.ok(logs[0].includes("root only"))
-  assert.ok(logs[1].includes("root only"))
-  assert.ok(logs[2].includes("offline"))
-  assert.ok(logs[3].includes("offline"))
-})
-
-test("输入栏开关：remote.agentTeams 缺失或无 setEnabled 时照常切换，不抛错", async (t) => {
-  for (const agentTeams of [undefined, {}]) {
-    const mounted = await mountInput(t, {
-      sessionId: "s-no-team",
-      session: { enabled: false, overridden: false },
-      agentTeams,
-    })
-    await toggleOf(mounted.tree).props.onClick()
-    await flush()
-    assert.equal(toggleOf(await mounted.render()).props["data-dsh-leader-toggle-state"], "on")
-    assert.equal(mounted.server.postSessionCalls().length, 1)
-  }
-})
-
-test("输入栏开关：初始加载 enabled=true 时把官方开关同步为 ON", async (t) => {
-  const calls = []
-  const agentTeams = {
-    setEnabled: async (sessionId, enabled) => { calls.push([sessionId, enabled]); return { ok: true } },
-  }
-  const mounted = await mountInput(t, {
-    sessionId: "s-load-on", session: { enabled: true, overridden: false }, agentTeams,
-  })
-  assert.deepEqual(calls, [["s-load-on", true]], "load mirrors plugin ON into the official switch")
-  assert.equal(mounted.server.sessionCalls().length, 1, "one /session read at load")
-  assert.equal(mounted.server.postSessionCalls().length, 0, "load never writes our /session")
-  assert.equal(toggleOf(mounted.tree).props["data-dsh-leader-toggle-state"], "on")
-  await mounted.render()
-  assert.deepEqual(calls, [["s-load-on", true]], "an unrelated rerender does not re-sync")
-})
-
-test("输入栏开关：初始加载 enabled=false 时把官方开关同步为 OFF", async (t) => {
-  const calls = []
-  const agentTeams = {
-    setEnabled: async (sessionId, enabled) => { calls.push([sessionId, enabled]); return { ok: true } },
-  }
-  const mounted = await mountInput(t, {
-    sessionId: "s-load-off", session: { enabled: false, overridden: false }, agentTeams,
-  })
-  assert.deepEqual(calls, [["s-load-off", false]], "load mirrors plugin OFF into the official switch")
-  assert.equal(mounted.server.postSessionCalls().length, 0, "load never writes our /session")
-  assert.equal(toggleOf(mounted.tree).props["data-dsh-leader-toggle-state"], "off")
-})
-
-test("输入栏开关：初始同步失败只降级，按钮照常渲染", async (t) => {
-  const previousInfo = console.info
-  const logs = []
-  console.info = (message) => { logs.push(String(message)) }
-  t.after(() => { console.info = previousInfo })
-  const cases = [
-    { name: "not-ok", setEnabled: async () => ({ ok: false, error: { message: "root only" } }) },
-    { name: "rejected", setEnabled: async () => { throw new Error("offline") } },
-  ]
-  for (const item of cases) {
-    const mounted = await mountInput(t, {
-      sessionId: "s-load-" + item.name,
-      session: { enabled: true, overridden: false },
-      agentTeams: { setEnabled: item.setEnabled },
-    })
-    assert.equal(toggleOf(mounted.tree).props["data-dsh-leader-toggle-state"], "on", item.name + ": button still renders ON")
-    assert.equal(mounted.server.postSessionCalls().length, 0, item.name + ": no /session write at load")
-  }
-  assert.equal(logs.length, 2, "each failed load mirror is logged once")
-  assert.ok(logs[0].includes("root only"))
-  assert.ok(logs[1].includes("offline"))
-})
-
-test("输入栏开关：初始 enabled 为 null 时不调用官方开关", async (t) => {
-  const calls = []
-  const agentTeams = {
-    setEnabled: async (sessionId, enabled) => { calls.push([sessionId, enabled]); return { ok: true } },
-  }
-  const mounted = await mountInput(t, {
-    sessionId: "s-load-null", session: { enabled: null, overridden: false }, agentTeams,
-  })
-  assert.deepEqual(calls, [], "null enabled is not authoritative, nothing mirrored")
-  assert.equal(mounted.server.sessionCalls().length, 1, "session was still read")
-})
-
-
-test("输入栏开关：官方关掉后下一次 /session 读取让机器人跟 OFF，且不反推官方", async (t) => {
-  const calls = []
-  const focusHandlers = []
-  const windowExtra = {
-    addEventListener: (type, fn) => { if (type === "focus") focusHandlers.push(fn) },
-    removeEventListener: (type) => { if (type === "focus") focusHandlers.length = 0 },
-  }
-  const agentTeams = {
-    setEnabled: async (sessionId, enabled) => { calls.push([sessionId, enabled]); return { ok: true } },
-  }
-  const mounted = await mountInput(t, {
-    sessionId: "s-official-off",
-    session: { enabled: true, overridden: false },
-    agentTeams,
-    windowExtra,
-  })
-  assert.equal(toggleOf(mounted.tree).props["data-dsh-leader-toggle-state"], "on")
-  assert.deepEqual(calls, [["s-official-off", true]], "load mirrors the plugin ON state once")
-  assert.equal(focusHandlers.length, 1, "the refresh hook is registered on focus")
-
-  // 官方开关被关：服务端镜像把它写进 /session，客户端下一次读取必须跟 OFF
-  mounted.server.enqueueSession({ enabled: false, overridden: true })
-  focusHandlers[0]()
   await flush()
   const tree = await mounted.render()
-  assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "off", "official OFF -> robot icon OFF")
-  assert.deepEqual(calls, [["s-official-off", true]], "refresh only reads; it never pushes the official switch")
+  const hint = oneAttr(tree, "data-dsh-leader-team-hint", "1")
+  assert.match(textOf(hint), /Enable agent teamwork/)
+  assert.match(textOf(hint), /full permissions/)
+  assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "on")
+
+  await oneAttr(tree, "data-dsh-leader-team-hint-close", "1").props.onClick()
+  await flush()
+  const closed = await mounted.render()
+  assert.equal(attrCount(closed, "data-dsh-leader-team-hint", "1"), 0, "the hint is dismissible")
+  assert.equal(toggleOf(closed).props["data-dsh-leader-toggle-state"], "on",
+    "dismissing the hint does not roll back our own state")
 })
 
+test("输入栏开关：中文环境提示文案为中文", async (t) => {
+  const mounted = await mountInput(t, {
+    locale: "zh-CN",
+    sessionId: "s-hint-zh",
+    session: { enabled: false, overridden: false },
+    sessionPost: { ok: true, sessionId: "s-hint-zh", enabled: true, overridden: true, teamMode: false },
+  })
+  await toggleOf(mounted.tree).props.onClick()
+  await flush()
+  const hint = oneAttr(await mounted.render(), "data-dsh-leader-team-hint", "1")
+  assert.match(textOf(hint), /启用智能体团队协作/)
+  assert.match(textOf(hint), /完整权限/)
+})
+
+test("输入栏开关：官方开关 true / null / 缺失时不弹提示", async (t) => {
+  const cases = [
+    { name: "true", post: { ok: true, enabled: true, overridden: true, teamMode: true } },
+    { name: "null", post: { ok: true, enabled: true, overridden: true, teamMode: null } },
+    { name: "absent", post: { ok: true, enabled: true, overridden: true } },
+  ]
+  for (const item of cases) {
+    const sessionId = "s-hint-" + item.name
+    const mounted = await mountInput(t, {
+      sessionId,
+      session: { enabled: false, overridden: false },
+      sessionPost: Object.assign({ sessionId }, item.post),
+    })
+    await toggleOf(mounted.tree).props.onClick()
+    await flush()
+    const tree = await mounted.render()
+    assert.equal(attrCount(tree, "data-dsh-leader-team-hint", "1"), 0, item.name + ": no hint")
+    assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "on")
+  }
+})
+
+test("输入栏开关：ON→OFF 时不弹提示", async (t) => {
+  const mounted = await mountInput(t, {
+    sessionId: "s-hint-offclick",
+    session: { enabled: true, overridden: false },
+    sessionPost: { ok: true, sessionId: "s-hint-offclick", enabled: false, overridden: true, teamMode: false },
+  })
+  await toggleOf(mounted.tree).props.onClick()
+  await flush()
+  const tree = await mounted.render()
+  assert.equal(attrCount(tree, "data-dsh-leader-team-hint", "1"), 0,
+    "turning the plugin off never asks for the official switch")
+  assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "off")
+})

@@ -2,5 +2,5 @@
     - id: dsh-leader
       name: dsh-leader
       config:
-        enabled: true
+        enabled: false
         order: 8000

@@ -61,7 +61,7 @@ function harness(t, config = {}, service = null) {
       return () => {}
     },
   }
-  const runtime = apply(ctx, config)
+  const runtime = apply(ctx, { enabled: true, ...config })
   t.after(() => runtime.dispose())
   return { ctx, handlers, sections, runtime }
 }
@@ -290,7 +290,7 @@ test('inject 命中 agentTeams 时缓存实例（ctx.get 不可用也能判）',
       return () => {}
     },
   }
-  const runtime = apply(ctx, {})
+  const runtime = apply(ctx, { enabled: true })
   t.after(() => runtime.dispose())
   assert.deepEqual(runtime.teamAvailability({ agent: { id: 'root-1' } }), {
     state: 'off',
