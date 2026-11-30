@@ -3,7 +3,7 @@
  *
  * 三条通道（docs/PLAN-v0.2.md §0）：
  * 1. systemPrompt.section 注入：只对根会话注入；子代理与嵌套会话跳过。
- * 2. 事件观测：subagent/start|end 记账（0 token）；watchdog 自维护 unref 计时器。
+ * 2. 事件观测：subagent/start|end 记账（0 token）；自动归档计时器 unref。
  * 3. tools/pre-execute 调用级审计/软拒：读 exec.arguments.prompt 并解析 [ROUTE] 头；
  *    不改写参数、不摘工具、不冒充物理限制（PLAN §4.3 / §7）。
  *    同一 hook 内还有「主代理自我执行检测」（docs/SELF-EXEC-DESIGN.md）：根会话未派活时
@@ -497,11 +497,8 @@ export function createLeaderRuntime(options = {}) {
     // run 滑窗镜像（D1）：self-exec.js 窗口内放行时刻，只用于 deny 理由的「距释放」。
     runHitsBySession: new Map(),
     degradedCount: 0,
-    watchdogAlerts: 0,
     abnormalEnds: 0,
     archivedCount: 0,
-    lastActivityAt: clock(),
-    watchdogAlarmed: false,
     runs: new Map(),
     completedRuns: new Map(),
     // F2：按 childId 记已归档集合与待执行的自动归档 timer，三条归档路径共用。
@@ -642,11 +639,6 @@ export function createLeaderRuntime(options = {}) {
     degrade('audit-init', error)
   }
 
-  function touch() {
-    state.lastActivityAt = clock()
-    state.watchdogAlarmed = false
-  }
-
   /**
    * 全局开关：/leader on|off 显式改过就用运行期值，否则跟随实时配置。
    * UI 通过 PATCH /config 显式改 enabled 会清掉这层运行期覆盖（见 syncGlobalEnabledPatch）。
@@ -673,7 +665,7 @@ export function createLeaderRuntime(options = {}) {
   }
 
   /**
-   * 自动路径总闸（审计 F4）：生命周期记账、自动归档、watchdog 一律按父会话判 effectiveEnabled。
+   * 自动路径总闸（审计 F4）：生命周期记账、自动归档一律按父会话判 effectiveEnabled。
    * OFF 时这些自动路径直接静默退出——不写审计、不累计计数、不落盘、不归档。
    * 显式用户命令（/leader close、/leader reset 等）不经过此闸，保持原行为。
    */
@@ -881,7 +873,7 @@ export function createLeaderRuntime(options = {}) {
         + '；sessionScoped=' + json.sessionScoped,
       '  注入文本：' + json.lines + ' 行；order=' + json.order,
       '  活跃子代理：' + json.activeCount,
-      '  watchdog：告警 ' + state.watchdogAlerts + '；异常结束 ' + state.abnormalEnds,
+      '  异常结束：' + state.abnormalEnds,
       JSON.stringify(json),
     ].join('\n')
   }
@@ -1264,7 +1256,6 @@ export function createLeaderRuntime(options = {}) {
   }
 
   function onSubagentStart(info) {
-    touch()
     try {
       if (!isPlainObject(info)) return
       const childSessionId = asString(info.id)
@@ -1342,7 +1333,6 @@ export function createLeaderRuntime(options = {}) {
   }
 
   function onSubagentEnd(info) {
-    touch()
     try {
       if (!isPlainObject(info)) return
       const resolution = findRunForEnd(info)
@@ -1525,54 +1515,6 @@ export function createLeaderRuntime(options = {}) {
       degrade('post-execute', error)
     }
     return typeof next === 'function' ? next() : { kind: 'accept' }
-  }
-
-  function startWatchdog() {
-    // 阈值每个 tick 重新读：UI 改 watchdog.* 后无需重启（轮询粒度取创建时的值）。
-    const initialSilent = Number(cfg().watchdog?.silentMinutes)
-    const tickMs = Number.isFinite(initialSilent) && initialSilent > 0
-      ? Math.min(60_000, Math.max(1_000, Math.floor((initialSilent * 60_000) / 2)))
-      : 60_000
-    const timer = setInterval(() => {
-      try {
-        if (state.disposed) return
-        // 自动路径总闸（审计 F4）：根会话 OFF 时不告警、不写审计。
-        if (!autoPathEnabled(state.currentRootSessionId)) {
-          state.watchdogAlarmed = false
-          return
-        }
-        const watchdog = cfg().watchdog
-        if (!watchdog?.enabled || !(Number(watchdog.silentMinutes) > 0)) {
-          state.watchdogAlarmed = false
-          return
-        }
-        const silentMs = Number(watchdog.silentMinutes) * 60_000
-        const activeCount = activeCountForParent(state.currentRootSessionId)
-        if (activeCount <= 0) {
-          state.watchdogAlarmed = false
-          return
-        }
-        const idleMs = clock() - state.lastActivityAt
-        if (idleMs < silentMs || state.watchdogAlarmed) return
-        state.watchdogAlarmed = true
-        state.watchdogAlerts += 1
-        record({
-          event: 'watchdog',
-          kind: 'silent',
-          activeCount,
-          silentMinutes: watchdog.silentMinutes,
-          idleMs,
-        })
-      } catch {
-        // 定时器回调内绝不抛
-      }
-    }, tickMs)
-    if (typeof timer.unref === 'function') timer.unref()
-    state.timers.add(timer)
-    return () => {
-      clearInterval(timer)
-      state.timers.delete(timer)
-    }
   }
 
   function declarationScopes(declarations) {
@@ -1862,7 +1804,6 @@ export function createLeaderRuntime(options = {}) {
         return await passThrough()
       }
 
-      touch()
       const turn = state.dispatchCount + 1
       state.dispatchCount = turn
       const args = isPlainObject(exec?.arguments) ? exec.arguments : {}
@@ -2098,7 +2039,6 @@ export function createLeaderRuntime(options = {}) {
       dispatchCount: state.dispatchCount,
       deniedCount: state.deniedCount,
       degradedCount: state.degradedCount,
-      watchdogAlerts: state.watchdogAlerts,
       abnormalEnds: state.abnormalEnds,
       archivedCount: state.archivedCount,
       trackedRuns: state.runs.size,
@@ -2496,7 +2436,6 @@ export function createLeaderRuntime(options = {}) {
     archiveIdle,
     waitForStartupScan: () => state.startupScan
       ?? Promise.resolve({ archived: 0, failed: 0, unresolved: 0 }),
-    startWatchdog,
     setWorkspaceRegistry,
     getSessionId,
     stats,
@@ -2581,7 +2520,6 @@ function createFallbackRuntime(config) {
     archiveChild: async () => ({ ok: false, reason: '运行期初始化失败' }),
     archiveIdle: async () => ({ archived: 0, failed: 0, unresolved: 0 }),
     waitForStartupScan: () => Promise.resolve({ archived: 0, failed: 0, unresolved: 0 }),
-    startWatchdog: () => () => {},
     setWorkspaceRegistry: () => {},
     getSessionId,
     selfExecStats: () => ({
@@ -2607,7 +2545,6 @@ function createFallbackRuntime(config) {
       subagentEnds: 0,
       avgSubagentMs: null,
       degradedCount: 1,
-      watchdogAlerts: 0,
       abnormalEnds: 0,
       archivedCount: 0,
       trackedRuns: 0,
@@ -2634,7 +2571,7 @@ function createFallbackRuntime(config) {
 
 /**
  * 插件入口：注册 section，并可选接入 /leader 命令、pre-execute 门禁、
- * subagent 生命周期、workspaceRegistry 归档、watchdog 与宿主 HTTP API。全部 fail-open。
+ * subagent 生命周期、workspaceRegistry 归档与宿主 HTTP API。全部 fail-open。
  * @param {object} ctx cordis 上下文。
  * @param {object} [config] cordis.patch.yml 的插件配置。
  * @returns {ReturnType<typeof createLeaderRuntime>} 运行期（便于测试与状态断言）。
@@ -2839,13 +2776,8 @@ export function apply(ctx, config = {}) {
     )
   })
 
-  safely('watchdog', () => {
-    if (!ctx || typeof ctx.effect !== 'function') return
-    ctx.effect(() => runtime.startWatchdog(), 'dsh-leader: watchdog')
-  })
-
   safely('dispose', () => {
-    // F6：插件卸载时清掉全部计时器（watchdog + 自动归档），避免泄漏。
+    // F6：插件卸载时清掉全部自动归档计时器，避免泄漏。
     if (!ctx || typeof ctx.effect !== 'function') return
     ctx.effect(() => () => runtime.dispose(), 'dsh-leader: dispose')
   })

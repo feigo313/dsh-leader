@@ -164,7 +164,6 @@ test('GET /state：默认状态是完整可断言对象', async (t) => {
   assert.equal(json.archiveOnComplete, true)
   assert.equal(json.showInputToggle, true)
   assert.equal(json.reuseWindowMinutes, 15)
-  assert.deepEqual(json.watchdog, { enabled: true, silentMinutes: 10 })
   assert.equal(json.auditLogMaxMB, 5)
   assert.equal(json.selfExecCheck, 'enforce')
   assert.equal(json.selfExecReadRun, 'enforce')

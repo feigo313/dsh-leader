@@ -35,7 +35,7 @@
 - The host tool model maps `isError` to `state="error"` (`app.asar::dsh/node_modules/@deepseek-ai/dsh-client-ui-tool/src/client/tool/models/tool-call-model.ts:394-407`); `ToolRow` applies `errorSummary` and the error color token (`.../src/client/tool/ToolRow.tsx:311-315`; `.../ToolRow.module.css:165-167`). dsh-leader cannot request warning styling through `deny`; changing this requires a host result/presentation contract and renderer mapping. Do not use cancellation as a styling substitute.
 
 ### Expected state schema (not live values)
-- Source `buildState()` defines `enabled`, `source`, `globalOverride`, `lines`, `order`, `sessionScoped`, `activeCount`, route/self-execution gates, dispatch settings, watchdog, and audit counts ([`lib/http-api.js`](../lib/http-api.js#L237-L290)). The API response itself was not observed.
+- Source `buildState()` defines `enabled`, `source`, `globalOverride`, `lines`, `order`, `sessionScoped`, `activeCount`, route/self-execution gates, dispatch settings and audit counts ([`lib/http-api.js`](../lib/http-api.js#L237-L290)). The API response itself was not observed.
 
 ## blocked_transitions
 - Live `/dsh-leader/api/state` fields cannot be recorded until the host exposes `webServer` and listens on the requested port.

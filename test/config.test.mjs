@@ -22,7 +22,6 @@ test('默认值与工厂默认完全一致', () => {
     teamArchiveOnRetire: false,
     teamNotice: 'auto',
     showInputToggle: true,
-    watchdog: { enabled: true, silentMinutes: 10 },
     auditLogMaxMB: 5,
   })
   assert.deepEqual([...ROUTE_GATES], ['off', 'audit', 'enforce'])
@@ -41,7 +40,6 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     archiveOnComplete: true,
     reuseWindowMinutes: 0,
     teamArchiveOnRetire: true,
-    watchdog: { enabled: false, silentMinutes: 0 },
     auditLogMaxMB: 0.25,
   })
   assert.deepEqual(cfg, {
@@ -58,7 +56,6 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     teamArchiveOnRetire: true,
     teamNotice: 'auto',
     showInputToggle: true,
-    watchdog: { enabled: false, silentMinutes: 0 },
     auditLogMaxMB: 0.25,
   })
 
@@ -130,38 +127,6 @@ test('order 要求有限数字', () => {
   assert.equal(normalizeConfig({ order: -5 }).order, -5)
 })
 
-test('watchdog 子对象缺省补齐且保留未知子键', () => {
-  assert.deepEqual(normalizeConfig({ watchdog: null }).watchdog, {
-    enabled: true,
-    silentMinutes: 10,
-  })
-  assert.deepEqual(normalizeConfig({ watchdog: 'nope' }).watchdog, {
-    enabled: true,
-    silentMinutes: 10,
-  })
-  assert.deepEqual(normalizeConfig({ watchdog: {} }).watchdog, {
-    enabled: true,
-    silentMinutes: 10,
-  })
-  assert.deepEqual(normalizeConfig({ watchdog: { enabled: 'yes' } }).watchdog, {
-    enabled: true,
-    silentMinutes: 10,
-  })
-  assert.deepEqual(normalizeConfig({ watchdog: { silentMinutes: -3 } }).watchdog, {
-    enabled: true,
-    silentMinutes: 10,
-  })
-  assert.deepEqual(normalizeConfig({ watchdog: { enabled: false, silentMinutes: 4 } }).watchdog, {
-    enabled: false,
-    silentMinutes: 4,
-  })
-  assert.deepEqual(normalizeConfig({ watchdog: { extra: 'keep', silentMinutes: 2 } }).watchdog, {
-    extra: 'keep',
-    enabled: true,
-    silentMinutes: 2,
-  })
-})
-
 test('未知键保留不报错', () => {
   const cfg = normalizeConfig({ futureFlag: 42, nestedUnknown: { a: 1 } })
   assert.equal(cfg.futureFlag, 42)
@@ -182,18 +147,18 @@ test('showInputToggle：布尔项只认真布尔，默认 true，与 enabled 互
 
 test('非法入参（null/数组/字符串）返回默认配置', () => {
   for (const raw of [null, undefined, [], 'config', 7, true]) {
-    assert.deepEqual(normalizeConfig(raw), { ...DEFAULT_CONFIG, watchdog: { ...DEFAULT_CONFIG.watchdog } })
+    assert.deepEqual(normalizeConfig(raw), { ...DEFAULT_CONFIG })
   }
 })
 
 test('不修改入参，也不共享默认对象', () => {
-  const raw = { unknownKey: 0, watchdog: { enabled: false } }
+  const raw = { unknownKey: 0, futureFlag: 42 }
   const snapshot = JSON.stringify(raw)
   const cfg = normalizeConfig(raw)
   assert.equal(JSON.stringify(raw), snapshot)
-  assert.notEqual(cfg.watchdog, DEFAULT_CONFIG.watchdog)
-  assert.notEqual(cfg.watchdog, normalizeConfig({}).watchdog)
-  cfg.watchdog.enabled = false
-  assert.equal(DEFAULT_CONFIG.watchdog.enabled, true)
-  assert.equal(normalizeConfig({}).watchdog.enabled, true)
+  assert.equal(cfg.unknownKey, 0)
+  assert.notEqual(cfg, DEFAULT_CONFIG)
+  cfg.order = -1
+  assert.equal(DEFAULT_CONFIG.order, 8000)
+  assert.equal(normalizeConfig({}).order, 8000)
 })

@@ -210,7 +210,7 @@ render(32, ROOT / "assets" / "icon-32.png")
 | 1 | 当前状态 | 这一轮注入了什么、读的是哪份文本 | 只读状态块 + 「复制指纹」按钮 | 注入结果（根/子、来源路径、行数、`order`、指纹） |
 | 2 | 派活门禁 | 只验头在不在，验不了话真不真 | **三态分段**（off / audit / enforce）+ **开关** | `routeGate`、`routeHeaderRequired` |
 | 4 | 回收与归档 | 默认不自动归档；归档只收卡片 | **开关** + **数值**（联动禁用）+ **开关** | `archiveOnComplete`、`reuseWindowMinutes`、`teamArchiveOnRetire` |
-| 5 | 监控与审计 | 静默告警计时器不花 token，提醒才计费 | **开关** + **数值** + **数值** + 只读路径 + **按钮** | `watchdog.enabled`、`watchdog.silentMinutes`、`auditLogMaxMB` |
+| 5 | 监控与审计 | 审计只写本机，0 token，不参与判定 | **数值** + 只读路径 + **按钮** | `auditLogMaxMB` |
 | 6 | 合同文本 | 优先读用户覆盖，改完下一轮生效 | 只读预览 + **按钮组**（编辑/恢复出厂/打开文件） | `$DSH_HOME/dsh-leader/protocol.md` → 包内 `protocol.default.md` |
 | 7 | 兜底命令 | 设置页失效时，在会话里直接敲 | 只读代码块 + 「复制」 | `/leader status\|show\|on\|off\|close\|reset` |
 | 脚 | 版本 / 文档 / 反馈 | — | 链接 | `package.json` |
@@ -225,8 +225,6 @@ render(32, ROOT / "assets" / "icon-32.png")
 | `archiveOnComplete` | 开关 | `false` | 开 / 关 | **关时 `reuseWindowMinutes` 整行置灰**并注明「需上方打开」 |
 | `reuseWindowMinutes` | 数值 | `15` | ≥0（分钟） | 仅在自动归档开启时生效 |
 | `teamArchiveOnRetire` | 开关 | `false` | 开 / 关 | 与上两项独立 |
-| `watchdog.enabled` | 开关 | `true` | 开 / 关 | 关时 `silentMinutes` 置灰 |
-| `watchdog.silentMinutes` | 数值 | `10` | ≥0（分钟） | 0 表示不提醒 |
 | `auditLogMaxMB` | 数值 | `5` | >0（MB，可小数） | 轮转保留 2 份归档（共 3 个文件） |
 | 文本编辑 | 按钮 → 全屏编辑器 | — | — | 保存前写 `protocol.md.bak-<时间戳>`；写失败保留原文件并提示 |
 | 恢复出厂 | 按钮（危险态，需二次确认） | — | — | 删除用户覆盖文件，回落 `protocol.default.md` |

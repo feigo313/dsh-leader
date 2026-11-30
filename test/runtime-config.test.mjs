@@ -41,7 +41,6 @@ test('无文件时回落到 cordis 配置 + 出厂默认', (t) => {
   assert.equal(cfg.order, 9000)
   assert.equal(cfg.routeGate, 'audit')
   assert.equal(cfg.enabled, false) // 出厂默认 OFF：开启由用户点击触发
-  assert.equal(cfg.watchdog.silentMinutes, 10)
   assert.equal(store.overridden(), false)
   assert.deepEqual(normalizeConfig({ order: 9000 }), cfg)
 })
@@ -143,13 +142,12 @@ test('patch：各键逐一校验（布尔/数字/枚举/未知键）', (t) => {
     teamNotice: 'bogus',
     reuseWindowMinutes: -1,
     auditLogMaxMB: 0,
-    watchdog: { enabled: 'yes', silentMinutes: -2 },
     unknownKey: true,
   })
   assert.equal(bad.ok, false)
-  assert.equal(bad.errors.length, 10) // watchdog 的两个非法子键各报一条
+  assert.equal(bad.errors.length, 8)
   for (const name of ['enabled', 'order', 'routeGate', 'showInputToggle',
-    'teamNotice', 'reuseWindowMinutes', 'auditLogMaxMB', 'watchdog', 'unknownKey']) {
+    'teamNotice', 'reuseWindowMinutes', 'auditLogMaxMB', 'unknownKey']) {
     assert.ok(bad.errors.some((message) => message.includes(name)), '应报错：' + name)
   }
   // 全部非法 ⇒ 不写文件
@@ -176,19 +174,6 @@ test('patch：routeModelCheck 归一化（trim + 小写），非法值报错', (
   assert.equal(bad.ok, false)
   assert.ok(bad.errors.some((message) => message.includes('routeModelCheck')))
   assert.equal(store.get().routeModelCheck, 'enforce') // 非法值不落盘
-})
-
-test('watchdog 逐子键合并，不整体覆盖其它层', (t) => {
-  const file = tempConfigFile(t)
-  const store = createRuntimeConfig({
-    baseConfig: { watchdog: { enabled: true, silentMinutes: 10 } },
-    filePath: file,
-  })
-  store.patch({ watchdog: { silentMinutes: 3 } })
-  assert.deepEqual(store.get().watchdog, { enabled: true, silentMinutes: 3 })
-
-  store.patch({ watchdog: { enabled: false } })
-  assert.deepEqual(store.get().watchdog, { enabled: false, silentMinutes: 3 })
 })
 
 test('patch：空补丁 ok=true 且不创建文件', (t) => {
@@ -330,10 +315,8 @@ test('get() 返回全新对象，改它不污染下一次读取', (t) => {
   const file = tempConfigFile(t)
   const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
   const first = store.get()
-  first.watchdog.enabled = false
   first.order = -1
   const second = store.get()
-  assert.equal(second.watchdog.enabled, true)
   assert.equal(second.order, DEFAULT_CONFIG.order)
 })
 

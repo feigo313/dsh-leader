@@ -64,8 +64,6 @@
 | <code>archiveOnComplete</code> | <code>true</code> | <code>subagent/end</code> 后是否计时自动归档（自动归档调用传 <code>stopActivity:false</code>） |
 | <code>reuseWindowMinutes</code> | <code>15</code> | 自动归档延迟（仅 <code>archiveOnComplete=true</code>） |
 | <code>teamArchiveOnRetire</code> | <code>false</code> | 团队退役后归档：监听 <code>agent_teams_remove_member</code> 成功，id 解析不到则记 degraded 跳过 |
-| <code>watchdog.enabled</code> | <code>true</code> | 是否启动静默告警计时器（非 agent） |
-| <code>watchdog.silentMinutes</code> | <code>10</code> | 静默阈值 |
 | <code>auditLogMaxMB</code> | <code>5</code> | audit.jsonl 轮转上限（当前 + 2 份归档） |
 
 - <code>normalizeConfig</code> 收敛非法值、保留未知键；<code>apply</code> 只读一次配置快照。
@@ -100,7 +98,7 @@
 - <code>enforce</code>：先只读预检（本次全部声明，全有或全无），冲突整次 deny，不做半登记；已派出的不撤销（F15）。
 - <code>audit</code>：与 enforce 共用声明表，能登记就登记，冲突只记 <code>conflictCount</code>。
 - 无 <code>[SLICE-n]</code> 时按 <code>[ROUTE]</code> 的「写入范围」登记 <code>route#turn</code>；写入范围支持顿号/逗号/分号分隔多路径。
-- 容量：<code>/leader status</code> 只展示本会话活跃直接子代理数（0.4.x 起不再展示已登记切片数）；不再有 <code>planWaves</code> / wave / verifier / reserve 纸面算式。并行深度、并发数与允许模型由官方子智能体页设置，达到宿主上限由宿主拒绝，插件不设派活门禁；<code>send_message</code> 复用照常。watchdog 是 0 token 静默告警计时器，不占槽位、不做判决。
+- 容量：<code>/leader status</code> 只展示本会话活跃直接子代理数（0.4.x 起不再展示已登记切片数）；不再有 <code>planWaves</code> / wave / verifier / reserve 纸面算式。并行深度、并发数与允许模型由官方子智能体页设置，达到宿主上限由宿主拒绝，插件不设派活门禁；<code>send_message</code> 复用照常。
 
 ### 5. 生命周期（PLAN §4.6）
 
@@ -109,12 +107,11 @@
 - 团队退役：<code>teamArchiveOnRetire=true</code> 时才注册 <code>tools/post-execute</code> 监听（false 时零注册、调用链零副作用）；在 <code>agent_teams_remove_member</code> 成功后，用参数/结果或 <code>session/event</code> 的 <code>team/member</code> 映射解析子会话 id 后归档；解析不到记 <code>degraded</code>（<code>team-retire-unresolved</code>）并跳过，不猜。监听器只包自己的旁路逻辑，<code>next()</code> 原样返回，下游监听器异常照常传播，不吞成 accept。
 - 归档服务通过 <code>ctx.inject(['workspaceRegistry'])</code> 可选获取；缺失/失败记 <code>degraded</code> 并跳过，不抛。
 - <code>stopReason !== 'completed'</code> 计入 <code>abnormalEnds</code> 并落 audit。
-- watchdog：插件内的静默告警计时器（<code>setInterval</code>），<code>silentMinutes</code> 内无活动且 <code>activeCount&gt;0</code> → 记 <code>event:"watchdog"</code>、<code>watchdogAlerts++</code>；不是 agent，不做判决。v0.2 没有可确认的「安全注入提醒」API，只记账不注入。
 
 ### 6. 审计（PLAN §4.8）
 
 - <code>$DSH_HOME/dsh-leader/audit.jsonl</code>：append-only JSONL，自动补 ts，按 <code>auditLogMaxMB</code> 轮转（当前 + 2 份归档）。
-- 事件：<code>dispatch</code>、<code>route-gate</code>、<code>slice-conflict</code>、<code>subagent-start</code>、<code>subagent-end</code>、<code>session-disposed</code>、<code>team-retire</code>、<code>team-unavailable</code>、<code>archive</code>、<code>watchdog</code>、<code>degraded</code>、<code>self-execution</code>。审计追加失败独立计数，经 <code>GET /state</code> 的 <code>auditCounts.auditWriteFailures</code> 暴露。
+- 事件：<code>dispatch</code>、<code>route-gate</code>、<code>slice-conflict</code>、<code>subagent-start</code>、<code>subagent-end</code>、<code>session-disposed</code>、<code>team-retire</code>、<code>team-unavailable</code>、<code>archive</code>、<code>degraded</code>、<code>self-execution</code>。审计追加失败独立计数，经 <code>GET /state</code> 的 <code>auditCounts.auditWriteFailures</code> 暴露。
 - 所有失败路径统一 <code>event:"degraded"</code>（<code>where</code> / <code>message</code> / 上下文）；审计自身失败只计数，绝不抛。
 
 ### 7. 验收口径（PLAN §6）

@@ -43,7 +43,6 @@
 - **模型 / effort 对账**：`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
 - **切片登记**：会话级 scope 表；同一产物路径只允许一个 owner（按声明判定）。公共文件（README / package.json / index.js / 锁文件）默认单 owner。`enforce` 下后到的冲突调用被整次拒绝，已派出的不撤销。
 - **生命周期**：`subagent/end` 记 runId / 子会话 id / 父会话 id / stopReason / 耗时；`activeCount` 按父会话分别计数。默认**自动归档**：完成的子代理在 `reuseWindowMinutes` 后归档，窗口内仍可复用，窗口外清出名单（`archiveOnComplete=true`，计时器 `unref`，进程可退出）。自动归档调 `archiveSession(childId, {stopActivity:false})`，不让宿主背着用户停活动；`/leader close <agent>` 传 `stopActivity:true`（活跃 / 未知会话错误分开提示）。每个自动计时器捕获自己这一代的 run，只清同代记录：同一 child id 期间起了新 run 时，在途归档不动新记录与计时器（如实报 `superseded`）。另两个归档时机：`session/disposed`（会话关闭）归档该会话已跟踪的直接子代理；`teamArchiveOnRetire=true` 时在 `agent_teams_remove_member` 成功后，用参数 / 结果 / `team/member` 映射解析 session id 归档，解析不到记 `degraded` 跳过。
-- **静默告警计时器（watchdog）**：按 `watchdog.silentMinutes` 自维护 `unref` 计时器，不是 agent、不是「组看门狗」；有活跃子代理且长时间无活动时记审计并计数，绝不阻塞、不做判决。没有可确认的「安全注入提醒」API，因此只记账，不注入提醒。
 - **fail-open**：任何异常只记录不抛；`apply` 自身失败也不会让宿主加载失败。
 
 ## 自我执行检测
@@ -113,8 +112,6 @@
 | `showInputToggle` | `true` | 是否渲染输入栏机器人按钮（仅 UI 可见性，不控制插件启停）。点击该按钮是开启会话的主入口：它通过 `POST /api/session` 切换会话级编排，插件出厂关闭 |
 | `teamArchiveOnRetire` | `false` | 团队退役后归档（监听 `agent_teams_remove_member`；id 解析不到则跳过） |
 | `teamNotice` | `auto` | `auto` / `off`：对官方团队开关的只读探测。宿主开关关闭或读不到时，`auto` 在合同后追加一行提醒；`off` 不探测、不追加。插件永不写官方开关 |
-| `watchdog.enabled` | `true` | 事件监听（0 token） |
-| `watchdog.silentMinutes` | `10` | 静默阈值 |
 | `auditLogMaxMB` | `5` | `audit.jsonl` 轮转上限（当前 + 2 份归档） |
 
 非法值由 `normalizeConfig` 回落默认；未知键保留不报错。
@@ -148,7 +145,7 @@
 
 ## 审计与状态文件
 
-- `$DSH_HOME/dsh-leader/audit.jsonl`：append-only JSONL，按 `auditLogMaxMB` 轮转（当前 + 2 份归档）。事件：`dispatch`、`route-gate`、`slice-conflict`、`subagent-start`、`subagent-end`、`session-disposed`、`team-retire`、`team-unavailable`、`archive`、`watchdog`、`degraded`、`self-execution`。追加失败独立计数，经 `GET /state` 的 `auditCounts.auditWriteFailures` 暴露。
+- `$DSH_HOME/dsh-leader/audit.jsonl`：append-only JSONL，按 `auditLogMaxMB` 轮转（当前 + 2 份归档）。事件：`dispatch`、`route-gate`、`slice-conflict`、`subagent-start`、`subagent-end`、`session-disposed`、`team-retire`、`team-unavailable`、`archive`、`degraded`、`self-execution`。追加失败独立计数，经 `GET /state` 的 `auditCounts.auditWriteFailures` 暴露。
 - `$DSH_HOME/dsh-leader/session-state.json`：会话级开关（原子写）。
 - `$DSH_HOME/dsh-leader/runs.json`：已跟踪子代理台账，供启动时空闲扫描使用；每个带 session id 的已跟踪 run 都会写入（不再固定截断行数）。
 

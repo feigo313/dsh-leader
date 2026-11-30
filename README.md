@@ -43,7 +43,6 @@ Channel 3 is a call-level soft deny. The tool stays visible and the arguments pa
 - **Model and effort check.** `routeModelCheck=off` skips it. `audit` records any difference between the `model=` / `effort=` declared in `[ROUTE]` and the actual dispatch arguments (`provider` / `model` / `reasoning_effort`) in the `dispatch` event, then allows the call; `enforce` returns `deny` on a mismatch. An undeclared field is not an error. `model` accepts `provider/model` or a bare model name; `effort` comparison ignores case.
 - **Slice registry.** A per-session scope table. An output path has one owner at a time, decided from declarations. Public files (README, package.json, index.js, lock files) are single-owner by default. Under `enforce`, a later conflicting call is rejected as a whole; calls that were already dispatched are not revoked.
 - **Lifecycle.** `subagent/end` records runId, child session id, parent session id, stopReason, and duration; `activeCount` is kept per parent session. Automatic archiving is on by default: a finished subagent is archived after `reuseWindowMinutes` (`archiveOnComplete=true`, timer `unref`ed). Automatic archives call `archiveSession(childId, {stopActivity:false})`, so the plugin never asks the host to stop activity; `/leader close <agent>` uses `stopActivity:true`, with separate messages for active and unknown sessions. Each automatic timer captures its run's generation and prunes only records of that generation, so an in-flight archive for a child id leaves a newer run's records and timer alone (`superseded`). Two more archiving points: `session/disposed` archives the tracked direct subagents of the closed session; with `teamArchiveOnRetire=true`, a successful `agent_teams_remove_member` archives that member's session when its id resolves from arguments, results, or the `team/member` map, and otherwise records `degraded` and skips.
-- **Silence alert timer (watchdog).** A self-maintained, `unref`ed timer, not an agent and not a group watchdog. When subagents are active and nothing happens for `watchdog.silentMinutes`, it records an event and increments a counter. It never blocks or adjudicates. No confirmed host API exists for injecting a reminder, so this build only records.
 - **Fail-open.** Exceptions are recorded, never thrown. A failing `apply` does not keep the host from loading.
 
 ## Self-execution check
@@ -118,8 +117,6 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 | `showInputToggle` | `true` | Whether the input-bar robot button is rendered (UI visibility only — it does not enable/disable the plugin). Clicking that button is the main way to turn the session on: it toggles per-session orchestration via `POST /api/session`, and the plugin ships off |
 | `teamArchiveOnRetire` | `false` | Archive a retired team member (listens to `agent_teams_remove_member`; skips when no id resolves) |
 | `teamNotice` | `auto` | `auto` / `off`: a read-only probe of the official team switch. When the host switch is off or unreadable, `auto` appends one reminder line to the contract; `off` never probes or appends. The plugin never writes the official switch |
-| `watchdog.enabled` | `true` | Event listening (0 tokens) |
-| `watchdog.silentMinutes` | `10` | Silence threshold |
 | `auditLogMaxMB` | `5` | `audit.jsonl` rotation limit (current plus two archives) |
 
 Illegal values fall back to defaults in `normalizeConfig`; unknown keys are kept and do not raise errors.
@@ -153,7 +150,7 @@ Both are cached by mtime+size. Edits apply on the next turn; no restart.
 
 ## Audit and state files
 
-- `$DSH_HOME/dsh-leader/audit.jsonl`: append-only JSONL, rotated by `auditLogMaxMB` (current plus two archives). Events: `dispatch`, `route-gate`, `slice-conflict`, `subagent-start`, `subagent-end`, `session-disposed`, `team-retire`, `team-unavailable`, `archive`, `watchdog`, `degraded`, `self-execution`. Append failures are counted independently and exposed as `GET /state` → `auditCounts.auditWriteFailures`.
+- `$DSH_HOME/dsh-leader/audit.jsonl`: append-only JSONL, rotated by `auditLogMaxMB` (current plus two archives). Events: `dispatch`, `route-gate`, `slice-conflict`, `subagent-start`, `subagent-end`, `session-disposed`, `team-retire`, `team-unavailable`, `archive`, `degraded`, `self-execution`. Append failures are counted independently and exposed as `GET /state` → `auditCounts.auditWriteFailures`.
 - `$DSH_HOME/dsh-leader/session-state.json`: per-session switches (atomic writes).
 - `$DSH_HOME/dsh-leader/runs.json`: tracked-subagent ledger for the startup idle sweep; every tracked run with a session id is written (no fixed row cap).
 

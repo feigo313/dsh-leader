@@ -18,6 +18,7 @@ dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准
 ### 删除
 
 - 官方团队开关的双向同步 / 镜像、记录该同步的审计事件，以及驱动它的轮询。插件对该开关现在严格只读：`teamNotice` 与 `teamMode` 字段都是读取。
+- **watchdog silent timer（静默告警计时器）**：计时器、`watchdog.enabled` / `watchdog.silentMinutes` 配置键、`watchdogAlerts` / `watchdogAlarmed` / `lastActivityAt` 状态字段、`watchdog` 审计事件，以及所有文档引用一并删除。
 
 ## 0.4.4 (2026-11-29)
 

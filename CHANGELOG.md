@@ -18,6 +18,7 @@ Public change log for dsh-leader. Version numbers follow <code>package.json</cod
 ### Removed
 
 - The two-way sync / mirror of the official team switch, the audit events that recorded it, and the polling loop that drove it. The plugin is now strictly read-only toward that switch: `teamNotice` and the `teamMode` field are both reads.
+- **watchdog silent timer**: the timer, its `watchdog.enabled` / `watchdog.silentMinutes` config keys, the `watchdogAlerts` / `watchdogAlarmed` / `lastActivityAt` state fields, the `watchdog` audit event, and every documentation reference are gone.
 
 ## 0.4.4 (2026-11-29)
 

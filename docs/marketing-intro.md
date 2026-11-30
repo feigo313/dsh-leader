@@ -97,7 +97,7 @@
 
 ### 4.3 派活可审计，不是黑盒
 
-`[ROUTE]` 写在实际派发的 `prompt` 里，不是助手正文里的场面话。`audit.jsonl` 逐条记 `dispatch`、`route-gate`、`slice-conflict`、`subagent-start`、`subagent-end`、`watchdog`。想核对「上次那批活派了几片、谁写的哪块、跑了多久、怎么结束的」，翻账就有——不用问模型，模型的自述本来也不该被当证据。
+`[ROUTE]` 写在实际派发的 `prompt` 里，不是助手正文里的场面话。`audit.jsonl` 逐条记 `dispatch`、`route-gate`、`slice-conflict`、`subagent-start`、`subagent-end`。想核对「上次那批活派了几片、谁写的哪块、跑了多久、怎么结束的」，翻账就有——不用问模型，模型的自述本来也不该被当证据。
 
 ### 4.4 两种编制，收放都有纪律
 

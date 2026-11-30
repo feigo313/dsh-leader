@@ -319,7 +319,7 @@ test('subagent/start|end 记账：activeCount、耗时、stopReason；close 支�
   const statusText = (await run(h, 'status', { id: 'root-1' })).text
   const status = statusOf(statusText)
   assert.equal(status.activeCount, 0)
-  assert.match(statusText, /watchdog：告警 0；异常结束 0/)
+  assert.match(statusText, /异常结束：0/)
 
   const result = await run(h, 'close r1', { id: 'root-1' })
   assert.equal(result.kind, 'success')
@@ -794,7 +794,7 @@ test('OFF 总闸：子代理生命周期不记账、不写审计、不归档', a
   await new Promise((resolve) => setTimeout(resolve, 30))
 
   const events = h.runtime.readAudit().map((row) => row.event)
-  for (const silent of ['subagent-start', 'subagent-end', 'session-disposed', 'archive', 'watchdog']) {
+  for (const silent of ['subagent-start', 'subagent-end', 'session-disposed', 'archive']) {
     assert.equal(events.filter((name) => name === silent).length, 0, 'OFF 不写 ' + silent + ' 审计')
   }
   assert.equal(h.runtime.stats().activeCount, 0, 'OFF 不累计 activeCount')
@@ -851,46 +851,5 @@ test('OFF 总闸：/leader close --idle 是显式命令，仍会归档', async (
   const result = await run(h, 'close --idle', { id: 'root-1' })
   assert.equal(result.kind, 'success')
   assert.deepEqual(h.archived, ['child-cmd'], '显式命令不受 OFF 总闸控制')
-})
-
-test('OFF 总闸：watchdog 不告警、不写审计；重新打开后同一 tick 仍会告警', async (t) => {
-  tempHome(t)
-  const originalSetInterval = globalThis.setInterval
-  const originalClearInterval = globalThis.clearInterval
-  const callbacks = []
-  globalThis.setInterval = (callback) => {
-    callbacks.push(callback)
-    return { unref() {} }
-  }
-  globalThis.clearInterval = () => {}
-  let now = 1_000_000
-  const runtime = createLeaderRuntime({
-    now: () => now,
-    config: { enabled: true, watchdog: { enabled: true, silentMinutes: 10 } },
-  })
-  try {
-    runtime.onSubagentStart({ runId: 'r-watch', id: 'child-watch', parentSessionId: 'root-watch' })
-    runtime.status('root-watch', true)
-    runtime.patchConfig({ enabled: false })
-    const stop = runtime.startWatchdog()
-    now += 11 * 60_000
-    callbacks[0]()
-    assert.equal(runtime.stats().watchdogAlerts, 0, 'OFF 不告警')
-    assert.equal(
-      runtime.readAudit().filter((row) => row.event === 'watchdog').length,
-      0,
-      'OFF 不写 watchdog 审计',
-    )
-
-    runtime.patchConfig({ enabled: true })
-    callbacks[0]()
-    assert.equal(runtime.stats().watchdogAlerts, 1, 'ON 对照：同一 tick 仍会告警')
-    assert.equal(runtime.readAudit().filter((row) => row.event === 'watchdog').length, 1)
-    stop()
-  } finally {
-    runtime.dispose()
-    globalThis.setInterval = originalSetInterval
-    globalThis.clearInterval = originalClearInterval
-  }
 })
 

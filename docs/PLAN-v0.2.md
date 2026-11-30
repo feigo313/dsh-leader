@@ -50,10 +50,9 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 3. **切片不打架**：会话级声明表；同一产物路径只允许一个 owner（按声明判定，不是事实判定）。后到的冲突调用被拒（允许部分派出，并在返回里说明「已派出 N 条、拒绝 M 条」）。
 4. **不主动套娃**：默认深度 1；若用户把 maxDepth 调到 >1，合同仍禁止子代理再派。
 5. **验收**：起一个普通平级 worker 子代理，仅用 prompt 约束它只读并返回 pass/fail＋证据、不改产物；不接受 worker 自报签字。
-6. **watchdog**：插件内的静默告警计时器（setInterval），0 token，只记审计事件、不做判决；升级提醒按次计费（文档如实写）。
-7. **回收＝界面管理**：默认**不自动归档**；只在显式 `/leader close`、团队退役、或会话关闭时归档；归档可逆，归档后唤醒被拒。磁盘清理不在插件职责内。
-8. **可见**：设置页显示生效状态、来源、三态计数、容量（活跃/上限）。
-9. **非目标**：多模型赛马、同题多写、版本择优。
+6. **回收＝界面管理**：默认**不自动归档**；只在显式 `/leader close`、团队退役、或会话关闭时归档；归档可逆，归档后唤醒被拒。磁盘清理不在插件职责内。
+7. **可见**：设置页显示生效状态、来源、三态计数、容量（活跃/上限）。
+8. **非目标**：多模型赛马、同题多写、版本择优。
 
 ## 4. 设计
 
@@ -68,8 +67,6 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 | `archiveOnComplete` | **false** | 默认不自动归档（rev2 改） |
 | `reuseWindowMinutes` | 15 | 仅在 `archiveOnComplete=true` 时生效 |
 | `teamArchiveOnRetire` | false | 团队退役后是否归档会话 |
-| `watchdog.enabled` | true | 事件监听（0 token） |
-| `watchdog.silentMinutes` | 10 | 静默阈值（插件自维护的告警计时器，非 agent） |
 | `auditLogMaxMB` | 5 | audit.jsonl 轮转上限（保留 3 份） |
 | ~~`hardMode`~~ | — | **删除**：F14 证明做不到（见 §9 B1） |
 
@@ -113,7 +110,6 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 
 - 宿主事实（F13）：同主 Agent 活跃子代理上限默认 `8`（`dsh-subagent/src/index.ts:197`），这是**宿主行为**，不是插件门禁；达到上限由宿主拒绝新 start。
 - 并行深度、并发数与允许模型由官方子智能体页设置，插件不设派活上限、不按容量切片拦截。
-- watchdog 是 0 token 告警计时器，不占槽位、不做判决。
 
 ### 4.6 生命周期（rev2 改）
 
@@ -127,7 +123,7 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 
 - **模型菜单行**（beta2）：`conversation.input.model.options` 加「启用 Leader 合同」，语义对齐官方——**按会话**：默认继承全局 `enabled`，本会话可覆盖；状态写 `$DSH_HOME/dsh-leader/session-state.json`（原子写、按会话 id）。不做全局/会话混用的假开关。
 - 会话身份来源：命令侧可靠——`CommandInvocation.agent.id`（SessionId）与 `invocation.agent.session`（dsh-commands/src/index.ts:41-48 及 typings）；注入侧 `AssembleContext` 只有 `{scope?, signal?}`（dsh-system-prompt/src/index.ts:42-50），现插件靠 `context.scope.session.header` 区分根/子（运行中已验），**但 session id 的取法需开发第一步用 10 行探针确认**；确认不了则 `/leader off` 退回全局开关并同步改验收 6。
-- **设置卡**（beta2）：能力边界、当前状态（开关/来源/行数/order）、并行优先＋费 token 说明、容量（活跃数/上限）、复用窗口、watchdog 静默阈值、合同文本预览/编辑/恢复出厂（写前备份）、`protocol.md` 的 hash 展示。
+- **设置卡**（beta2）：能力边界、当前状态（开关/来源/行数/order）、并行优先＋费 token 说明、容量（活跃数/上限）、复用窗口、合同文本预览/编辑/恢复出厂（写前备份）、`protocol.md` 的 hash 展示。
 - **`/leader status|show|on|off|close|reset`**：beta1 交付；也是设置页失效时的兜底。
 - 子代理模型：**只读展示＋跳转官方卡**，不建第二真源（F3/F4）。
 
@@ -139,7 +135,7 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 
 ## 5. 实现分期与工作量（rev2 修正，L3）
 
-- **beta1（host-only，零依赖）**：配置 schema、`/leader` 命令（含**会话级** on/off，写 session-state.json）、prompt 头解析、scopeRegistry、容量只读展示、`subagent/end` 监听与显式归档、watchdog 静默告警计时器、audit.jsonl 轮转。**估 600–800 行**（rev1 的 300–400 偏乐观，审计 L3）。
+- **beta1（host-only，零依赖）**：配置 schema、`/leader` 命令（含**会话级** on/off，写 session-state.json）、prompt 头解析、scopeRegistry、容量只读展示、`subagent/end` 监听与显式归档、audit.jsonl 轮转。**估 600–800 行**（rev1 的 300–400 偏乐观，审计 L3）。
 - **beta2（client）**：模型菜单行（读写 beta1 已落地的会话级状态）、设置卡、文本编辑。手写 `client.js`（零构建，参照 `dsh-window-size`）；改产物需重启。
 
 > 分期边界：验收 6（`/leader off`）属 beta1；模型菜单行属 beta2，但状态由 beta1 提供。
@@ -191,7 +187,6 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 | M3 验收不可执行 | 可注入 clock、状态 API 断言、补回归项 |
 | M4 protocol.md 注入面 | hash 展示 + 读失败告警 + IPC 编辑（P1 部分） |
 | M5 maxConcurrent 无实现 | 删除自适应，改容量模型 |
-| M6 watchdog 0 token 表述 | 改为「静默告警计时器，监听 0 token，升级提醒计费」 |
 | L1 audit.jsonl 无轮转 | 加 `auditLogMaxMB` 轮转 |
 | L2 引证行号错 | 全文勘误（F3/F5/F7/F10） |
 | L3 工作量低估 | beta1 估 600–800 行 |

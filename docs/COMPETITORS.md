@@ -103,7 +103,7 @@
 | 根会话编排注入 | **有** · systemPrompt.section order 8000，子代理/嵌套一律空串（S0 README、SPEC §2/F1 实测 14 子代理全不含） | **无** · 走 worker 会话 + leader-mode skill，不改系统提示（S1） | **部分** · leader 预设自带提示 + MEMORY.md，仅该预设会话（S2） | **部分** · preset scope 内注入能力表；别的 preset 看不到（S3） | **有** · 宿主端**每轮**注入 12 节方法论，「任何预设、任何会话」（S4） | **部分** · 硬门禁 + 4 个编排工具；是否注入提示词**未验证**（S5） | **部分** · 团队协议 + 14 个工具，不是根会话合同（S6） |
 | 路由/派活规则 | **有** · 合同要求每次派活带 [ROUTE]（目标/输入/产出/验收/写域），tools/pre-execute 解析（S0） | **有** · leader 拆卡片、派 worker、收口评审（S1） | **有** · 先澄清再派、四行简报、模型按难度路由（S2） | **有** · 强制按任务选 provider/model，缺了不给派（S3） | **有** · 两条判据 + N 路必须同一步发满（S4） | **有** · delegate 必填 writeScope，复用优先（S5） | **有** · 任务 DAG + 认领/交接（S6） |
 | 切片并行 | **快照（本项已废）** · 0.2.0 时合同写切片与公共文件单 owner、容量 sliceGroupSize=5 / maxActiveSubagents=8、parallelFirst 默认关；这些键现已全部删除，并行由官方子智能体页管理（S0） | **有** · 一个 leader 并行跑多个 worker 会话（S1） | **部分** · 可并行派给多个会话，无切片/写域概念（S2） | **无** · 只做「外包」，不切并行（S3） | **有** · 标 N 路【并行】就必须发满 N 路（S4） | **有** · orchestrate 1–64 条 × 1–8 阶段，默认 4 并发（S5） | **有** · 调度器按 WIP 上限派 ready 任务（S6） |
-| 审计 | **有** · audit.jsonl 10 类事件（dispatch / route-gate / slice-conflict / subagent-start 与 end / session-disposed / team-retire / archive / watchdog / degraded），5MB 轮转（S0） | **无** · 只有看板状态，无审计流（S1） | **部分** · 任务台账 ledger.json + 重启对账（S2） | **无** · 只缓存模型能力表（S3） | **部分** · 计数式工具门，是否落盘**未验证**（S4） | **部分** · worktree_manage 审阅 diff + 重启对账，非调用级审计（S5） | **有** · 完成时质量门禁/验收记录（S6） |
+| 审计 | **有** · audit.jsonl 10 类事件（dispatch / route-gate / slice-conflict / subagent-start 与 end / session-disposed / team-retire / archive / degraded），5MB 轮转（S0） | **无** · 只有看板状态，无审计流（S1） | **部分** · 任务台账 ledger.json + 重启对账（S2） | **无** · 只缓存模型能力表（S3） | **部分** · 计数式工具门，是否落盘**未验证**（S4） | **部分** · worktree_manage 审阅 diff + 重启对账，非调用级审计（S5） | **有** · 完成时质量门禁/验收记录（S6） |
 | 子代理回收 | **有** · /leader close 调 workspaceRegistry.archiveSession；reuseWindowMinutes 自动归档；团队退役归档；session/disposed 归档（S0） | **部分** · 卡片 done/archived 释放 executor 槽位（S1） | **无** · 会话常驻，不回收（S2） | **无**（S3） | **部分** · 派新活前强制复用 inactive 成员（S4） | **部分** · 优先复用 inactive；discard 后锁旧子代理（S5） | **有** · 成员/任务历史归档保留（S6） |
 | 会话级开关 | **有** · /leader on / off 写 session-state.json（原子写）；拿不到 session id 写运行期全局并如实报 sessionScoped:false（S0） | **未验证** · 设置里只见 Task board 开关（S1） | **无**（S2） | **部分** · 靠 preset scope，不是开关（S3） | **无** · 常驻注入，无开关（S4） | **有** · 面板「仅当前会话」模型覆盖（S5） | **部分** · 官方 Team 会话级开关（宿主能力，非本插件） |
 | 设置页 | **有** · settings.section「Leader 合同」+ loopback HTTP API（state/config/protocol/session）（S0；client.js:420） | **有** · Settings → Leader Agent → Task board（S1） | **部分** · 只能改 ledger.json 路径（S2） | **无**（S3） | **无** · 明确「纯宿主插件，无客户端 UI」（S4） | **有** · 调度面板（S5） | **有** · Web 工作台（成员/任务 DAG）（S6） |
@@ -137,7 +137,7 @@
 | --- | --- | --- | --- | --- |
 | 1 | **模型路由随派活下发**（super-leader/shirkit/outsourcing：provider + model + reasoning_effort，按难度或阶段选型） | **值得，且最划算**：我们的 [ROUTE] 已经解析，只差把模型三件套变成合同必填并记账 | **P0** | 低：改 protocol.default.md + lib/route.js 解析 + audit 字段 + 设置页只读展示；1–2 天 |
 | 2 | **硬工具门禁 / 工具可见性**（outsourcing 硬拒、shirkit 只放行 9 个工具） | **部分值得**：作为**可选 strict 模式**吸收，默认仍软拒；否则违背我们「不冒充物理限制」的定位 | **P1** | 中：接宿主工具可见性/拦截服务 + preset 兼容测试；3–5 天 |
-| 3 | **后台巡检 + 纠偏**（shirkit：定时读子代理工作记录，卡壳时 send_message / interrupt_agent；0 模型额度） | **值得**：我们只有「静默计数」，没有「看它在干什么」 | **P1** | 中：读子代理会话事件 + 频控 + 摘要；3–4 天 |
+| 3 | **后台巡检 + 纠偏**（shirkit：定时读子代理工作记录，卡壳时 send_message / interrupt_agent；0 模型额度） | **值得**：我们只有调用级审计，没有「看它在干什么」 | **P1** | 中：读子代理会话事件 + 频控 + 摘要；3–4 天 |
 | 4 | **持久任务板/台账**（leader-agent 看板、wjj SQLite、agent-teams DAG） | **值得但要做减法**：把 audit.jsonl 投影成只读看板即可，不引 SQLite | **P1** | 中：/leader board + 设置页表格 + 重启对账；2–3 天 |
 | 5 | **重启对账**（shirkit：重启后核对工作树/委派/租约；super-leader 对照下属日志） | **值得**：我们状态文件简单，重启后 activeCount/中断 run 会失真 | **P1** | 低：启动时扫 audit + session-state，标记 interrupted；1 天 |
 | 6 | **上下文收益量化**（billion-context 省 5×；super-leader 省 token 论证） | **值得**：我们宣称省上下文，却没有数字；接现成压缩器的指标即可 | **P1** | 低：读 session usage/cacheRead，/leader status 增 3 字段；1–2 天 |
@@ -173,11 +173,6 @@
 - **吸收什么**：竞品的对比叙事（尤其 leader-agent 的「leader/worker」、auto-orchestrator 的「每轮注入」）。
 - **怎么落**：README 增加一节「dsh-leader 不做什么」：不做 worktree、不做团队运行时、不做压缩、不硬收工具；并给一张与 leader-agent / auto-orchestrator / outsourcing-expert 的三行对比表。
 - **验收信号**：新用户读 README 后能回答「它和 agent-teams 什么关系」；issue 里不再出现「能不能替代编排器」的重复提问。
-
-### P1-1 Watchdog 升级为「活动摘要 + 建议」
-- **吸收什么**：shirkit 的后台巡检（读子代理近况，卡壳时提示/纠偏，0 模型额度）。
-- **怎么落**：subagent/start 与 end 已有，补「读子代理会话最近 N 条事件」的只读通道；超 silentMinutes 时在 audit.jsonl 记 watchdog，并在 /leader status 输出「疑似卡住 + 最后活动时间」；是否 send_message 纠偏保持人工/配置开关。
-- **验收信号**：构造一个静默子代理，10 分钟内 status 出现告警；不新增模型调用（token 计数为 0）。
 
 ### P1-2 审计投影成看板 + 重启对账
 - **吸收什么**：leader-agent 的项目看板、shirkit 的重启对账。

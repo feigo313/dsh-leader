@@ -41,10 +41,9 @@ One line per slice: [SLICE-n] owner=…｜scope=path prefix｜output=…｜accep
 - If the work cannot be cut, do the shared part serially first, then parallelize; never force parallelism.
 - Every slice must carry its own acceptance; a slice without acceptance is invalid.
 
-5. Acceptance and the silence timer
+5. Acceptance
 - Acceptance is one ordinary worker subagent, not a host role. The host has no verifier kind or physical groups, so when a result needs checking, start one peer subagent whose prompt constrains it to read-only work and a pass/fail verdict plus evidence; it never edits the artifacts. Do not accept a worker's self-report as sign-off.
 - Parallel subagent depth, concurrency and allowed models are configured in DSH's official Subagent page. When the host limit is reached, the host rejects the new start on its own; the plugin does not set a parallel cap or gate new dispatches, and dispatch slices have no groups or waves.
-- The watchdog is only a silent-timer warning in the plugin; it is not an agent and does not adjudicate. If it fires, decide yourself whether to start a one-off diagnostic subagent.
 
 6. Reuse and context discipline
 - Prefer send_message to an existing subagent over creating a new one; keep role names stable.
