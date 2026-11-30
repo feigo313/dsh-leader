@@ -24,12 +24,12 @@ The contract text is external. `$DSH_HOME/dsh-leader/protocol.md` (user override
 
 ## Channels (three)
 
-Channels 1 and 3 only act while the contract is on for the session (see Switch).
+All three channels are gated by the session switch (see Switch): once a session is off, the contract is not injected, lifecycle accounting stays silent, and the gates do not run.
 
 | # | Channel | Does | Does not |
 | --- | --- | --- | --- |
 | 1 | `systemPrompt.section` injection | Puts the contract into the root session's system prompt; skips subagents and nested sessions | Does not touch tool permissions; does not append messages |
-| 2 | Event observation | Listens to `subagent/start` and `subagent/end` (0 tokens), runs a silence-alert timer, keeps the counters behind `/leader status` | Does not block; does not wait on subagents; does not decide for the user |
+| 2 | Event observation | Listens to `subagent/start` and `subagent/end` (0 tokens) and keeps the counters behind `/leader status` | Does not block; does not wait on subagents; does not decide for the user |
 | 3 | `tools/pre-execute` call-level audit / soft deny (when on) | Reads the `[ROUTE]` header from `exec.arguments.prompt`; `audit` records, `enforce` returns `deny` for a missing header or a slice conflict | Does not remove the tool; does not rewrite arguments; does not gate concurrency; is not a physical limit |
 
 Channel 3 is a call-level soft deny. The tool stays visible and the arguments pass through unchanged; `deny` rejects this one call only, and the model can try again. The plugin can verify that a declaration exists and does not conflict with another one; it cannot verify that a declaration is true (see Boundaries).
@@ -37,7 +37,7 @@ Channel 3 is a call-level soft deny. The tool stays visible and the arguments pa
 ## Behavior
 
 - **Injection.** Contract text is returned for the root session only. Sessions with `origin=subagent`, `delegationDepth>0`, or a `parentSession(Id)` get an empty string.
-- **Switch.** Off by factory default: `enabled` is `false` in `lib/config.js` and `cordis.patch.yml`, so a fresh install injects nothing and gates nothing. Turn the session on with the robot button in the input bar or `/leader on`; `/leader off` turns it back off. With a session id and writable session state the switch is per-session; without one it falls back to a runtime global switch (not written to the cordis config, lost on restart) and reports `sessionScoped:false`. While a session is off, the contract is not injected, the dispatch and self-execution gates do not run, and no gate audit events are written.
+- **Switch.** Off by factory default: `enabled` is `false` in `lib/config.js` and `cordis.patch.yml`, so a fresh install injects nothing and gates nothing. Turn the session on with the robot button in the input bar or `/leader on`; `/leader off` turns it back off. With a session id and writable session state the switch is per-session; without one it falls back to a runtime global switch (not written to the cordis config, lost on restart) and reports `sessionScoped:false`. While a session is off, the contract is not injected, the dispatch and self-execution gates do not run, and every automatic path stays silent: no lifecycle accounting, no subagent/session audit events, no automatic archiving, no startup idle sweep, and no session-close archive. Explicit commands (`/leader close`, `/leader close --idle`, `/leader reset`) are not gated.
 - **Official team switch hint.** Turning a session on from the input-bar robot button while the official "Enable agent teamwork" switch is off pops a dismissible hint above the button, asking for that official switch to be turned on for full permissions. The plugin only reads the switch (`isEnabled`) and never writes it.
 - **Dispatch gate.** Only the `prompt` argument of `subagent`, `subagent_fork`, and `subagent_omp` is parsed. `routeGate=audit` records a missing header and allows the call; `enforce` returns `deny` with a reason that points back to the dispatch contract; `off` does not parse.
 - **Model and effort check.** `routeModelCheck=off` skips it. `audit` records any difference between the `model=` / `effort=` declared in `[ROUTE]` and the actual dispatch arguments (`provider` / `model` / `reasoning_effort`) in the `dispatch` event, then allows the call; `enforce` returns `deny` on a mismatch. An undeclared field is not an error. `model` accepts `provider/model` or a bare model name; `effort` comparison ignores case.
@@ -111,7 +111,6 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 | `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`: the main agent's run actions in a sliding window (`selfExecRunThreshold`-th call is denied); read-only tools are free |
 | `selfExecRunThreshold` | `3` | Positive integer: how many run actions inside the window trigger the run gate |
 | `selfExecRunWindowMinutes` | `10` | Positive number of minutes for the sliding run window |
-| `routeHeaderRequired` | `true` | The contract requires a `[ROUTE]` header on every dispatch; the gate always parses it, and this key does not change the decision |
 | `archiveOnComplete` | `true` | Archive a finished subagent after the reuse window with `stopActivity:false` (reversible) |
 | `reuseWindowMinutes` | `15` | Only applies when `archiveOnComplete=true` |
 | `showInputToggle` | `true` | Whether the input-bar robot button is rendered (UI visibility only — it does not enable/disable the plugin). Clicking that button is the main way to turn the session on: it toggles per-session orchestration via `POST /api/session`, and the plugin ships off |

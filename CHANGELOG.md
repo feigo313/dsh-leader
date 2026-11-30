@@ -8,7 +8,7 @@ Public change log for dsh-leader. Version numbers follow <code>package.json</cod
 
 ### Changed
 
-- **The contract now ships off.** `enabled` defaults to `false` in `lib/config.js` and `cordis.patch.yml`. A fresh install injects no contract, runs no dispatch or self-execution gate, and writes no gate audit events until the session is turned on; turning on is a per-session action (the robot button in the input bar, or `/leader on`). The README (both languages), the market entry and this changelog state that default.
+- **The contract now ships off.** `enabled` defaults to `false` in `lib/config.js` and `cordis.patch.yml`. Until a session is turned on, a fresh install injects no contract, runs no dispatch or self-execution gate, and keeps every automatic path silent: no lifecycle accounting, no subagent/session audit events, no automatic archiving, no startup idle sweep and no session-close archive. Turning on is a per-session action (the robot button in the input bar, or `/leader on`); explicit commands (`/leader close`, `/leader close --idle`, `/leader reset`) still work. The README (both languages), the market entry and this changelog state that default.
 
 ### Added
 

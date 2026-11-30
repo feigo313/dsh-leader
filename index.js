@@ -1490,8 +1490,9 @@ export function createLeaderRuntime(options = {}) {
   async function postExecute(exec, result, next) {
     try {
       const tool = asString(exec?.name)
+      // 自动路径总闸（审计 F4）：OFF 时不记 team-retire、不自动归档退役成员。
       if (cfg().teamArchiveOnRetire && tool && tool.includes(TEAM_RETIRE_TOOL)
-        && result?.isError === false) {
+        && result?.isError === false && autoPathEnabled(getSessionId(exec))) {
         const args = isPlainObject(exec.arguments) ? exec.arguments : {}
         const name = asString(args.name) ?? asString(args.agent) ?? asString(args.member)
         const target = resolveTeamRetireTarget(exec, result)
@@ -2320,19 +2321,6 @@ export function createLeaderRuntime(options = {}) {
     state.globalEnabled = cfg().enabled
   }
 
-  function resetConfig() {
-    let result
-    try {
-      result = runtimeConfig.reset()
-    } catch (error) {
-      degrade('config-reset', error)
-      return { ok: false, config: cfg(), errors: ['重置运行期配置失败：' + renderError(error)] }
-    }
-    // 重置补丁层等于把 enabled 也删掉：不清运行期覆盖的话「恢复默认」会被旧覆盖压住。
-    if (isPlainObject(result) && result.ok === true) clearGlobalOverride()
-    return result
-  }
-
   /**
    * W2：从 UI 补丁层删键（回到 cordis 配置/出厂默认）。
    */
@@ -2406,7 +2394,6 @@ export function createLeaderRuntime(options = {}) {
     },
     runtimeConfig,
     patchConfig,
-    resetConfig,
     unsetConfig,
     subscribe,
     sessionEnabled,
@@ -2553,7 +2540,6 @@ function createFallbackRuntime(config) {
     }),
     readAudit: () => [],
     patchConfig: () => ({ ok: false, config: cfg, errors: ['运行期初始化失败'] }),
-    resetConfig: () => ({ ok: false, config: cfg, errors: ['运行期初始化失败'] }),
     subscribe: () => () => {},
     sessionEnabled: () => false,
     sessionOverridden: () => false,

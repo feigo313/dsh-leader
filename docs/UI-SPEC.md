@@ -208,7 +208,7 @@ render(32, ROOT / "assets" / "icon-32.png")
 | --- | --- | --- | --- | --- |
 | 头 | Leader · 项目大管家 | 根会话主代理只统筹、切片、派活、验收、收口 | 图标 32px + 状态徽标（只读） | `enabled` + 注入结果 |
 | 1 | 当前状态 | 这一轮注入了什么、读的是哪份文本 | 只读状态块 + 「复制指纹」按钮 | 注入结果（根/子、来源路径、行数、`order`、指纹） |
-| 2 | 派活门禁 | 只验头在不在，验不了话真不真 | **三态分段**（off / audit / enforce）+ **开关** | `routeGate`、`routeHeaderRequired` |
+| 2 | 派活门禁 | 只验头在不在，验不了话真不真 | **三态分段**（off / audit / enforce） | `routeGate` |
 | 4 | 回收与归档 | 默认不自动归档；归档只收卡片 | **开关** + **数值**（联动禁用）+ **开关** | `archiveOnComplete`、`reuseWindowMinutes`、`teamArchiveOnRetire` |
 | 5 | 监控与审计 | 审计只写本机，0 token，不参与判定 | **数值** + 只读路径 + **按钮** | `auditLogMaxMB` |
 | 6 | 合同文本 | 优先读用户覆盖，改完下一轮生效 | 只读预览 + **按钮组**（编辑/恢复出厂/打开文件） | `$DSH_HOME/dsh-leader/protocol.md` → 包内 `protocol.default.md` |
@@ -221,7 +221,6 @@ render(32, ROOT / "assets" / "icon-32.png")
 | --- | --- | --- | --- | --- |
 | 总开关（头徽标点击） | 开关（会话级覆盖） | 继承全局 `enabled` | 开 / 关 | 会话级写 `session-state.json`；读失败回落全局（fail-open） |
 | `routeGate` | 三态分段 | `audit` | `off` / `audit` / `enforce` | 非法值一律显示 `audit`；选 `enforce` 时展开黄色提示条 |
-| `routeHeaderRequired` | 开关 | `true` | 开 / 关 | 关掉后合同不再要求 `[ROUTE]` 头，门禁退化为只记冲突 |
 | `archiveOnComplete` | 开关 | `false` | 开 / 关 | **关时 `reuseWindowMinutes` 整行置灰**并注明「需上方打开」 |
 | `reuseWindowMinutes` | 数值 | `15` | ≥0（分钟） | 仅在自动归档开启时生效 |
 | `teamArchiveOnRetire` | 开关 | `false` | 开 / 关 | 与上两项独立 |

@@ -839,11 +839,14 @@ test('webServer 缺失：跳过路由并记 degraded（不抛）', (t) => {
   assert.match(degraded[0].message, /webServer/)
 })
 
-test('GET /state：lines/enabled 与 statusOf 同口径（OFF=0；会话级覆盖优先）', async (t) => {
+test('GET /state：lines/enabled 与 statusOf 精确等值（OFF=0；会话级覆盖优先）', async (t) => {
   const h = harness(t)
   const route = prefixRoute(h.routes)
+  // statusOf 是 /leader status 的同一函数：/state.lines 必须严格相等，不能只断言 > 0。
+  const linesOf = (sessionId) => h.runtime.status(sessionId, true).lines
   const globalOn = await call(route, { url: api('/state') })
   assert.equal(globalOn.json.enabled, true)
+  assert.equal(globalOn.json.lines, linesOf(null), 'ON 时 /state.lines 与 statusOf 精确相等')
   assert.ok(globalOn.json.lines > 0)
 
   // 全局 OFF + 会话 ON：/state 是全局口径，/state?sessionId 是该会话的 effective 值
@@ -857,10 +860,12 @@ test('GET /state：lines/enabled 与 statusOf 同口径（OFF=0；会话级覆�
 
   const globalOff = await call(route, { url: api('/state') })
   assert.equal(globalOff.json.enabled, false)
-  assert.equal(globalOff.json.lines, 0, 'OFF 时行数为 0（与 statusOf 一致）')
+  assert.equal(globalOff.json.lines, linesOf(null), 'OFF 时 /state.lines 与 statusOf 精确相等')
+  assert.equal(globalOff.json.lines, 0)
 
   const scopedOn = await call(route, { url: api('/state?sessionId=s-on') })
   assert.equal(scopedOn.json.enabled, true, '会话级 ON 时不得显示 OFF')
+  assert.equal(scopedOn.json.lines, linesOf('s-on'), '会话级 ON 时与 statusOf 精确相等')
   assert.ok(scopedOn.json.lines > 0)
   const session = await call(route, { url: api('/session?sessionId=s-on') })
   assert.equal(session.json.enabled, scopedOn.json.enabled, '/state 与 /session 必须同口径')
@@ -874,9 +879,11 @@ test('GET /state：lines/enabled 与 statusOf 同口径（OFF=0；会话级覆�
   })
   const scopedOff = await call(route, { url: api('/state?sessionId=s-off') })
   assert.equal(scopedOff.json.enabled, false)
+  assert.equal(scopedOff.json.lines, linesOf('s-off'))
   assert.equal(scopedOff.json.lines, 0)
   const fallback = await call(route, { url: api('/state') })
   assert.equal(fallback.json.enabled, true)
+  assert.equal(fallback.json.lines, linesOf(null), '回落到全局时也与 statusOf 精确相等')
   assert.ok(fallback.json.lines > 0)
 })
 

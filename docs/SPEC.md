@@ -60,7 +60,6 @@
 | <code>enabled</code> | <code>false</code> | 注入总开关；出厂默认关闭，可被会话级状态或运行期全局值覆盖 |
 | <code>order</code> | <code>8000</code> | section 顺序 |
 | <code>routeGate</code> | <code>audit</code> | <code>off</code> 不解析 / <code>audit</code> 记账放行 / <code>enforce</code> 缺头或切片冲突 deny |
-| <code>routeHeaderRequired</code> | <code>true</code> | 已归一与暴露；v0.2 门禁始终解析，未按此键改变判定 |
 | <code>archiveOnComplete</code> | <code>true</code> | <code>subagent/end</code> 后是否计时自动归档（自动归档调用传 <code>stopActivity:false</code>） |
 | <code>reuseWindowMinutes</code> | <code>15</code> | 自动归档延迟（仅 <code>archiveOnComplete=true</code>） |
 | <code>teamArchiveOnRetire</code> | <code>false</code> | 团队退役后归档：监听 <code>agent_teams_remove_member</code> 成功，id 解析不到则记 degraded 跳过 |

@@ -63,7 +63,6 @@ v0.2 起通道扩为三条（README 必须同步改）：① `systemPrompt.secti
 | `enabled` | true | 合同总开关（会话级覆盖见 4.7） |
 | `order` | 8000 | section 顺序 |
 | `routeGate` | `audit` | `off` / `audit` / `enforce`：仅校验 prompt 头存在与切片冲突 |
-| `routeHeaderRequired` | true | 合同要求每次派活带 [ROUTE] |
 | `archiveOnComplete` | **false** | 默认不自动归档（rev2 改） |
 | `reuseWindowMinutes` | 15 | 仅在 `archiveOnComplete=true` 时生效 |
 | `teamArchiveOnRetire` | false | 团队退役后是否归档会话 |

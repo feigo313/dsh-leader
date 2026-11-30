@@ -8,7 +8,7 @@ dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准
 
 ### 变更
 
-- **合同出厂默认关闭。** `lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 默认 `false`。新装不注入合同、不跑派活门禁与自我执行门禁、不写门禁审计，直到在会话内开启；开启是会话级动作（输入栏机器人按钮，或 `/leader on`）。README（中英双语）、市场条目与本更新日志均已按此默认值更新。
+- **合同出厂默认关闭。** `lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 默认 `false`。在会话内开启之前，新装不注入合同、不跑派活门禁与自我执行门禁，自动路径同样静默：不记生命周期、不写 subagent/session 审计、不自动归档、不跑启动清扫、不归档被关闭会话的子代理。开启是会话级动作（输入栏机器人按钮，或 `/leader on`）；显式命令（`/leader close`、`/leader close --idle`、`/leader reset`）不受此限。README（中英双语）、市场条目与本更新日志均已按此默认值更新。
 
 ### 新增
 

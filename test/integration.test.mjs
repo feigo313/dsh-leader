@@ -853,3 +853,67 @@ test('OFF 总闸：/leader close --idle 是显式命令，仍会归档', async (
   assert.deepEqual(h.archived, ['child-cmd'], '显式命令不受 OFF 总闸控制')
 })
 
+test('OFF 总闸：ON→OFF 后到达的 subagent/end 只清计数，不写审计、不归档', async (t) => {
+  const h = mount(t, { config: { archiveOnComplete: true, reuseWindowMinutes: 0 } })
+  h.handlers.get('subagent/start')({ runId: 'r-late', id: 'child-late', parentSessionId: 'root-late' })
+  assert.equal(h.runtime.status('root-late', false).activeCount, 1, 'ON 时 start 正常记账')
+
+  h.runtime.patchConfig({ enabled: false })
+  h.handlers.get('subagent/end')({
+    runId: 'r-late',
+    id: 'child-late',
+    parentSessionId: 'root-late',
+    stopReason: 'completed',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+
+  const events = h.runtime.readAudit().map((row) => row.event)
+  assert.equal(events.filter((name) => name === 'subagent-end').length, 0, 'OFF 期间不写 subagent-end')
+  assert.equal(h.runtime.stats().activeCount, 0, '开关切换前已开始的 run 必须清掉 activeCount')
+  assert.equal(h.runtime.stats().totalActiveCount, 0)
+  assert.equal(h.runtime.stats().subagentEnds, 0, 'OFF 期间到达的 end 不计入统计')
+  assert.deepEqual(h.archived, [], 'OFF 期间不自动归档')
+})
+
+test('OFF 总闸：timer 到点前关开关，自动归档二次判定取消', async (t) => {
+  const h = mount(t, { config: { archiveOnComplete: true, reuseWindowMinutes: 0 } })
+  h.handlers.get('subagent/start')({ runId: 'r-timer', id: 'child-timer', parentSessionId: 'root-timer' })
+  h.handlers.get('subagent/end')({
+    runId: 'r-timer',
+    id: 'child-timer',
+    parentSessionId: 'root-timer',
+    stopReason: 'completed',
+  })
+  // timer 已挂上；在它到点前关掉开关，回调里的第二次 autoPathEnabled 应拦住归档。
+  h.runtime.patchConfig({ enabled: false })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+
+  assert.deepEqual(h.archived, [], 'timer 到点二次判定 OFF 不得归档')
+  assert.equal(
+    h.runtime.readAudit().filter((row) => row.event === 'archive').length,
+    0,
+    '取消的自动归档不写 archive 审计',
+  )
+})
+
+test('OFF 总闸：team-retire 观察者不记审计、不自动归档', async (t) => {
+  const h = mount(t, { config: { teamArchiveOnRetire: true } })
+  h.handlers.get('session/event')({ id: 'lead-1' }, {
+    type: 'team/member',
+    data: { member: { name: 'worker-off', id: 'child-team-off' } },
+  })
+  h.runtime.patchConfig({ enabled: false })
+
+  const post = h.handlers.get('tools/post-execute')
+  const decision = await post(
+    { name: 'agent_teams_remove_member', arguments: { name: 'worker-off' }, agent: { id: 'root-off' } },
+    { isError: false },
+    async () => ({ kind: 'accept' }),
+  )
+  await new Promise((resolve) => setTimeout(resolve, 25))
+
+  assert.deepEqual(decision, { kind: 'accept' })
+  assert.equal(h.runtime.readAudit().filter((row) => row.event === 'team-retire').length, 0)
+  assert.deepEqual(h.archived, [], 'OFF 期间不自动归档退役成员')
+})
+

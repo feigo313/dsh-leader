@@ -24,12 +24,12 @@
 
 ## 通道（三条）
 
-通道 1 与通道 3 只在合同对该会话开启时才动作（见「行为」的开关一条）。
+三条通道都受会话开关控制（见「行为」的开关一条）：会话关闭时，不注入合同、生命周期记账静默、门禁不运行。
 
 | # | 通道 | 做什么 | 不做什么 |
 | --- | --- | --- | --- |
 | 1 | `systemPrompt.section` 注入 | 根会话 system prompt 出现合同；子代理 / 嵌套会话跳过 | 不碰工具权限、不 append 消息 |
-| 2 | 事件观测 | 监听 `subagent/start`、`subagent/end` 记账（0 token）、静默告警计时、`/leader status` 计数 | 不阻塞、不等待子代理、不自动替人决策 |
+| 2 | 事件观测 | 监听 `subagent/start`、`subagent/end` 记账（0 token）、`/leader status` 计数 | 不阻塞、不等待子代理、不自动替人决策 |
 | 3 | `tools/pre-execute` 调用级审计 / 软拒（开启时） | 读 `exec.arguments.prompt` 的 `[ROUTE]` 头；`audit` 记账、`enforce` 对缺头或切片冲突 `deny` | **不摘工具、不改参数、不拦并发、不冒充物理限制** |
 
 第 3 条只是**调用级软拒**：工具始终可见，参数原样传给下游；`deny` 只拒绝这一次调用，模型仍可再次发起。插件只能验证「声明存在且互不冲突」，不能验证「声明属实」（见「边界」一节）。
@@ -37,7 +37,7 @@
 ## 行为
 
 - **注入**：只对根会话返回合同文本；`origin=subagent`、`delegationDepth>0`、有 `parentSession(Id)` 的会话一律返回空串。
-- **开关**：出厂默认关闭——`lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 都是 `false`，新装不注入、不拦任何调用。在会话内点输入栏机器人按钮或执行 `/leader on` 开启，`/leader off` 关闭。取得 session id 且会话状态可写时开关是会话级；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 `sessionScoped:false`。关闭期间：不注入合同、不跑派活门禁与自我执行门禁、不写门禁审计。
+- **开关**：出厂默认关闭——`lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 都是 `false`，新装不注入、不拦任何调用。在会话内点输入栏机器人按钮或执行 `/leader on` 开启，`/leader off` 关闭。取得 session id 且会话状态可写时开关是会话级；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 `sessionScoped:false`。关闭期间：不注入合同、不跑派活门禁与自我执行门禁；自动路径同样静默——生命周期记账、subagent/session 审计、自动归档、启动清扫、会话关闭归档全部不做；显式命令（`/leader close`、`/leader close --idle`、`/leader reset`）不受此限。
 - **官方团队开关提示**：从输入栏机器人按钮开启会话时，若官方「启用智能体团队协作」开关为关，按钮上方弹出可关闭提示，请用户打开官方开关以获取完整权限。插件只读该开关（`isEnabled`），永不写入。
 - **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不解析。
 - **模型 / effort 对账**：`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
@@ -106,7 +106,6 @@
 | `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`：滑动窗口内的 run 动作（第 `selfExecRunThreshold` 次被拒）；只读工具免费 |
 | `selfExecRunThreshold` | `3` | 正整数：窗口内第几次 run 动作触线 |
 | `selfExecRunWindowMinutes` | `10` | 正数：run 滑动窗口的分钟数 |
-| `routeHeaderRequired` | `true` | 合同要求每次派活带 `[ROUTE]`；门禁始终解析，此键不改变判定 |
 | `archiveOnComplete` | `true` | 完成后按复用窗口自动归档，传 `stopActivity:false`（可逆） |
 | `reuseWindowMinutes` | `15` | 仅 `archiveOnComplete=true` 时生效 |
 | `showInputToggle` | `true` | 是否渲染输入栏机器人按钮（仅 UI 可见性，不控制插件启停）。点击该按钮是开启会话的主入口：它通过 `POST /api/session` 切换会话级编排，插件出厂关闭 |
