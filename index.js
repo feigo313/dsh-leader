@@ -210,6 +210,12 @@ const MAX_ARCHIVED_CHILDREN = 200
 const MAX_RUN_WINDOW_SESSIONS = 200
 
 /**
+ * 真镜像的防回环冷却（毫秒）：官方事件写回插件状态后，任何自动反向推送在窗口内让路。
+ * 用户主动操作（点击机器人 / /leader on|off）走 respectMirror:false，不受此限。
+ */
+const MIRROR_COOLDOWN_MS = 300
+
+/**
  * 拒绝分账的固定分类键（0.3.0 / D1，docs/STATS.md）：与 audit.jsonl 事件名一一对应。
  * /state.stats.deniesByGate 恒给全四键（含 0），UI 不必判缺键。
  */
@@ -511,6 +517,8 @@ export function createLeaderRuntime(options = {}) {
     lastSliceCount: new Map(),
     teamMembers: new Map(),
     teamNotes: new Set(),
+    // 真镜像锚点：最近一次由官方 team/mode 事件驱动的插件状态写入 { sessionId, at, enabled }。
+    lastMirror: null,
     workspaceRegistry: null,
     timers: new Set(),
     disposed: false,
@@ -758,46 +766,132 @@ export function createLeaderRuntime(options = {}) {
   }
 
   /**
-   * 插件 ON 时把官方团队开关钉在 ON，fail-open：服务缺失 / 读不到 / 抛错一律吞掉。
+   * 记录一次「官方事件驱动」的插件状态写入：{ sessionId, at, enabled }。
+   * 真镜像的防回环锚点 —— 官方关掉后插件跟着关，任何自动路径（首次拼装 / 初始对账）
+   * 在同一时刻看到这个标记都必须让路，否则又会出现「关掉又弹回」。
+   */
+  function noteMirrorWrite(sessionId, enabled) {
+    try {
+      if (typeof sessionId !== 'string' || sessionId.length === 0) return
+      state.lastMirror = { sessionId, at: clock(), enabled: enabled === true }
+    } catch { /* 锚点失败最多退化成无冷却，不影响主流程 */ }
+  }
+
+  /** 同一会话刚被官方事件写过、仍在冷却期内 → 自动反向推送跳过（防回声）。 */
+  function mirrorSettling(sessionId) {
+    try {
+      const last = state.lastMirror
+      if (!last || typeof sessionId !== 'string' || last.sessionId !== sessionId) return false
+      return clock() - last.at < MIRROR_COOLDOWN_MS
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * 官方「启用智能体团队协作」开关 → 插件会话状态（真镜像的官方侧）。
+   * true / false 两个方向都写；只写 session 状态，绝不调用 setEnabled —— 镜像自己不能再推官方。
+   * 全局总开关关着（config.enabled=false 或 /leader off 无会话版）时不复活插件，只报 disabled。
+   * @returns {'written'|'same'|'disabled'|'unavailable'|'failed'}
+   */
+  function mirrorOfficialMode(sessionId, enabled) {
+    try {
+      const target = enabled === true
+      if (typeof sessionId !== 'string' || sessionId.length === 0) return 'unavailable'
+      if (globalEnabled() !== true) return 'disabled'
+      if (effectiveEnabled(sessionId) === target) return 'same'
+      if (!sessionStoreOk || !sessionStore) {
+        degrade('team-mode-mirror', new Error('会话状态存储不可用，官方开关无法写回插件'), { session: sessionId })
+        return 'unavailable'
+      }
+      const written = sessionStore.set(sessionId, target)
+      if (!written) {
+        degrade('team-mode-mirror', new Error('会话状态写入失败（目录不可写？）'), { session: sessionId })
+        return 'failed'
+      }
+      noteMirrorWrite(sessionId, target)
+      record({ event: 'team-mode-mirrored', session: sessionId, enabled: target, source: 'team/mode' })
+      return 'written'
+    } catch (error) {
+      degrade('team-mode-mirror', error, { session: sessionId })
+      return 'failed'
+    }
+  }
+
+  /**
+   * 双向镜像的插件 → 官方方向：插件 ON ⇒ 官方 ON，插件 OFF ⇒ 官方 OFF。
+   * 旧 keep-on 只推 true 并把官方弹回 ON（用户关不掉）；现在目标值由调用方给，OFF 照推。
+   * fail-open：服务缺失 / 读不到 / 抛错一律吞掉。
    * @param {unknown} agent 根 agent（必须是根会话的活 agent，否则官方会拒绝）
    * @param {string|null} sessionId 会话 id，用于判定插件开关
-   * @param {{ skipProbe?: boolean }} [options] skipProbe=true 时跳过 isEnabled 预读
+   * @param {boolean} enabled 目标值（插件当前状态）
+   * @param {{ skipProbe?: boolean, source?: string, respectMirror?: boolean }} [tuning]
+   *   skipProbe=true 跳过 isEnabled 预读；respectMirror=false 表示用户主动操作，无视冷却
    * @returns {boolean} 是否实际调用了 setEnabled
    */
-  function syncTeamModeOn(agent, sessionId, tuning = {}) {
+  function syncTeamMode(agent, sessionId, enabled, tuning = {}) {
     try {
-      if (!agent || effectiveEnabled(sessionId) !== true) return false
+      const target = enabled === true
+      if (!agent) return false
+      if (effectiveEnabled(sessionId) !== target) return false
+      // 官方事件刚写过同一会话：这一推会把用户刚关掉的官方开关又打开，让路。
+      if (tuning.respectMirror !== false && mirrorSettling(sessionId)) return false
       // 用 teamService()（inject 缓存优先），不再裸调 ctx.get('agentTeams', false)：
-      // 后者在未 inject 的宿主体上可能取空，正是首次纠正失败的一个来源。
-      // teamService() 为探测而要求 isEnabled；纠正只需要 setEnabled，
+      // 后者在未 inject 的宿主体上可能取空，正是首次同步失败的一个来源。
+      // teamService() 为探测而要求 isEnabled；推送只需要 setEnabled，
       // 所以再兜一次 ctx.get，兼容只暴露 setEnabled 的服务形状。
       const service = teamService()
         ?? (options.ctx && typeof options.ctx.get === 'function' ? options.ctx.get('agentTeams', false) : null)
       if (!service || typeof service.setEnabled !== 'function') return false
       if (!tuning.skipProbe && typeof service.isEnabled === 'function') {
         try {
-          if (service.isEnabled(agent) === true) return false
+          if (service.isEnabled(agent) === target) return false
         } catch {
           // 读不到开关就照推一次，官方 setEnabled 幂等
         }
       }
       const noteSynced = () => {
         try {
-          record({ event: 'team-mode-synced', session: sessionId ?? null, source: tuning.source ?? 'runtime' })
-        } catch { /* 审计失败只计数，不影响纠正 */ }
+          record({
+            event: 'team-mode-synced',
+            session: sessionId ?? null,
+            enabled: target,
+            source: tuning.source ?? 'runtime',
+          })
+        } catch { /* 审计失败只计数，不影响镜像 */ }
       }
-      const outcome = service.setEnabled(agent, true)
+      const outcome = service.setEnabled(agent, target)
       if (outcome && typeof outcome.then === 'function' && typeof outcome.catch === 'function') {
         outcome.then(
           () => noteSynced(),
-          (error) => { try { degrade('team-mode-keep-on', error) } catch { /* noop */ } },
+          (error) => { try { degrade('team-mode-mirror', error) } catch { /* noop */ } },
         )
       } else {
         noteSynced()
       }
       return true
     } catch (error) {
-      try { degrade('team-mode-keep-on', error) } catch { /* noop */ }
+      try { degrade('team-mode-mirror', error) } catch { /* noop */ }
+      return false
+    }
+  }
+
+  /** 兼容旧调用方（首次拼装 / 初始对账）：只推 ON。 */
+  function syncTeamModeOn(agent, sessionId, tuning = {}) {
+    return syncTeamMode(agent, sessionId, true, tuning)
+  }
+
+  /**
+   * 插件侧刚变了 → 官方跟着走（点击机器人 / HTTP POST /session / /leader on|off）。
+   * 用户主动操作不受镜像冷却限制；拿不到根 agent 时静默返回 false。
+   */
+  function pushTeamMode(sessionId, enabled, source) {
+    try {
+      const agent = rootAgentOf(sessionId)
+      if (!agent) return false
+      return syncTeamMode(agent, sessionId, enabled === true, { source, respectMirror: false })
+    } catch (error) {
+      degrade('team-mode-mirror', error, { session: sessionId })
       return false
     }
   }
@@ -869,8 +963,9 @@ export function createLeaderRuntime(options = {}) {
       const sessionId = getSessionId(context)
       rememberRootSessionId(sessionId)
       if (!effectiveEnabled(sessionId)) return ''
-      // 默认态对账：官方开关默认 false 且不写 team/mode 事件，事件监听收不到初始态。
-      // 根会话首次拼装 system prompt 时幂等推一次 ON，之后由事件监听持续纠正。
+      // 初始态对账：官方开关默认 false 且不写 team/mode 事件，事件监听收不到初始态。
+      // 根会话首次拼装 system prompt 时幂等推一次 ON（仅 ON 方向；插件 OFF 不干预），
+      // 之后由 team-mode-mirror 监听把官方每次变化双向写回插件状态。
       // AssembleContext 的 agent 一定是活根，优先于按 id 反查（反查可能取到失效实例）。
       syncTeamModeOn(context?.agent ?? rootAgentOf(sessionId) ?? context?.scope ?? null, sessionId, { source: 'text' })
       const base = protocolText()
@@ -2016,6 +2111,8 @@ export function createLeaderRuntime(options = {}) {
         case 'off': {
           const enabled = verb === 'on'
           const applied = applyEnabled(enabled, sessionId)
+          // 双向镜像：会话级开关变化同步到官方；退回全局开关时没有会话可镜像，不动官方。
+          if (applied.scoped && sessionId) pushTeamMode(sessionId, enabled, 'command')
           const source = applied.scoped ? '会话级' : '全局运行期'
           return success('Leader 合同已' + (enabled ? '开启' : '关闭') + '（' + source + '）。'
             + (applied.scoped ? '' : ' 未取得 session id 或会话状态不可写，已退回全局开关。'))
@@ -2429,9 +2526,12 @@ export function createLeaderRuntime(options = {}) {
     }
     try {
       const written = sessionStore.set(sessionId, enabled === true)
-      return written
-        ? { ok: true }
-        : { ok: false, code: 'write_failed', reason: '会话状态写入失败（目录不可写？）' }
+      if (!written) {
+        return { ok: false, code: 'write_failed', reason: '会话状态写入失败（目录不可写？）' }
+      }
+      // 双向镜像：插件开关变了，官方「启用智能体团队协作」跟着走（不确定侧静默跳过）。
+      pushTeamMode(sessionId, enabled === true, 'session')
+      return { ok: true }
     } catch (error) {
       degrade('session-state-write', error, { session: sessionId })
       return { ok: false, code: 'write_failed', reason: renderError(error) }
@@ -2453,6 +2553,10 @@ export function createLeaderRuntime(options = {}) {
     rootSessionId,
     afterAppend,
     syncTeamModeOn,
+    syncTeamMode,
+    mirrorOfficialMode,
+    noteMirrorWrite,
+    pushTeamMode,
     sessionOverridden,
     sessionStateAvailable,
     setSessionState,
@@ -2611,6 +2715,10 @@ function createFallbackRuntime(config) {
     globalOverridden: () => false,
     degrade: () => {},
     afterAppend: (fn) => setTimeout(fn, 0),
+    syncTeamMode: () => false,
+    mirrorOfficialMode: () => 'unavailable',
+    noteMirrorWrite: () => {},
+    pushTeamMode: () => false,
     setAgentsService: () => {},
     rootSessionId: () => null,
     dispose: () => {},
@@ -2815,39 +2923,40 @@ export function apply(ctx, config = {}) {
     )
   })
 
-  // 插件 ON 时把官方「启用智能体团队协作」钉在 ON：team/mode 是根会话标准事件，
-  // 官方 UI 关掉会立刻被本监听纠正；初始态（官方默认 false 且不写事件）由 text() 首次拼装推一次。
-  // 无条件注册（不跟 teamArchiveOnRetire 走），默认配置也能收到事件；只对 enabled===false 反应，
-  // 官方幂等保证不自激。
-  safely('team-mode-keep-on', () => {
+  // 真镜像：官方「启用智能体团队协作」开关任一方向变化（true / false）都写回插件会话状态。
+  // 旧 keep-on 只在官方被关时强制 setEnabled(true) 弹回，用户根本关不掉；现在：
+  //   官方 ON  ⇒ 插件 ON；官方 OFF ⇒ 插件 OFF；镜像只写 session 状态、绝不反推官方。
+  // 初始态（官方默认 false 且不写事件）仍由 text() 首次拼装 / apply 期各推一次 ON。
+  // 无条件注册（不跟 teamArchiveOnRetire 走），默认配置也能收到事件。
+  safely('team-mode-mirror', () => {
     if (!ctx || typeof ctx.on !== 'function' || typeof ctx.effect !== 'function') return
     ctx.effect(
       () => ctx.on('session/event', (session, event) => {
         try {
           if (!isPlainObject(event) || event.type !== 'team/mode') return
           const data = isPlainObject(event.data) ? event.data : {}
-          if (data.enabled !== false) return
+          if (typeof data.enabled !== 'boolean') return
           const sessionId = asString(session?.id) ?? asString(session?.header?.id)
           if (!sessionId) return
           const header = isPlainObject(session?.header) ? session.header : null
           if (header && (header.origin === 'subagent'
             || (typeof header.delegationDepth === 'number' && header.delegationDepth > 0)
             || asString(header.parentSession) || asString(header.parentSessionId))) return
-          // 根因修复：append 发布中直接 setEnabled 会被宿主拒绝（cannot reenter）。
-          // 推到宏任务，等当前 append 的发布链结束后再纠正，毫秒级生效。
+          // 收到事件立刻落锚点：同一轮里紧跟的 systemPrompt 拼装拿旧状态把官方推回去 = 弹回。
+          runtime.noteMirrorWrite(sessionId, data.enabled)
+          // 写 session 状态本身不重入，但统一推迟到 append 发布结束后，避免与同轮事件交错。
           runtime.afterAppend(() => {
             try {
-              if (runtime.sessionEnabled(sessionId) !== true) return
-              runtime.syncTeamModeOn(runtime.rootAgentOf(sessionId), sessionId, { skipProbe: true, source: 'team/mode' })
+              runtime.mirrorOfficialMode(sessionId, data.enabled)
             } catch (error) {
-              try { runtime.degrade('team-mode-keep-on', error) } catch { /* noop */ }
+              try { runtime.degrade('team-mode-mirror', error) } catch { /* noop */ }
             }
           })
         } catch (error) {
-          try { runtime.degrade('team-mode-keep-on', error) } catch { /* noop */ }
+          try { runtime.degrade('team-mode-mirror', error) } catch { /* noop */ }
         }
       }),
-      'dsh-leader: keep official team mode on',
+      'dsh-leader: mirror official team mode',
     )
   })
 
@@ -2862,7 +2971,7 @@ export function apply(ctx, config = {}) {
         if (!agent) return
         runtime.syncTeamModeOn(agent, sessionId, { source: 'init' })
       } catch (error) {
-        try { runtime.degrade('team-mode-keep-on', error) } catch { /* noop */ }
+        try { runtime.degrade('team-mode-mirror', error) } catch { /* noop */ }
       }
     })
   })

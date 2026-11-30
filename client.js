@@ -55,6 +55,10 @@ window.__ModuleLoader__.load({
       selfExecReadRun: "gate.selfExecReadRun",
     }
     const DEFAULT_REUSE_MINUTES = 15
+    /* Official team switch → robot icon refresh cadence. The client slot has no
+       session/event channel; the server mirrors team/mode into the same session
+       state read below, so re-reading /session is enough to follow the switch. */
+    const OFFICIAL_SYNC_POLL_MS = 1500
     const MIN_REUSE_MINUTES = 1
     const MAX_REUSE_MINUTES = 120
     const MODES = ["off", "audit", "enforce"]
@@ -390,6 +394,50 @@ window.__ModuleLoader__.load({
         })()
         return () => { live = false }
       }, [sessionId, validSession, t, syncOfficialTeam])
+
+      /* Official switch → robot icon: the server half mirrors the host's
+         team/mode event into the per-session state read above, so a periodic
+         re-read keeps the icon in step when the official switch is turned off
+         (or on) from the host UI. This path never calls syncOfficialTeam —
+         mirror-driven state is already authoritative on both sides, and
+         pushing it back would fight the user's last click. Poll only while the
+         tab is visible; focus/visibility refresh covers the switch-tab case.
+         Environments without window/document events (the Node render harness)
+         skip the effect entirely. */
+      useEffect(() => {
+        if (!validSession) return undefined
+        if (typeof window === "undefined" || typeof document === "undefined") return undefined
+        if (typeof window.addEventListener !== "function") return undefined
+        if (typeof document.addEventListener !== "function") return undefined
+        let live = true
+        const refresh = async () => {
+          if (!live) return
+          const own = seq.current
+          try {
+            const body = await requestJson("/session?sessionId=" + encodeURIComponent(sessionId), undefined, t)
+            if (!live || own !== seq.current) return
+            if (typeof body.enabled === "boolean") setEnabled(body.enabled === true)
+          } catch (error) {
+            /* Keep the last known state; the next tick retries. */
+          }
+        }
+        const onVisibility = () => {
+          if (typeof document.visibilityState === "string" && document.visibilityState === "hidden") return
+          refresh()
+        }
+        const timer = setInterval(() => {
+          if (document.visibilityState === "hidden") return
+          refresh()
+        }, OFFICIAL_SYNC_POLL_MS)
+        window.addEventListener("focus", refresh)
+        document.addEventListener("visibilitychange", onVisibility)
+        return () => {
+          live = false
+          clearInterval(timer)
+          window.removeEventListener("focus", refresh)
+          document.removeEventListener("visibilitychange", onVisibility)
+        }
+      }, [sessionId, validSession, t])
 
       /* Visibility is UI-only: /state.showInputToggle (default true) decides
          whether this button renders at all. It never reads or writes the

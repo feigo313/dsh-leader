@@ -181,17 +181,24 @@ function createRuntime() {
 function createDocumentStub() {
   const document = {
     injected: [],
+    visibilityState: "visible",
+    listeners: new Map(),
     head: { appendChild: (node) => { document.injected.push(node) } },
     createElement: () => ({}),
     getElementById: () => null,
+    addEventListener: (type, fn) => { document.listeners.set(type, fn) },
+    removeEventListener: (type) => { document.listeners.delete(type) },
   }
   return document
 }
 
-function loadClient(document, locale = "en", pluginNavigation, navigation, agentTeams) {
+function loadClient(document, locale = "en", pluginNavigation, navigation, agentTeams, windowExtra) {
   const source = readFileSync(CLIENT, "utf8")
   let captured = null
-  const windowStub = { __ModuleLoader__: { load: (module) => { captured = module } } }
+  const windowStub = Object.assign(
+    { __ModuleLoader__: { load: (module) => { captured = module } } },
+    windowExtra || {},
+  )
   new Function("window", source)(windowStub)
   assert.equal(captured && captured.id, "dsh-leader", "client bundle registers itself")
 
@@ -229,7 +236,7 @@ function setupClient(t, options = {}) {
   globalThis.document = document
   let client
   try {
-    client = loadClient(document, options.locale, options.pluginNavigation, options.navigation, options.agentTeams)
+    client = loadClient(document, options.locale, options.pluginNavigation, options.navigation, options.agentTeams, options.windowExtra)
   } catch (error) {
     globalThis.document = previousDocument
     throw error
@@ -912,7 +919,7 @@ test("归档开关：尺寸/配色对齐 DSH 原生 Switch，开态靠旋钮位�
 
 async function mountInput(t, options = {}) {
   const server = serveApi(t, options)
-  const client = setupClient(t, { locale: options.locale, agentTeams: options.agentTeams })
+  const client = setupClient(t, { locale: options.locale, agentTeams: options.agentTeams, windowExtra: options.windowExtra })
   const props = "sessionId" in options ? { sessionId: options.sessionId } : {}
   const render = (override) => client.runtime.render(client.slots["conversation.input.left"], override || props)
   return { server, client, render, tree: await render() }
@@ -1230,5 +1237,35 @@ test("输入栏开关：初始 enabled 为 null 时不调用官方开关", async
   })
   assert.deepEqual(calls, [], "null enabled is not authoritative, nothing mirrored")
   assert.equal(mounted.server.sessionCalls().length, 1, "session was still read")
+})
+
+
+test("输入栏开关：官方关掉后下一次 /session 读取让机器人跟 OFF，且不反推官方", async (t) => {
+  const calls = []
+  const focusHandlers = []
+  const windowExtra = {
+    addEventListener: (type, fn) => { if (type === "focus") focusHandlers.push(fn) },
+    removeEventListener: (type) => { if (type === "focus") focusHandlers.length = 0 },
+  }
+  const agentTeams = {
+    setEnabled: async (sessionId, enabled) => { calls.push([sessionId, enabled]); return { ok: true } },
+  }
+  const mounted = await mountInput(t, {
+    sessionId: "s-official-off",
+    session: { enabled: true, overridden: false },
+    agentTeams,
+    windowExtra,
+  })
+  assert.equal(toggleOf(mounted.tree).props["data-dsh-leader-toggle-state"], "on")
+  assert.deepEqual(calls, [["s-official-off", true]], "load mirrors the plugin ON state once")
+  assert.equal(focusHandlers.length, 1, "the refresh hook is registered on focus")
+
+  // 官方开关被关：服务端镜像把它写进 /session，客户端下一次读取必须跟 OFF
+  mounted.server.enqueueSession({ enabled: false, overridden: true })
+  focusHandlers[0]()
+  await flush()
+  const tree = await mounted.render()
+  assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "off", "official OFF -> robot icon OFF")
+  assert.deepEqual(calls, [["s-official-off", true]], "refresh only reads; it never pushes the official switch")
 })
 
