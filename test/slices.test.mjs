@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeScope, overlaps, createScopeRegistry, PUBLIC_FILES } from '../lib/slices.js'
+import {
+  DEFAULT_SCOPE_TTL_MS,
+  isPlaceholderScope,
+  normalizeScope,
+  overlaps,
+  createScopeRegistry,
+  PUBLIC_FILES,
+} from '../lib/slices.js'
 
 test('normalizeScope：Windows/Unix 统一、去尾斜杠、小写、去 ./、解析 ..', () => {
   assert.equal(normalizeScope('Src\\A\\'), 'src/a')
@@ -167,4 +174,92 @@ test('registry：未给 sessionId 时落到默认会话，不与具名会话串�
   assert.equal(reg.tryRegister({ owner: 'a', scopes: ['src/a'], turn: 1 }).ok, true)
   assert.equal(reg.tryRegister({ owner: 'b', scopes: ['src/a'], sessionId: 's1', turn: 1 }).ok, true)
   assert.deepEqual(reg.snapshot().sessions.map((s) => s.sessionId), ['(default)', 's1'])
+})
+
+test('占位符：none（只读）/-/无/n/a 归一为空、不登记', () => {
+  const placeholders = [
+    'none（只读）', 'NONE（只读）', 'none(read-only)', 'none',
+    '-', '—', '无', '无（只读）', 'N/A', 'n/a', 'n.a.', '待定', '只读',
+  ]
+  for (const raw of placeholders) {
+    assert.equal(isPlaceholderScope(raw), true, raw)
+    assert.equal(normalizeScope(raw), '', raw)
+  }
+  // 非占位符不受影响：带括注的真实路径保留原样（不静默剥括注）
+  assert.equal(isPlaceholderScope('src/a'), false)
+  assert.equal(normalizeScope('src/a（旧路径）'), 'src/a（旧路径）')
+
+  const reg = createScopeRegistry({ now: () => 0 })
+  const all = reg.tryRegister({ owner: 'a', scopes: placeholders, sessionId: 's1' })
+  assert.equal(all.ok, true)
+  assert.deepEqual(all.scopes, [])
+  assert.deepEqual(reg.snapshot().sessions, [])
+})
+
+test('registry：TTL 到期后不再参与冲突判定，重登会续期', () => {
+  let now = 0
+  const reg = createScopeRegistry({ now: () => now, ttlMs: 1000 })
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: ['src/a'], sessionId: 's1' }).ok, true)
+
+  now = 800
+  // 同 owner 重登续期：expiresAt 从 1000 推到 1800
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: ['src/a'], sessionId: 's1' }).ok, true)
+  now = 999
+  assert.equal(reg.tryRegister({ owner: 'b', scopes: ['src/a'], sessionId: 's1' }).ok, false)
+  now = 1799
+  assert.equal(reg.tryRegister({ owner: 'b', scopes: ['src/a'], sessionId: 's1' }).ok, false)
+
+  // 到期后登记被惰性清掉：新 owner 可登记，快照里不再有旧 owner
+  now = 1800
+  assert.equal(reg.tryRegister({ owner: 'b', scopes: ['src/a'], sessionId: 's1' }).ok, true)
+  assert.deepEqual(reg.snapshot().sessions[0].entries.map((entry) => entry.owner), ['b'])
+})
+
+test('registry：releaseOwner 幂等、只删指定 owner、不误删其它 owner', () => {
+  const reg = createScopeRegistry({ now: () => 0 })
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: ['src/a', 'README.md'], sessionId: 's1' }).ok, true)
+  assert.equal(reg.tryRegister({ owner: 'b', scopes: ['src/b'], sessionId: 's1' }).ok, true)
+
+  assert.equal(reg.releaseOwner('s1', 'a'), 1)
+  // 幂等：再释放同一 owner 返回 0，不影响 b
+  assert.equal(reg.releaseOwner('s1', 'a'), 0)
+  const snapshot = reg.snapshot()
+  assert.deepEqual(snapshot.sessions[0].entries.map((entry) => entry.owner), ['b'])
+  assert.deepEqual(snapshot.sessions[0].publicOwners, {})
+
+  // 释放后 a 的 scope 可以重新登记；b 仍占位
+  assert.equal(reg.tryRegister({ owner: 'c', scopes: ['src/a'], sessionId: 's1' }).ok, true)
+  assert.equal(reg.tryRegister({ owner: 'd', scopes: ['src/b'], sessionId: 's1' }).ok, false)
+  // 不存在的会话 / 空 owner 列表：安全返回 0
+  assert.equal(reg.releaseOwner('missing', 'a'), 0)
+  assert.equal(reg.releaseOwners('s1', []), 0)
+})
+
+test('registry：默认 TTL 是 10 分钟，过期条目不再参与判定', () => {
+  assert.equal(DEFAULT_SCOPE_TTL_MS, 10 * 60_000)
+  let now = 0
+  const reg = createScopeRegistry({ now: () => now })
+  reg.tryRegister({ owner: 'a', scopes: ['src/a'], sessionId: 's1' })
+  now = DEFAULT_SCOPE_TTL_MS - 1
+  assert.equal(reg.tryRegister({ owner: 'b', scopes: ['src/a'], sessionId: 's1' }).ok, false)
+  now = DEFAULT_SCOPE_TTL_MS
+  assert.equal(reg.tryRegister({ owner: 'b', scopes: ['src/a'], sessionId: 's1' }).ok, true)
+})
+
+test('registry：touchOwners 为存活 owner 续期，不新增登记', () => {
+  let now = 0
+  const reg = createScopeRegistry({ now: () => now, ttlMs: 1000 })
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: ['src/a'], sessionId: 's1' }).ok, true)
+
+  now = 900
+  assert.equal(reg.touchOwners('s1', ['a']), 1)
+  // a 的到期时刻从 1000 续到 1900：到期判定不再误杀
+  now = 1500
+  assert.equal(reg.tryRegister({ owner: 'b', scopes: ['src/a'], sessionId: 's1' }).ok, false)
+
+  // 不存在的会话 / 空 owner / 未登记 owner：安全返回 0，不新增条目
+  assert.equal(reg.touchOwners('missing', ['a']), 0)
+  assert.equal(reg.touchOwners('s1', []), 0)
+  assert.equal(reg.touchOwners('s1', ['ghost']), 0)
+  assert.deepEqual(reg.snapshot().sessions[0].entries.map((entry) => entry.owner), ['a'])
 })

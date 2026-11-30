@@ -43,7 +43,7 @@ import {
   probeTeamAvailability,
   resolveTeamService,
 } from './lib/team-availability.js'
-import { createScopeRegistry, normalizeScope, overlaps, PUBLIC_FILES } from './lib/slices.js'
+import { createScopeRegistry, isPlaceholderScope, normalizeScope, overlaps, PUBLIC_FILES } from './lib/slices.js'
 
 export const name = 'dsh-leader'
 // cordis 4.x 的 inject 只接受「必需服务名数组」或 name→config 映射，没有可选后缀语法。
@@ -209,6 +209,12 @@ const MAX_ARCHIVED_CHILDREN = 200
 /** run 滑窗镜像的会话数上限（与 lib/self-exec.js 的 maxSessions 默认值一致）。 */
 const MAX_RUN_WINDOW_SESSIONS = 200
 
+/** 切片登记 TTL 上限（分钟）：取 reuseWindowMinutes 与它的较小值，避免旧登记永久占位。 */
+const SCOPE_TTL_MAX_MINUTES = 10
+
+/** 待绑定派活凭据的队列上限（没等到 subagent/start 的记录，靠 TTL 兜底）。 */
+const MAX_PENDING_SCOPE_CLAIMS = 100
+
 /**
  * 拒绝分账的固定分类键（0.3.0 / D1，docs/STATS.md）：与 audit.jsonl 事件名一一对应。
  * /state.stats.deniesByGate 恒给全四键（含 0），UI 不必判缺键。
@@ -241,20 +247,35 @@ function splitScopeList(text) {
 }
 
 /**
+ * 切片登记 TTL：reuseWindowMinutes 与 SCOPE_TTL_MAX_MINUTES 的较小值（毫秒）。
+ * 配置非法时用上限；TTL 是「没等到 subagent/end」时的第二道保险。
+ */
+function scopeTtlMs(config) {
+  const reuse = Number(config?.reuseWindowMinutes)
+  // 至少 1 分钟（reuseWindowMinutes=0 时不能让登记立即失效），至多 SCOPE_TTL_MAX_MINUTES。
+  const minutes = Number.isFinite(reuse)
+    ? Math.min(Math.max(reuse, 1), SCOPE_TTL_MAX_MINUTES)
+    : SCOPE_TTL_MAX_MINUTES
+  return Math.round(minutes * 60_000)
+}
+
+/**
  * 把一次派活解析结果收敛成登记项：
  * - 有 [SLICE-n] 时，每个切片一条（owner 取自切片，缺失时用 slice#turn-id 兜底）；
- * - 只有 [ROUTE] 写入范围时，按 route#turn 登记一条。
+ * - 只有 [ROUTE] 写入范围时，按 route#turn 登记一条；
+ * - 占位符（none（只读）/ - / 无 / n/a）不是真实路径，跳过不登记。
  */
 function collectDeclarations(parsed, turn) {
   const declarations = []
   for (const slice of parsed?.slices ?? []) {
     if (typeof slice?.scope !== 'string' || !slice.scope.trim()) continue
+    if (isPlaceholderScope(slice.scope)) continue
     const owner = asString(slice.owner)?.trim() || 'slice#' + turn + '-' + slice.id
     declarations.push({ owner, scopes: [slice.scope], source: 'slice', sliceId: slice.id })
   }
   if (declarations.length === 0) {
     const routeScope = parsed?.route?.writeScope
-    const scopes = splitScopeList(routeScope)
+    const scopes = splitScopeList(routeScope).filter((scope) => !isPlaceholderScope(scope))
     if (scopes.length > 0) {
       declarations.push({ owner: 'route#' + turn, scopes, source: 'route', sliceId: null })
     }
@@ -299,7 +320,6 @@ function selfExecMutationDenyReason(mutation) {
   return 'leader 驳回：主代理不得自己改 ≥2 个文件，请先派子代理（[ROUTE] 头）再改' + sample
     + '。本会话已尝试 ' + (mutation?.distinctPathsAfter ?? 2) + ' 个不同路径'
     + '（selfExecCheck=enforce，合同 protocol.default.md 十一 / ' + ROUTE_CONTRACT_REF + '）；'
-    + '也可运行 /leader reset 清空本会话计数后重试；'
     + SELF_EXEC_SWITCH_HINT
     + '本插件只做调用级软拒：不改写参数、不摘工具，也不冒充物理限制。'
 }
@@ -332,7 +352,6 @@ function selfExecRunDenyReason(info, window) {
     + '读文件不计次；被拒的调用不计数，窗口过期自动恢复。'
     + '请先派子代理（[ROUTE] 头）再接活'
     + '（selfExecReadRun=enforce，合同 protocol.default.md 十一 / ' + ROUTE_CONTRACT_REF + '）；'
-    + '也可运行 /leader reset 清空本会话计数后重试；'
     + SELF_EXEC_READ_RUN_SWITCH_HINT
     + '本插件只做调用级软拒：不改写参数、不摘工具，也不冒充物理限制。'
 }
@@ -340,7 +359,8 @@ function selfExecRunDenyReason(info, window) {
 function sliceDenyReason(conflicts) {
   const detail = conflicts.slice(0, 3).map((conflict) => conflictReason(conflict)).join('；')
   return 'leader 驳回：切片写入范围与已登记 owner 冲突（合同 protocol.default.md §4）。'
-    + detail + '。已派出的不撤销；请改为互不相交的 scope，或复用已有 owner。'
+    + detail + '。已派出的不撤销；请改为互不相交的 scope，或等该登记释放（子代理结束会自动释放）。'
+    + '若确认旧登记已失效，可运行 /leader reset --scopes 只清切片登记（不改开关、不清会话状态）。'
 }
 
 /** 只接受非空字符串，trim 后为空视同缺失。 */
@@ -477,7 +497,11 @@ export function createLeaderRuntime(options = {}) {
       return initialConfig
     }
   }
-  const registry = createScopeRegistry({ now: clock })
+  // B1：登记带 TTL（取 reuseWindowMinutes 与 10 分钟的较小值），配置改了热生效。
+  const registry = createScopeRegistry({
+    now: clock,
+    ttlMs: () => scopeTtlMs(cfg()),
+  })
   // 注入运行期时钟：滑窗与派活宽限都用同一个 now（测试可注入假时钟）。
   const selfExec = createSelfExecTracker({ now: clock })
   const state = {
@@ -502,6 +526,8 @@ export function createLeaderRuntime(options = {}) {
     runs: new Map(),
     completedRuns: new Map(),
     // F2：按 childId 记已归档集合与待执行的自动归档 timer，三条归档路径共用。
+    // B1：派活成功的登记凭据，等 subagent/start 绑定 run、subagent/end 释放 owner。
+    scopeClaims: [],
     archivedChildren: new Set(),
     archiveTimers: new Map(),
     archiveInFlight: new Map(),
@@ -1317,6 +1343,8 @@ export function createLeaderRuntime(options = {}) {
         durationMs: null,
       }
       state.runs.set(runId, run)
+      // B1：本次派活登记过的 owner 绑定到该 run，结束时按 owner 释放。
+      bindScopeClaim(run)
       state.activeCount += 1
       changeParentActiveCount(parentSessionId, 1)
       record({
@@ -1338,6 +1366,8 @@ export function createLeaderRuntime(options = {}) {
       const resolution = findRunForEnd(info)
       const stopReason = asString(info.stopReason) ?? 'unknown'
       const run = resolution.run
+      // B1：结束（含 abnormal / 被中断）即释放本次派活登记的 owner；幂等、不动别的 owner。
+      if (run) releaseScopeClaim(run)
       // 自动路径总闸（审计 F4）：OFF 不写审计、不挂自动归档 timer。
       // 开关切换前已开始的 run 仍要收账，否则 activeCount 会一直挂着。
       if (!autoPathEnabled(run?.parentSessionId ?? asString(info.parentSessionId))) {
@@ -1427,6 +1457,13 @@ export function createLeaderRuntime(options = {}) {
     try {
       const sessionId = asString(session?.id) ?? asString(session?.header?.id)
       if (!sessionId) return
+      // B1：切片登记是纯内存态，会话销毁即清空（不受自动路径总闸影响，避免登记泄漏）。
+      try {
+        registry.clearSession(sessionId)
+        forgetScopeClaims(sessionId)
+      } catch (error) {
+        degrade('session-scope-clear', error, { session: sessionId })
+      }
       // 自动路径总闸（审计 F4）：OFF 时不写审计、不归档被关闭会话的子代理。
       if (!autoPathEnabled(sessionId)) return
       record({ event: 'session-disposed', session: sessionId })
@@ -1622,6 +1659,81 @@ export function createLeaderRuntime(options = {}) {
   }
 
   /**
+   * B1：记下「这次派活成功登记了哪些 owner」，等 subagent/start 绑到 run 上。
+   * 没等到 start 的（宿主拒绝 / 工具失败）留在队列里，靠 TTL 与队列上限兜底。
+   */
+  function rememberScopeClaim(sessionId, turn, results) {
+    try {
+      const owners = []
+      for (const result of Array.isArray(results) ? results : []) {
+        if (result?.ok !== true) continue
+        if (!Array.isArray(result.scopes) || result.scopes.length === 0) continue
+        const owner = typeof result.owner === 'string' ? result.owner.trim() : ''
+        if (owner && !owners.includes(owner)) owners.push(owner)
+      }
+      if (owners.length === 0) return
+      state.scopeClaims.push({ sessionId: sessionKeyOf(sessionId), turn, owners, at: clock() })
+      while (state.scopeClaims.length > MAX_PENDING_SCOPE_CLAIMS) state.scopeClaims.shift()
+    } catch (error) {
+      degrade('slice-claim', error)
+    }
+  }
+
+  /** B1：释放 run 绑定的 owner 登记；幂等，只删这些 owner，不动别人的 scope。 */
+  function releaseScopeClaim(run) {
+    const claim = run?.scopeClaim
+    if (!claim) return 0
+    run.scopeClaim = null
+    if (!Array.isArray(claim.owners) || claim.owners.length === 0) return 0
+    try {
+      return registry.releaseOwners(claim.sessionId, claim.owners)
+    } catch (error) {
+      degrade('slice-release', error, { session: claim.sessionId })
+      return 0
+    }
+  }
+
+  /** B1：把最早的、属于该父会话的待绑定凭据挂到 run 上（一次派活一个 run）。 */
+  function bindScopeClaim(run) {
+    try {
+      if (!run) return
+      const key = sessionKeyOf(run.parentSessionId)
+      const index = state.scopeClaims.findIndex((claim) => claim.sessionId === key)
+      if (index === -1) return
+      const [claim] = state.scopeClaims.splice(index, 1)
+      run.scopeClaim = claim
+    } catch (error) {
+      degrade('slice-claim-bind', error)
+    }
+  }
+
+  /** B1：清掉某会话的待绑定凭据（会话销毁 / reset --scopes）。 */
+  function forgetScopeClaims(sessionId) {
+    const key = sessionKeyOf(sessionId)
+    state.scopeClaims = state.scopeClaims.filter((claim) => claim.sessionId !== key)
+  }
+
+  /** B1：给仍存活的 run 刷新切片登记 TTL——TTL 只回收孤儿登记，不误杀长跑子代理。 */
+  function refreshLiveScopeClaims(sessionId) {
+    try {
+      const key = sessionKeyOf(sessionId)
+      const owners = []
+      for (const run of state.runs.values()) {
+        if (run.endedAt != null) continue
+        if (sessionKeyOf(run.parentSessionId) !== key) continue
+        const claim = run.scopeClaim
+        if (!claim || !Array.isArray(claim.owners)) continue
+        for (const owner of claim.owners) {
+          if (!owners.includes(owner)) owners.push(owner)
+        }
+      }
+      if (owners.length > 0) registry.touchOwners(key, owners)
+    } catch (error) {
+      degrade('slice-claim-touch', error)
+    }
+  }
+
+  /**
    * 主代理自我执行检测（v2.1：分类互斥，mutation > run > read）。
    *
    * 只对根会话、合同开启、未处于派活豁免期的会话生效；一切异常只降级，绝不阻断工具。
@@ -1798,6 +1910,8 @@ export function createLeaderRuntime(options = {}) {
         const denied = selfExecGate(exec, tool, sessionId)
         return denied ?? await passThrough()
       }
+      // B1：存活 run 的登记在每次派活前续期（TTL 只回收没等到 end 的孤儿登记）。
+      refreshLiveScopeClaims(sessionId)
       const liveCfg = cfg()
       const gate = liveCfg.routeGate
       if (gate === 'off') {
@@ -1885,6 +1999,8 @@ export function createLeaderRuntime(options = {}) {
           ...(reconciliation ?? {}),
           ...(effortIssues.length > 0 ? { effortDeclaration: effortCheck.payload } : {}),
         })
+        // B1：只记真正登记成功的 owner，等 subagent/start 绑定、subagent/end 释放。
+        rememberScopeClaim(sessionId, turn, results)
         noteDispatchAttempt(sessionId)
         return await passThrough()
       }
@@ -1903,8 +2019,8 @@ export function createLeaderRuntime(options = {}) {
         })
         return { kind: 'deny', reason: sliceDenyReason(conflicts) }
       }
-      const late = registerDeclarations(declarations, sessionId, turn)
-        .flatMap((result) => result.conflicts ?? [])
+      const registered = registerDeclarations(declarations, sessionId, turn)
+      const late = registered.flatMap((result) => result.conflicts ?? [])
       if (late.length > 0) {
         noteDeny('slice-conflict')
         record({
@@ -1930,6 +2046,8 @@ export function createLeaderRuntime(options = {}) {
         ...(reconciliation ?? {}),
         ...(effortIssues.length > 0 ? { effortDeclaration: effortCheck.payload } : {}),
       })
+      // B1：记录本次成功登记的 owner，供 subagent/end 精确释放。
+      rememberScopeClaim(sessionId, turn, registered)
       noteDispatchAttempt(sessionId)
       return await passThrough()
     } catch (error) {
@@ -1986,6 +2104,20 @@ export function createLeaderRuntime(options = {}) {
             : failure(result.reason)
         }
         case 'reset': {
+          // B1：--scopes 只清切片登记：不碰开关、不清会话状态、不动自我执行计数。
+          if (arg.trim().toLowerCase() === '--scopes') {
+            const key = sessionId ? sessionId : DEFAULT_SESSION_KEY
+            let cleared = 0
+            try {
+              cleared = registry.clearSession(key)
+            } catch (error) {
+              degrade('scope-reset', error, { session: key })
+            }
+            forgetScopeClaims(key)
+            return success('已清空本会话切片登记'
+              + (cleared > 0 ? '（' + cleared + ' 个会话桶）' : '（原本为空）')
+              + '；开关与会话状态未改动，可重新派活。')
+          }
           if (sessionId) selfExec.reset(sessionId)
           else selfExec.reset(DEFAULT_SESSION_KEY)
           if (sessionId && sessionStoreOk) {
@@ -1995,17 +2127,20 @@ export function createLeaderRuntime(options = {}) {
               degrade('session-state-clear', error, { session: sessionId })
             }
             registry.clearSession(sessionId)
+            forgetScopeClaims(sessionId)
             state.runHitsBySession.delete(sessionKeyOf(sessionId))
           } else {
             state.globalEnabled = cfg().enabled
             state.globalTouched = false
             registry.clearSession(DEFAULT_SESSION_KEY)
+            forgetScopeClaims(DEFAULT_SESSION_KEY)
             state.runHitsBySession.delete(DEFAULT_SESSION_KEY)
           }
-          return success('已重置 Leader 合同开关与切片登记（回到默认值 enabled=' + cfg().enabled + '）。')
+          return success('已重置 Leader 合同开关与切片登记（回到默认值 enabled=' + cfg().enabled
+            + '）；只清切片登记、不动开关请用 /leader reset --scopes。')
         }
         default:
-          return failure('未知子命令「' + verb + '」。用法：/leader [status|show|on|off|close <agent>|close --idle|reset]')
+          return failure('未知子命令「' + verb + '」。用法：/leader [status|show|on|off|close <agent>|close --idle|reset [--scopes]]')
       }
     } catch (error) {
       degrade('command', error)
@@ -2076,6 +2211,13 @@ export function createLeaderRuntime(options = {}) {
     state.timers.clear()
     state.archiveTimers.clear()
     state.archiveInFlight.clear()
+    // B1：卸载插件即清空切片登记与待绑定凭据，避免进程内残留。
+    try {
+      registry.clearSession()
+    } catch {
+      // 清空失败不影响卸载流程
+    }
+    state.scopeClaims = []
   }
 
   /**
@@ -2689,7 +2831,7 @@ export function apply(ctx, config = {}) {
       host.effect(() => host.commands.register({
         name: COMMAND_NAME,
         description: 'Leader 合同：status / show / on / off / close / reset',
-        input: { hint: '[status|show|on|off|close <agent>|close --idle|reset]' },
+        input: { hint: '[status|show|on|off|close <agent>|close --idle|reset [--scopes]]' },
         handler: (invocation) => runtime.runCommand(invocation),
       }), 'dsh-leader: /leader command')
     }

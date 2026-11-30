@@ -320,7 +320,8 @@ test('enforce：第 2 个不同路径的变更被拒，同路径重写仍放行'
   assert.match(denied.reason, /PATCH \/dsh-leader\/api\/config/)
   assert.doesNotMatch(denied.reason, /设置页控件随下个版本提供/)
   assert.match(denied.reason, /selfExecCheck/)
-  assert.match(denied.reason, /\/leader reset/)
+  // B1：deny 文案不再推荐会顺带关掉插件的 /leader reset，只给安全出路。
+  assert.doesNotMatch(denied.reason, /运行 \/leader reset/)
   assert.equal(h.runtime.stats().deniedCount, 1)
 
   const rows = selfEvents(h)
@@ -390,7 +391,7 @@ test('selfExecReadRun=enforce：窗口内第 3 次 run 被拒，读不占额度'
   assert.match(denied.reason, /selfExecReadRun=enforce/)
   assert.match(denied.reason, /\[ROUTE\]/)
   assert.match(denied.reason, /读文件不计次/)
-  assert.match(denied.reason, /\/leader reset/)
+  assert.doesNotMatch(denied.reason, /运行 \/leader reset/)
   assert.match(denied.reason, /ops_bash → ops_bash → ops_bash/)
 
   const rows = selfEvents(h)

@@ -283,6 +283,118 @@ test('audit 模式下的切片冲突只记账、不阻断', async (t) => {
   assert.ok(logged, 'audit 应记录冲突数')
 })
 
+test('B1：subagent/end 释放切片登记，同路径可再次派活（含异常结束）', async (t) => {
+  const h = mount(t, { config: { routeGate: 'enforce' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  const dispatch = (scope, owner) => gate(
+    { name: 'subagent', arguments: { prompt: routePrompt(scope, owner) }, agent: { id: 'root-1' } },
+    allowNext,
+  )
+
+  assert.equal((await dispatch('src/a/', 'worker-a')).kind, 'allow')
+  // 子代理未结束前，同路径换 owner 仍冲突
+  assert.equal((await dispatch('src/a/', 'worker-b')).kind, 'deny')
+
+  h.handlers.get('subagent/start')({ runId: 'r1', id: 'child-1', parentSessionId: 'root-1' })
+  h.handlers.get('subagent/end')({ runId: 'r1', id: 'child-1', stopReason: 'interrupted' })
+
+  // abnormal / 被中断结束也释放：同路径可以再次派活
+  assert.equal((await dispatch('src/a/', 'worker-b')).kind, 'allow')
+  assert.equal(h.runtime.readAudit().filter((row) => row.event === 'slice-conflict').length, 1)
+})
+
+test('B1：session/disposed 清空该会话切片登记，且不误清其它会话', async (t) => {
+  const h = mount(t, { config: { routeGate: 'enforce' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  const dispatchTo = (sessionId, scope, owner) => gate(
+    { name: 'subagent', arguments: { prompt: routePrompt(scope, owner) }, agent: { id: sessionId } },
+    allowNext,
+  )
+
+  assert.equal((await dispatchTo('root-1', 'src/a/', 'worker-a')).kind, 'allow')
+  assert.equal((await dispatchTo('root-2', 'src/b/', 'worker-b')).kind, 'allow')
+
+  h.handlers.get('session/disposed')({ id: 'root-1' })
+
+  assert.equal((await dispatchTo('root-1', 'src/a/', 'worker-c')).kind, 'allow', '销毁会话的登记应清空')
+  assert.equal((await dispatchTo('root-2', 'src/b/', 'worker-d')).kind, 'deny', '其它会话的登记不应被动')
+})
+
+test('B1：/leader reset --scopes 只清切片登记，不动开关与会话状态', async (t) => {
+  const h = mount(t, { config: { enabled: false, routeGate: 'enforce' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  const dispatch = (scope, owner) => gate(
+    { name: 'subagent', arguments: { prompt: routePrompt(scope, owner) }, agent: { id: 'root-1' } },
+    allowNext,
+  )
+
+  assert.equal((await run(h, 'on', { id: 'root-1' })).kind, 'success')
+  assert.equal((await dispatch('src/a/', 'worker-a')).kind, 'allow')
+  assert.equal((await dispatch('src/a/', 'worker-b')).kind, 'deny')
+
+  const reset = await run(h, 'reset --scopes', { id: 'root-1' })
+  assert.equal(reset.kind, 'success')
+  assert.match(reset.text, /切片登记/)
+
+  // 开关与会话状态保持不变：仍是会话级 override、仍开启
+  const status = statusOf((await run(h, 'status', { id: 'root-1' })).text)
+  assert.equal(status.enabled, true)
+  assert.equal(status.source, 'override')
+
+  // 切片登记已清：同路径可再次派活
+  assert.equal((await dispatch('src/a/', 'worker-b')).kind, 'allow')
+})
+
+test('B1：写入范围是占位符时不登记、不产生冲突', async (t) => {
+  const h = mount(t, { config: { routeGate: 'enforce' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  const dispatch = (prompt) => gate(
+    { name: 'subagent', arguments: { prompt }, agent: { id: 'root-1' } },
+    allowNext,
+  )
+  const placeholderPrompt = (scope) => '[ROUTE] 形态=subagent｜理由=只读检查｜写入范围=' + scope + '｜验收=无'
+  const slicePlaceholderPrompt = [
+    '[ROUTE] 形态=parallel-slices｜理由=只读切片｜写入范围=none（只读）｜验收=npm test',
+    '[SLICE-1] owner=worker-x｜scope=-｜产出=none｜验收=npm test',
+  ].join('\n')
+
+  // 同一占位符连派两次也不能互相冲突（占位符不登记）
+  for (const scope of ['none（只读）', '-', '无', 'n/a']) {
+    assert.equal((await dispatch(placeholderPrompt(scope))).kind, 'allow', scope)
+    assert.equal((await dispatch(placeholderPrompt(scope))).kind, 'allow', scope + '（第二次）')
+  }
+  assert.equal((await dispatch(slicePlaceholderPrompt)).kind, 'allow')
+  assert.equal((await dispatch(slicePlaceholderPrompt)).kind, 'allow')
+
+  const dispatches = h.runtime.readAudit().filter((row) => row.event === 'dispatch')
+  assert.equal(dispatches.length, 10)
+  for (const row of dispatches) assert.deepEqual(row.scopes, [], '占位符不应进入登记 scope')
+})
+
+test('B1：长跑子代理的登记会续期，不会被 TTL 误杀', async (t) => {
+  tempHome(t)
+  let now = 0
+  const runtime = createLeaderRuntime({
+    now: () => now,
+    config: { enabled: true, routeGate: 'enforce', reuseWindowMinutes: 15 },
+  })
+  t.after(() => runtime.dispose())
+  const gate = (prompt) => runtime.preExecute(
+    { name: 'subagent', arguments: { prompt }, agent: { id: 'root-1' } },
+    allowNext,
+  )
+
+  assert.equal((await gate(routePrompt('src/a/', 'worker-a'))).kind, 'allow')
+  runtime.onSubagentStart({ runId: 'r1', id: 'child-1', parentSessionId: 'root-1' })
+
+  // 超过 TTL（10 分钟）后 run 仍存活：登记被续期，新派活仍冲突
+  now = 11 * 60_000
+  assert.equal((await gate(routePrompt('src/a/', 'worker-b'))).kind, 'deny')
+
+  runtime.onSubagentEnd({ runId: 'r1', id: 'child-1', stopReason: 'completed' })
+  assert.equal((await gate(routePrompt('src/a/', 'worker-b'))).kind, 'allow')
+})
+
 test('/leader close 调 workspaceRegistry.archiveSession（假实现）', async (t) => {
   const h = mount(t)
   const result = await run(h, 'close child-1', { id: 'root-1' })
