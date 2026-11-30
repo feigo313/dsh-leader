@@ -4,6 +4,21 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## Unreleased
+
+### Changed
+
+- **The contract now ships off.** `enabled` defaults to `false` in `lib/config.js` and `cordis.patch.yml`. A fresh install injects no contract, runs no dispatch or self-execution gate, and writes no gate audit events until the session is turned on; turning on is a per-session action (the robot button in the input bar, or `/leader on`). The README (both languages), the market entry and this changelog state that default.
+
+### Added
+
+- Turning a session on from the input-bar robot button while the official "Enable agent teamwork" switch is off now shows a dismissible hint above the button: turn the official switch on for full permissions.
+- `GET` and `POST /dsh-leader/api/session` now also return a read-only `teamMode` (`true` / `false`, or `null` when the host service or root agent is unreadable), so the client can decide whether to show that hint. The plugin calls `isEnabled` only and never calls `setEnabled`.
+
+### Removed
+
+- The two-way sync / mirror of the official team switch, the audit events that recorded it, and the polling loop that drove it. The plugin is now strictly read-only toward that switch: `teamNotice` and the `teamMode` field are both reads.
+
 ## 0.4.4 (2026-11-29)
 
 ### Fixed

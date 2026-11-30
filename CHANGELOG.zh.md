@@ -4,6 +4,21 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## Unreleased
+
+### 变更
+
+- **合同出厂默认关闭。** `lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 默认 `false`。新装不注入合同、不跑派活门禁与自我执行门禁、不写门禁审计，直到在会话内开启；开启是会话级动作（输入栏机器人按钮，或 `/leader on`）。README（中英双语）、市场条目与本更新日志均已按此默认值更新。
+
+### 新增
+
+- 从输入栏机器人按钮开启会话时，若官方「启用智能体团队协作」开关为关，按钮上方显示可关闭提示：请打开官方开关以获取完整权限。
+- `GET` 与 `POST /dsh-leader/api/session` 现在同时返回只读 `teamMode`（`true` / `false`；宿主服务或根 agent 读不到时为 `null`），供客户端决定是否显示上述提示。插件只调 `isEnabled`，不调 `setEnabled`。
+
+### 删除
+
+- 官方团队开关的双向同步 / 镜像、记录该同步的审计事件，以及驱动它的轮询。插件对该开关现在严格只读：`teamNotice` 与 `teamMode` 字段都是读取。
+
 ## 0.4.4 (2026-11-29)
 
 ### 修复

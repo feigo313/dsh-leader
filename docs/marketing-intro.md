@@ -1,6 +1,6 @@
 # dsh-leader · 上架同期宣传物料
 
-- 适用版本：`0.2.0-beta.2`
+- 适用版本：`0.2.0-beta.2`（写于当时；当前版本以 `package.json` 为准，为 0.4.4。文中门禁档位、设置卡与默认值已过期，引用前先核对 `README.md`）
 - 用途：插件市场 listing 简介、社群发布、宣传片口播、图文说明
 - 口吻基准：`G:\dsh-structured` 的宣发物料（`artifacts/pm-2026-10-28/MARKETING-POSITIONING.md`、`.tools/video-brief/dsh-structured-30s-brief.md`、`.tools/video-intro/CARD-MAP.md`）——先摆痛点，再摆机制，最后摆边界；数字只用有出处的
 - 事实基准：`README.md`、`docs/SPEC.md`、`docs/PLAN-v0.2.md`、`docs/UI-SPEC.md`、`protocol.default.md`

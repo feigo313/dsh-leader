@@ -1,6 +1,6 @@
 # UI SPEC · dsh-leader（Leader · 项目大管家）
 
-> 状态：`assets/` 图标已落盘并验证；设置面已实现为**只读状态卡 + 手动刷新 + 子代理设置引导卡**（见 4.0），§4.1–4.3 保留 2026-11-26 的完整设计稿作对照。
+> **OBSOLETE (2026-11-30)：本文的设置面部分已过期。** 0.4.0 起只注册 `plugins.detail.section`，删除只读状态卡与刷新按钮，改为四张卡：子代理引导 / 输入栏开关显示 / 门禁强度 / 子代理归档。§4.0、§5.3、§6.5、§7 中关于状态卡与两张卡的描述是 2026-11-28 的历史状态，当前实现以 `README.md` 与 `client.js` 为准；图标部分仍有效。
 > 范围：插件列表图标 + 设置页的视觉与文案。**不涉及**宿主渲染管线细节。
 > 事实基准：`index.js`、`client.js`、`lib/config.js`、`lib/http-api.js`、`lib/capacity.js`、`lib/route.js`、`lib/slices.js`、`lib/audit.js`、`lib/session-state.js` 的当前实现与默认值。
 
@@ -130,13 +130,14 @@ render(32, ROOT / "assets" / "icon-32.png")
 
 ### 4.0 当前实现状态（2026-11-28）
 
-设置页注册在宿主 `settings.section`（「Leader 合同」），页面只有两张卡：
+设置页只注册在宿主 `plugins.detail.section`（「Leader 合同」），页面共四张卡（渲染顺序即下表）：
 
 | 区域 | 实现 | 数据源 |
 | --- | --- | --- |
-| 状态卡 | 只读：标题行内「生效中 / 已关闭」徽标 + 四组统计（合同注入 / 自我执行门禁 / 派活门禁 / 运行），无输入控件 | `GET /dsh-leader/api/state`（挂载时读一次） |
-| 刷新按钮 | 状态卡右上角唯一的控件：再发一次只读 GET，不轮询；手动刷新失败保留旧数据、不占错误行 | 同上 |
-| 子代理设置引导卡 | 仅设置页（插件详情页无此卡）：一张只读卡说明子代理递归深度、并行数与允许模型在 DSH 官方子智能体页设置，另有「打开插件页」按钮 | 静态说明文案，不写 `PATCH /config`
+| 子代理引导卡（首位） | 只读：说明子代理递归深度、并行数与允许模型在 DSH 官方子智能体页设置，另有「打开插件页」按钮 | 静态说明文案，不写 `PATCH /config` |
+| 输入栏开关显示卡 | 切换 `showInputToggle`：只控制输入栏机器人按钮是否渲染，不控制插件启停 | `PATCH /dsh-leader/api/config` |
+| 门禁强度卡 | 一个旋钮统管 `routeGate` / `routeModelCheck` / `selfExecCheck` / `selfExecReadRun`（宽松 / 标准 / 严格） | `PATCH /dsh-leader/api/config` |
+| 子代理归档卡 | 切换 `archiveOnComplete` 并设置 `reuseWindowMinutes` | `PATCH /dsh-leader/api/config` |
 
 - 引导卡只读：只有一张说明卡 + 一个「打开插件页」按钮（打开 Plugins 面板），不再有模型/等级下拉，也不写 `PATCH /config`。
 - 插件详情页复用同一状态卡（`embedded`）：刷新按钮同样可用（仍只读），但没有引导卡。
@@ -281,7 +282,7 @@ render(32, ROOT / "assets" / "icon-32.png")
 > **子代理递归深度、并行数与允许模型都在 DSH 官方子智能体页设置。**
 > ⓘ **并行切片会很费 token：片越多越贵，配额由官方子智能体页管理。**
 
-按钮文案：**打开插件页**（打开 Plugins 面板）。插件不再渲染并发滑杆、门禁开关或默认模型下拉，也无对应 helper 文案。
+按钮文案：**打开插件页**（打开 Plugins 面板）。插件不再渲染并发滑杆或默认模型下拉；门禁开关只在「门禁强度」卡里以四键统管的形式出现。
 
 ### 5.4 归档与「卡片不可消除」
 
@@ -315,7 +316,7 @@ render(32, ROOT / "assets" / "icon-32.png")
 2. **若宿主按 `currentColor` 染色**：用 `assets/icon-mono.svg`（主形已是 `currentColor`），或把 `icon.svg` 里的白换成 `currentColor`、删掉徽章 `rect`。
 3. **若宿主做圆形裁切**：徽章已内缩 2px、`rx=14`，裁圆仍成立，不需要另出圆版。
 4. **若宿主只吃 PNG**：用 `icon-32.png`（列表）与 `icon-64.png`（设置卡头）；两档都已透明边。
-5. **设置卡实现范围**：按 4.0 落地——只读状态卡 + 刷新 + 子代理设置引导卡；§4.1–4.3 的控件形态未落地，2–5 区的可写控件不进入页面（配置走 `$DSH_HOME/dsh-leader/config.json` 与 `PATCH /config`，合同文本走文件与 `/protocol` 路由）。
+5. **设置卡实现范围**：0.4.x 为四张卡（子代理引导 / 输入栏开关显示 / 门禁强度 / 子代理归档）；§4.1–4.3 的其余控件形态未落地，配置走 `$DSH_HOME/dsh-leader/config.json` 与 `PATCH /config`，合同文本走文件与 `/protocol` 路由。
 
 ---
 
@@ -327,7 +328,7 @@ render(32, ROOT / "assets" / "icon-32.png")
 - [x] 16 / 32 / 64px 三档在浅底与深底都出图核对过（同一份 SVG 逐档渲染）
 - [x] 徽章/白形/深底对比度达标（5.09 / 5.09 / 3.65，按 WCAG 相对亮度实算复核）
 - [x] 图标内无文字、无插头/齿轮/机器人意象
-- [x] 设置页按 4.0 落地（只读状态卡 + 刷新 + 子代理设置引导卡），四组统计已对当前 `/state` 渲染
+- [x] 设置页按 0.4.x 落地（四张卡：子代理引导 / 输入栏开关显示 / 门禁强度 / 子代理归档）
 - [x] `package.json` 已接 `icon` 字段（`assets/icon.svg`）
 
 ## 8. 变更记录

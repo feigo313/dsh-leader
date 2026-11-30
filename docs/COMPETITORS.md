@@ -1,5 +1,7 @@
 # dsh-leader 竞品调研（2026-11-26）
 
+> **已被取代 / SUPERSEDED (2026-11-30)：** 本文的结论已被 [`docs/COMPETITORS-REDO.md`](COMPETITORS-REDO.md) 取代（2026-11-29 重做，纠正了按功能数量横比与未核实名单）。保留本文仅作取证历史，不要据此下结论。
+
 > 范围：DSH（DeepSeek Harness）插件生态中与 dsh-leader 同质或近邻的插件；只读调研，未安装任何包。
 > 口径：能取到证据的写结论并附来源；取不到的写「未验证」，不编。
 

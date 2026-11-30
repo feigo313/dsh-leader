@@ -1,4 +1,4 @@
-> **已作废 / OBSOLETE (2026-11-28):** Historical record describes removed default-model takeover / dispatch gates. Do not implement from it. 本文为历史记录，描述的是被删除的默认模型接管 / 派活门禁实现，勿据此实现。
+> **状态（2026-11-30）：§3–§4 仍是当前实现（`teamNotice` 只读探测 + `team-unavailable` 审计）；§1–§2 为 2026-11-27 的历史取证。** 0.4.4 起插件不再双向同步 / 镜像官方团队开关（同步、相关审计事件与轮询均已删除），改为只读 `isEnabled`，并在输入栏用提示告知用户打开官方开关。此前横幅误称本文描述「已删除的默认模型接管 / 派活门禁」，与内容不符，此处更正。
 
 # 团队开关不可用时的提醒 / 降级
 

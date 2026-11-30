@@ -1,5 +1,7 @@
 # VERIFY-GROUP-REALITY — 组 / verifier / watchdog 真相核验
 
+> **已归档 / ARCHIVED (2026-11-30)：** 本文是 2026-11-28 的只读核验记录，随 0.4.x 文档清理移入历史证据，不再作为实现依据。结论（没有物理组 / 没有 verifier 角色 / watchdog 不是 agent）仍然成立，现行口径见 `README.md`。
+
 范围：只读核验，不改产品代码。证据取自宿主 app.asar 源码、本仓协议/实现与当前会话代理树。日期 2026-11-28。
 
 ## errors（合同与实现不符）

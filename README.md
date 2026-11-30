@@ -4,7 +4,7 @@
 
 A plugin for DeepSeek Harness. It injects a leader contract into the root session's system prompt: the main agent plans, splits the work, dispatches subagents, and checks what comes back, while implementation work runs in those subagents. Subagents and nested sessions are not injected, so the contract never recurses.
 
-Outside the injection, the plugin provides two observability channels — event accounting and call-level dispatch auditing — plus a plugin-detail settings surface: a subagent guide card, a gate strictness card, an archive card, a local HTTP API, and a runtime config layer. It has no runtime dependencies and uses only Node built-ins. It is ESM and requires Node.js 22 or newer.
+Outside the injection, the plugin provides two observability channels — event accounting and call-level dispatch auditing — plus a plugin-detail settings surface with four cards (subagent guide, input-bar toggle visibility, gate strictness, subagent archive), a local HTTP API, and a runtime config layer. **The plugin ships off**: `enabled` defaults to `false`, and a session turns it on from the robot button in the input bar or `/leader on`; while a session is off, the contract is not injected and the gates do not run. It has no runtime dependencies and uses only Node built-ins. It is ESM and requires Node.js 22 or newer.
 
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
@@ -24,18 +24,21 @@ The contract text is external. `$DSH_HOME/dsh-leader/protocol.md` (user override
 
 ## Channels (three)
 
+Channels 1 and 3 only act while the contract is on for the session (see Switch).
+
 | # | Channel | Does | Does not |
 | --- | --- | --- | --- |
 | 1 | `systemPrompt.section` injection | Puts the contract into the root session's system prompt; skips subagents and nested sessions | Does not touch tool permissions; does not append messages |
 | 2 | Event observation | Listens to `subagent/start` and `subagent/end` (0 tokens), runs a silence-alert timer, keeps the counters behind `/leader status` | Does not block; does not wait on subagents; does not decide for the user |
-| 3 | `tools/pre-execute` call-level audit / soft deny | Reads the `[ROUTE]` header from `exec.arguments.prompt`; `audit` records, `enforce` returns `deny` for a missing header or a slice conflict | Does not remove the tool; does not rewrite arguments; does not gate concurrency; is not a physical limit |
+| 3 | `tools/pre-execute` call-level audit / soft deny (when on) | Reads the `[ROUTE]` header from `exec.arguments.prompt`; `audit` records, `enforce` returns `deny` for a missing header or a slice conflict | Does not remove the tool; does not rewrite arguments; does not gate concurrency; is not a physical limit |
 
 Channel 3 is a call-level soft deny. The tool stays visible and the arguments pass through unchanged; `deny` rejects this one call only, and the model can try again. The plugin can verify that a declaration exists and does not conflict with another one; it cannot verify that a declaration is true (see Boundaries).
 
 ## Behavior
 
 - **Injection.** Contract text is returned for the root session only. Sessions with `origin=subagent`, `delegationDepth>0`, or a `parentSession(Id)` get an empty string.
-- **Switch.** Follows the configured `enabled` by default. With a session id and writable session state, `/leader on|off` changes only that session; without one it falls back to a runtime global switch (not written to the cordis config, lost on restart) and reports `sessionScoped:false`.
+- **Switch.** Off by factory default: `enabled` is `false` in `lib/config.js` and `cordis.patch.yml`, so a fresh install injects nothing and gates nothing. Turn the session on with the robot button in the input bar or `/leader on`; `/leader off` turns it back off. With a session id and writable session state the switch is per-session; without one it falls back to a runtime global switch (not written to the cordis config, lost on restart) and reports `sessionScoped:false`. While a session is off, the contract is not injected, the dispatch and self-execution gates do not run, and no gate audit events are written.
+- **Official team switch hint.** Turning a session on from the input-bar robot button while the official "Enable agent teamwork" switch is off pops a dismissible hint above the button, asking for that official switch to be turned on for full permissions. The plugin only reads the switch (`isEnabled`) and never writes it.
 - **Dispatch gate.** Only the `prompt` argument of `subagent`, `subagent_fork`, and `subagent_omp` is parsed. `routeGate=audit` records a missing header and allows the call; `enforce` returns `deny` with a reason that points back to the dispatch contract; `off` does not parse.
 - **Model and effort check.** `routeModelCheck=off` skips it. `audit` records any difference between the `model=` / `effort=` declared in `[ROUTE]` and the actual dispatch arguments (`provider` / `model` / `reasoning_effort`) in the `dispatch` event, then allows the call; `enforce` returns `deny` on a mismatch. An undeclared field is not an error. `model` accepts `provider/model` or a bare model name; `effort` comparison ignores case.
 - **Slice registry.** A per-session scope table. An output path has one owner at a time, decided from declarations. Public files (README, package.json, index.js, lock files) are single-owner by default. Under `enforce`, a later conflicting call is rejected as a whole; calls that were already dispatched are not revoked.
@@ -55,11 +58,11 @@ The same `pre-execute` hook watches for the main agent doing implementation work
 - **Dispatching from a code payload (v2.2).** A `run_code` / `code` / `python` / `node` payload that actually calls a dispatch tool — `tools.subagent(...)`, `tools.subagent_fork(...)`, `tools.subagent_omp(...)`, the `tools.agent_teams_*` dispatch family, `tools.team_task_create`, `tools.ralph` — is classified as `dispatch`: not counted, never blocked, outside the run window. A payload that also writes stays `mutation`, and a name that only appears in a string or a comment does not qualify. The classification grants no exemption — only a real `subagent/start` does.
 - **Thresholds.** The second distinct mutation path, or the third run action inside the window (`selfExecRunThreshold`, default 3).
 - **Outcome.** `audit` writes a `self-execution` event to `audit.jsonl` and lets the call through. `enforce` denies that call: it is not counted as executed, the tool stays visible, and a retry is denied again. Dispatching a subagent is never blocked by this check, so it cannot deadlock the session. After a rejection, do not retry the same call, wait for the window, or reset the gate: if tools are still needed, dispatch for real immediately; when the dispatch runs through `run_code`, its code must execute a literal dispatch-tool call, not just mention one.
-- **Switch.** Not rendered on the settings page (it is not a per-use choice). Write `$DSH_HOME/dsh-leader/config.json` with `{"selfExecCheck":"off"}` or `{"selfExecReadRun":"off"}`, or remove the key to return to the default. `/leader reset` clears this session's counters and exemption state.
+- **Switch.** The settings page gate strictness card moves `selfExecCheck` and `selfExecReadRun` together with the two route gates, so there is no separate control for this pair. To set one key alone, write `$DSH_HOME/dsh-leader/config.json` with `{"selfExecCheck":"off"}` or `{"selfExecReadRun":"off"}`, or remove the key to return to the default. `/leader reset` clears this session's counters and exemption state.
 
 ## Settings page and HTTP API
 
-The settings surface registers under the host's `plugins.detail.section` only (there is no separate `settings.section` page), titled "Leader Contract / Leader 合同", and holds three cards. The surface follows the DSH GUI locale.
+The settings surface registers under the host's `plugins.detail.section` only (there is no separate `settings.section` page), titled "Leader Contract / Leader 合同", and holds four cards (subagent guide, input-bar toggle visibility, gate strictness, subagent archive). The surface follows the DSH GUI locale.
 
 - **Subagent guide card (first card on the plugin detail section).** One read-only card explains that subagent recursion depth, concurrency and allowed models are configured in DSH's official Subagent page, with an **Open plugin page** button: it opens the official Subagent page directly when the host's internal navigation is available, falls back to the Plugins panel otherwise, and hides itself when no navigation service is available. The plugin does not own a concurrency slider, a dispatch gate, or a default-model takeover; it only adds a parallel cost/quota reminder.
 - **Gate strictness card.** One knob controls all four gate keys (`routeGate` / `routeModelCheck` / `selfExecCheck` / `selfExecReadRun`), with loose / standard / strict tiers.
@@ -77,14 +80,16 @@ Host routes, loopback only, method allowlist, request body up to 64 KB, JSON err
 | GET | `/dsh-leader/api/protocol` | Contract text in effect and its source (`override` or `default`) |
 | PUT | `/dsh-leader/api/protocol` | Write the override file (a `.bak` is written first) |
 | DELETE | `/dsh-leader/api/protocol` | Delete the override file, back to the packaged text |
-| GET | `/dsh-leader/api/session?sessionId=…` | Per-session switch state |
-| POST | `/dsh-leader/api/session` | Write the per-session switch |
+| GET | `/dsh-leader/api/session?sessionId=…` | Per-session switch state plus the read-only `teamMode` (`true` / `false`, or `null` when the host service or root agent is unreadable) |
+| POST | `/dsh-leader/api/session` | Write the per-session switch; the response repeats the read-only `teamMode` |
+
+`teamMode` is a read-only probe of the official "Enable agent teamwork" switch: the plugin calls `isEnabled` and never calls `setEnabled`, so it never writes the official switch.
 
 ## Install
 
 `dsh-leader` is a DeepSeek Harness plugin package. It declares a bundle patch (`cordis.patch.yml`) and a web client, has no runtime dependencies, and needs no build step. Node.js 22 or newer.
 
-From the plugin marketplace: install the `dsh-leader` listing. DSH adds the dependency and the bundle entry, and the bundled patch starts the plugin with `enabled: true` and `order: 8000`.
+From the plugin marketplace: install the `dsh-leader` listing. DSH adds the dependency and the bundle entry, and the bundled patch starts the plugin with `enabled: false` and `order: 8000`. The plugin is loaded but idle until a session turns it on.
 
 From a local checkout, edit your DSH profile's `package.json` in two places:
 
@@ -93,13 +98,13 @@ From a local checkout, edit your DSH profile's `package.json` in two places:
 
 Install the profile's dependencies with the package manager the profile uses, then reload DSH.
 
-Either way, `/leader status` in a root session and the "Leader 合同" settings page should both respond.
+Either way, `/leader status` in a root session and the "Leader 合同" settings page should both respond. The plugin ships off: turn it on first (robot button in the input bar, or `/leader on`) before expecting the contract to appear.
 
 ## Configuration (cordis.patch.yml)
 
 | Config | Default | Meaning |
 | --- | --- | --- |
-| `enabled` | `true` | Master switch for the contract (per-session override above) |
+| `enabled` | `false` | Master switch for the contract (per-session override above). The factory default is off; turning it on is a per-session action |
 | `order` | `8000` | Section order |
 | `routeGate` | `audit` | `off` / `audit` / `enforce`: checks that the prompt header exists and that slices do not conflict |
 | `routeModelCheck` | `audit` | `off` / `audit` / `enforce`: compares the `model=` / `effort=` declared in `[ROUTE]` with the actual dispatch arguments |
@@ -110,9 +115,9 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 | `routeHeaderRequired` | `true` | The contract requires a `[ROUTE]` header on every dispatch; the gate always parses it, and this key does not change the decision |
 | `archiveOnComplete` | `true` | Archive a finished subagent after the reuse window with `stopActivity:false` (reversible) |
 | `reuseWindowMinutes` | `15` | Only applies when `archiveOnComplete=true` |
-| `showInputToggle` | `true` | Whether the input-bar robot button is rendered (UI visibility only — it does not enable/disable the plugin; clicking that button still toggles per-session orchestration via `POST /api/session`) |
+| `showInputToggle` | `true` | Whether the input-bar robot button is rendered (UI visibility only — it does not enable/disable the plugin). Clicking that button is the main way to turn the session on: it toggles per-session orchestration via `POST /api/session`, and the plugin ships off |
 | `teamArchiveOnRetire` | `false` | Archive a retired team member (listens to `agent_teams_remove_member`; skips when no id resolves) |
-| `teamNotice` | `auto` | `auto` / `off`: when the host team switch is off or unreadable, `auto` appends one reminder line to the contract; `off` never probes or appends |
+| `teamNotice` | `auto` | `auto` / `off`: a read-only probe of the official team switch. When the host switch is off or unreadable, `auto` appends one reminder line to the contract; `off` never probes or appends. The plugin never writes the official switch |
 | `watchdog.enabled` | `true` | Event listening (0 tokens) |
 | `watchdog.silentMinutes` | `10` | Silence threshold |
 | `auditLogMaxMB` | `5` | `audit.jsonl` rotation limit (current plus two archives) |
@@ -129,7 +134,7 @@ Note on precedence: `/leader on|off` without a session id writes a **runtime glo
 
 - `status`: a readable summary, then one machine-readable JSON line:
 
-        {"enabled":true,"source":"default","lines":78,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+        {"enabled":false,"source":"default","lines":78,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
   `source` is `override` (session override or runtime global override) or `default` (the configured value).
 - `show`: print the contract text currently in effect.

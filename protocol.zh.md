@@ -73,7 +73,7 @@ Boss 的指令随时可能进来。任何时刻你都要能立刻回话；不许
 - 被拒的调用不计数；窗口过期自动恢复；被拒期间读文件与派活照常可用。
 - 豁免只认真实派活：宿主的 subagent/start（parentSessionId 匹配本会话）在子代理活跃期间豁免，最后一个 subagent/end 之后再给 10 分钟宽限；[ROUTE] 派活调用本身不计数、不拦，但不再单独授予豁免（空转派活不是免费绕过）。
 - 只对根会话生效；子代理、嵌套会话不判定；三个派活工具本身豁免。
-- 关闭：/leader off，或改 $DSH_HOME/dsh-leader/config.json / PATCH /dsh-leader/api/config 里的 selfExecCheck / selfExecReadRun；窗口用 selfExecRunThreshold / selfExecRunWindowMinutes 调；设置页只读展示，不提供这些开关的控件。
+- 关闭：/leader off，或改 $DSH_HOME/dsh-leader/config.json / PATCH /dsh-leader/api/config 里的 selfExecCheck / selfExecReadRun；窗口用 selfExecRunThreshold / selfExecRunWindowMinutes 调；设置页的「门禁强度」卡会同时改这四个键；没有单独的开关。
 - 边界：run_code / code / python 的代码正文按正则识别写盘 API（命中计路径，解析不出算 1 条未知路径）；shell 内嵌脚本、构建产物、terminal_send 打字等静态不可见，不在判定内。非文件类写工具（mnemon_*、univer_*、mcp_*、schedule_*）不计；只读前缀兜底（read_ / get_ / list_ / search_ / find_）可能把第三方写工具误判为只读——以上均为已知盲区。这是软拒，不是沙箱。
 
 十二、不许用「先直接做完再总结」绕过本合同；复杂任务先给计划，再派活。

@@ -4,7 +4,7 @@
 
 给 DeepSeek Harness 的根会话主代理注入一份「Leader 合同」：主代理只做大管家（统筹 / 切片 / 派活 / 验收），实现类工作交给子代理；子代理与嵌套会话不注入，避免套娃。
 
-注入之外还提供两条可观测通道（事件记账、调用级派活审计）和一套插件详情页设置面（子代理引导卡、门禁强度卡、子代理归档卡、本地 HTTP API + 运行期配置层）。零运行时依赖，只用 Node 内置模块；ESM，需要 Node.js 22 或更新。
+注入之外还提供两条可观测通道（事件记账、调用级派活审计）和一套插件详情页设置面（四张卡：子代理引导、输入栏开关显示、门禁强度、子代理归档），外加本地 HTTP API 与运行期配置层。**出厂默认关闭**：`enabled` 默认 `false`，需在会话内点输入栏机器人按钮或执行 `/leader on` 才开启；关闭期间不注入合同，门禁不判定。零运行时依赖，只用 Node 内置模块；ESM，需要 Node.js 22 或更新。
 
 变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -24,18 +24,21 @@
 
 ## 通道（三条）
 
+通道 1 与通道 3 只在合同对该会话开启时才动作（见「行为」的开关一条）。
+
 | # | 通道 | 做什么 | 不做什么 |
 | --- | --- | --- | --- |
 | 1 | `systemPrompt.section` 注入 | 根会话 system prompt 出现合同；子代理 / 嵌套会话跳过 | 不碰工具权限、不 append 消息 |
 | 2 | 事件观测 | 监听 `subagent/start`、`subagent/end` 记账（0 token）、静默告警计时、`/leader status` 计数 | 不阻塞、不等待子代理、不自动替人决策 |
-| 3 | `tools/pre-execute` 调用级审计 / 软拒 | 读 `exec.arguments.prompt` 的 `[ROUTE]` 头；`audit` 记账、`enforce` 对缺头或切片冲突 `deny` | **不摘工具、不改参数、不拦并发、不冒充物理限制** |
+| 3 | `tools/pre-execute` 调用级审计 / 软拒（开启时） | 读 `exec.arguments.prompt` 的 `[ROUTE]` 头；`audit` 记账、`enforce` 对缺头或切片冲突 `deny` | **不摘工具、不改参数、不拦并发、不冒充物理限制** |
 
 第 3 条只是**调用级软拒**：工具始终可见，参数原样传给下游；`deny` 只拒绝这一次调用，模型仍可再次发起。插件只能验证「声明存在且互不冲突」，不能验证「声明属实」（见「边界」一节）。
 
 ## 行为
 
 - **注入**：只对根会话返回合同文本；`origin=subagent`、`delegationDepth>0`、有 `parentSession(Id)` 的会话一律返回空串。
-- **开关**：默认跟随配置 `enabled`。取得 session id 且会话状态可写时，`/leader on|off` 只改本会话；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 `sessionScoped:false`。
+- **开关**：出厂默认关闭——`lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 都是 `false`，新装不注入、不拦任何调用。在会话内点输入栏机器人按钮或执行 `/leader on` 开启，`/leader off` 关闭。取得 session id 且会话状态可写时开关是会话级；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 `sessionScoped:false`。关闭期间：不注入合同、不跑派活门禁与自我执行门禁、不写门禁审计。
+- **官方团队开关提示**：从输入栏机器人按钮开启会话时，若官方「启用智能体团队协作」开关为关，按钮上方弹出可关闭提示，请用户打开官方开关以获取完整权限。插件只读该开关（`isEnabled`），永不写入。
 - **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不解析。
 - **模型 / effort 对账**：`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
 - **切片登记**：会话级 scope 表；同一产物路径只允许一个 owner（按声明判定）。公共文件（README / package.json / index.js / 锁文件）默认单 owner。`enforce` 下后到的冲突调用被整次拒绝，已派出的不撤销。
@@ -55,11 +58,11 @@
 - **代码载荷派活（v2.2）**：`run_code` / `code` / `python` / `node` 载荷里实际调用派活工具——`tools.subagent(...)`、`tools.subagent_fork(...)`、`tools.subagent_omp(...)`、`tools.agent_teams_*` 派活族、`tools.team_task_create`、`tools.ralph`——时整次调用归类 `dispatch`：不计数、不拦、不占 run 窗口。载荷同时写盘仍按 `mutation` 计；只出现在字符串或注释里的名字不算。该分类不授予豁免——只有真实的 `subagent/start` 才授予。
 - **触线**：第 2 条不同变更路径，或窗口内第 3 次 run 动作（`selfExecRunThreshold`，默认 3）。
 - **结果**：`audit` 往 `audit.jsonl` 记一条 `self-execution` 事件后放行；`enforce` 拒绝这一次调用——被拒的调用不算已执行，工具仍可见、参数不改，重试仍会被拒。派活本身不受这条检测影响，不会把会话卡死。被拒后不要重试同一调用、等窗口过期或 reset 门禁：仍需工具就立即真实派活；若通过 `run_code` 派活，代码必须实际执行字面派活调用，不能只提到它。
-- **关闭方式**：设置页不渲染这个开关（它不是日常选项）；直接写运行期配置层 `$DSH_HOME/dsh-leader/config.json` 的 `{"selfExecCheck":"off"}` 或 `{"selfExecReadRun":"off"}`，删掉该键回到默认档；`/leader reset` 清空本会话计数与豁免状态。
+- **关闭方式**：设置页的「门禁强度」卡会把 `selfExecCheck` 与 `selfExecReadRun` 连同两个派活门禁键一起改，没有单独的控件；只改其中一个键时，直接写运行期配置层 `$DSH_HOME/dsh-leader/config.json` 的 `{"selfExecCheck":"off"}` 或 `{"selfExecReadRun":"off"}`，删掉该键回到默认档；`/leader reset` 清空本会话计数与豁免状态。
 
 ## 设置页与 HTTP API
 
-设置面只注册在宿主 `plugins.detail.section`（无独立 `settings.section` 页），标题「Leader 合同」，文案随 DSH 界面语言中英自适应，共三张卡。
+设置面只注册在宿主 `plugins.detail.section`（无独立 `settings.section` 页），标题「Leader 合同」，文案随 DSH 界面语言中英自适应，共四张卡（子代理引导、输入栏开关显示、门禁强度、子代理归档）。
 
 - **子代理引导卡（插件详情页首位）**：一张只读卡说明子代理递归深度、并行数与允许模型都在 DSH 官方子智能体页设置，并提供「打开插件页」按钮：宿主内部导航可用时一步直达官方子智能体页，否则回退打开 Plugins 面板，没有导航服务时按钮自动隐藏。插件不再自建并发滑杆、派活门禁或默认模型接管，只附加一条并行成本/配额提醒。
 - **门禁强度卡**：一个旋钮统管四个门禁键（`routeGate` / `routeModelCheck` / `selfExecCheck` / `selfExecReadRun`），分宽松 / 标准 / 严格三档。
@@ -77,24 +80,26 @@
 | GET | `/dsh-leader/api/protocol` | 当前合同文本与来源（override / default） |
 | PUT | `/dsh-leader/api/protocol` | 写覆盖文件（写前 `.bak`） |
 | DELETE | `/dsh-leader/api/protocol` | 删覆盖文件，恢复出厂 |
-| GET | `/dsh-leader/api/session?sessionId=…` | 会话级开关状态 |
-| POST | `/dsh-leader/api/session` | 写会话级开关 |
+| GET | `/dsh-leader/api/session?sessionId=…` | 会话级开关状态，外加只读 `teamMode`（`true` / `false`；宿主服务或根 agent 读不到时为 `null`） |
+| POST | `/dsh-leader/api/session` | 写会话级开关；响应同样带只读 `teamMode` |
+
+`teamMode` 是官方「启用智能体团队协作」开关的只读探测：插件只调 `isEnabled`，不调 `setEnabled`，因此永不写官方开关。
 
 ## 安装
 
 `dsh-leader` 是 DeepSeek Harness 的插件包：自带 bundle patch（`cordis.patch.yml`）与 Web 客户端，零运行时依赖、无需构建，要求 Node.js 22 或更新。
 
-从插件市场安装：搜 `dsh-leader` 装上即可，DSH 会补上依赖与 bundle 条目；包内 patch 以 `enabled: true`、`order: 8000` 启动插件。
+从插件市场安装：搜 `dsh-leader` 装上即可，DSH 会补上依赖与 bundle 条目；包内 patch 以 `enabled: false`、`order: 8000` 启动插件：插件已加载，但在会话开启前保持空闲。
 
 本地检出（改代码时）：改两处 profile 的 `package.json`——`dependencies` 里加 `"dsh-leader": "link:<检出目录>"`，`dsh.profile.bundles` 里加 `"dsh-leader"`；再用该 profile 的包管理器装好依赖，重载 DSH。
 
-装好后在根会话执行 `/leader status`，或打开设置页的「Leader 合同」，两处都应有响应。
+装好后在根会话执行 `/leader status`，或打开设置页的「Leader 合同」，两处都应有响应。插件出厂关闭：先开启（输入栏机器人按钮，或 `/leader on`）再期待合同出现。
 
 ## 配置（cordis.patch.yml）
 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
-| `enabled` | `true` | 合同总开关（会话级覆盖见上） |
+| `enabled` | `false` | 合同总开关（会话级覆盖见上）。出厂默认关闭，开启是会话级动作 |
 | `order` | `8000` | section 顺序 |
 | `routeGate` | `audit` | `off` / `audit` / `enforce`：只校验 prompt 头存在与切片冲突 |
 | `routeModelCheck` | `audit` | `off` / `audit` / `enforce`：核对 `[ROUTE]` 的 `model=` / `effort=` 声明与实际派发参数 |
@@ -105,9 +110,9 @@
 | `routeHeaderRequired` | `true` | 合同要求每次派活带 `[ROUTE]`；门禁始终解析，此键不改变判定 |
 | `archiveOnComplete` | `true` | 完成后按复用窗口自动归档，传 `stopActivity:false`（可逆） |
 | `reuseWindowMinutes` | `15` | 仅 `archiveOnComplete=true` 时生效 |
-| `showInputToggle` | `true` | 是否渲染输入栏机器人按钮（仅 UI 可见性，不控制插件启停；点击该按钮仍通过 `POST /api/session` 切换会话级编排） |
+| `showInputToggle` | `true` | 是否渲染输入栏机器人按钮（仅 UI 可见性，不控制插件启停）。点击该按钮是开启会话的主入口：它通过 `POST /api/session` 切换会话级编排，插件出厂关闭 |
 | `teamArchiveOnRetire` | `false` | 团队退役后归档（监听 `agent_teams_remove_member`；id 解析不到则跳过） |
-| `teamNotice` | `auto` | `auto` / `off`：宿主团队开关关闭或读不到时，`auto` 在合同后追加一行提醒；`off` 不探测、不追加 |
+| `teamNotice` | `auto` | `auto` / `off`：对官方团队开关的只读探测。宿主开关关闭或读不到时，`auto` 在合同后追加一行提醒；`off` 不探测、不追加。插件永不写官方开关 |
 | `watchdog.enabled` | `true` | 事件监听（0 token） |
 | `watchdog.silentMinutes` | `10` | 静默阈值 |
 | `auditLogMaxMB` | `5` | `audit.jsonl` 轮转上限（当前 + 2 份归档） |
@@ -124,7 +129,7 @@
 
 - `status`：人读摘要 + 末行机器可读 JSON：
 
-        {"enabled":true,"source":"default","lines":78,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+        {"enabled":false,"source":"default","lines":78,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
   `source` 为 `override`（会话级覆盖或运行期全局覆盖）或 `default`（配置值）。
 - `show`：打印当前生效的合同文本。

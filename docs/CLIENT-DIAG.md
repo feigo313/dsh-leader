@@ -1,5 +1,7 @@
 # CLIENT-DIAG — client.js 加载诊断与设置页修复
 
+> **OBSOLETE (2026-11-30)：** 本文记录 2026-11-27 的 `settings.section` 加载诊断，该注册已在 0.4.0 移除；设置面现只注册 `plugins.detail.section`，共四张卡。诊断方法与证据仍可参考，页面形态结论已不适用。
+
 日期 2026-11-27。范围：G:/dsh-leader。宿主 PID 41588（00:04:22 启动，Web GUI :59945）。
 
 ## 1. 结论

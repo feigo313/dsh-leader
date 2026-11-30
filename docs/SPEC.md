@@ -1,5 +1,7 @@
 # SPEC · dsh-leader
 
+> **状态（2026-11-30）：本文记录 0.2–0.3 的实现与验收口径，部分内容已按 0.4.x 修正（`enabled` 出厂默认、设置页形态、切片数展示）；未逐条重写的设计细节以 `README.md` 为准。**
+
 ## 发布口径
 
 - npm 包：<code>dsh-leader</code>；正式版，不挂 beta 标签。
@@ -55,7 +57,7 @@
 
 | 配置 | 默认 | 生效点 |
 | --- | --- | --- |
-| <code>enabled</code> | <code>true</code> | 注入总开关；可被会话级状态或运行期全局值覆盖 |
+| <code>enabled</code> | <code>false</code> | 注入总开关；出厂默认关闭，可被会话级状态或运行期全局值覆盖 |
 | <code>order</code> | <code>8000</code> | section 顺序 |
 | <code>routeGate</code> | <code>audit</code> | <code>off</code> 不解析 / <code>audit</code> 记账放行 / <code>enforce</code> 缺头或切片冲突 deny |
 | <code>routeHeaderRequired</code> | <code>true</code> | 已归一与暴露；v0.2 门禁始终解析，未按此键改变判定 |
@@ -98,7 +100,7 @@
 - <code>enforce</code>：先只读预检（本次全部声明，全有或全无），冲突整次 deny，不做半登记；已派出的不撤销（F15）。
 - <code>audit</code>：与 enforce 共用声明表，能登记就登记，冲突只记 <code>conflictCount</code>。
 - 无 <code>[SLICE-n]</code> 时按 <code>[ROUTE]</code> 的「写入范围」登记 <code>route#turn</code>；写入范围支持顿号/逗号/分号分隔多路径。
-- 容量：<code>/leader status</code> 展示本会话活跃直接子代理数与已登记切片数（scope 数，其次最近一次派活的切片数，都没有显示 <code>-</code>）；不再有 <code>planWaves</code> / wave / verifier / reserve 纸面算式。并行深度、并发数与允许模型由官方子智能体页设置，达到宿主上限由宿主拒绝，插件不设派活门禁；<code>send_message</code> 复用照常。watchdog 是 0 token 静默告警计时器，不占槽位、不做判决。
+- 容量：<code>/leader status</code> 只展示本会话活跃直接子代理数（0.4.x 起不再展示已登记切片数）；不再有 <code>planWaves</code> / wave / verifier / reserve 纸面算式。并行深度、并发数与允许模型由官方子智能体页设置，达到宿主上限由宿主拒绝，插件不设派活门禁；<code>send_message</code> 复用照常。watchdog 是 0 token 静默告警计时器，不占槽位、不做判决。
 
 ### 5. 生命周期（PLAN §4.6）
 
@@ -150,7 +152,7 @@ audit.jsonl 验证时 35 条记录、<code>degraded</code> 0 条。
 
 - 配置层：`$DSH_HOME/dsh-leader/config.json` > cordis 配置 > 出厂默认；mtime+size 热读，tmp+rename 原子写；`/leader on|off` 的运行期全局覆盖优先于该层，`PATCH /config` 写布尔 `enabled` 会清除覆盖（`GET /state` 的 `globalOverride` 可诊断）。
 - 路由（仅 loopback，方法白名单，≤64KB，统一 JSON 错误）：`GET /dsh-leader/api/state`、`GET /models`、`PATCH|DELETE /config`、`POST|DELETE /config/reset`、`GET|PUT|DELETE /protocol`、`GET|POST /session`。`/state` 含 `activeCount`、`effortSource`，以及 `auditCounts`（`entries`、`byEvent`、`auditWriteFailures`）。`GET /models` 每个模型带 `efforts` / `declared`（宿主 `llm` 声明的思考档位）。`DELETE /config`（body `{keys}`）与 `POST /config/reset` 同一实现，用于把键删回 cordis/出厂默认。
-- 设置页（当前实现）：`client.js` 手写、零构建，注册 `settings.section`（「Leader 合同」）。**只读状态卡**有合同注入 / 自我执行 / 派活门禁 / 运行四组，右上角**刷新**按钮只重发一次 `GET /state`（不轮询；手动刷新失败保留旧数据）。第二张「子代理设置引导卡」只在设置页出现：说明子代理深度 / 并发 / 允许模型由官方子智能体页设置，并提供「打开插件页」按钮；插件详情页复用同一状态卡（只读，不含引导卡）。
+- 设置页（0.4.x 当前实现）：`client.js` 手写、零构建，只注册 `plugins.detail.section`（「Leader 合同」），无 `settings.section` 页。共四张卡：子代理引导（只读，说明子代理深度 / 并发 / 允许模型由官方子智能体页设置，并提供「打开插件页」按钮）、输入栏开关显示（`showInputToggle`）、门禁强度（一个旋钮统管 `routeGate` / `routeModelCheck` / `selfExecCheck` / `selfExecReadRun`）、子代理归档。0.4.0 已删除只读状态卡与刷新按钮。
 - `/leader status` 的 `activeCount` 是内存计数，按父会话分别记账；仅作展示，插件不据此拦派活；不代表 Agent 面板里的历史会话总数（已结束但未归档的会话不计）。
 - 版本：以 `package.json` 为准。
 

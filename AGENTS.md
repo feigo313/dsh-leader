@@ -12,6 +12,11 @@
 - 新增/修改文档时，双语必须同一次提交完成，禁止只更新其中一版。
 - 代码注释可以中文，但用户可见字符串（设置页、错误提示、README 示例）英文优先，并按宿主语言提供中文。
 
+## 文档同步纪律（Boss 2026-11-30 定）
+
+- 改 `README.md` / `README.zh.md` 后，必须在**同一提交**内用 node 脚本重写 `package.json` 的 `readme` 字段（JSON 正确转义）；否则 npmjs 页仍是旧文。
+- 默认值或门控行为改动，必须同一提交内同步三处：`README.md` + `README.zh.md`、市场条目 `docs/market-entry.yml`、双语 `CHANGELOG.md` + `CHANGELOG.zh.md`。
+
 ## 工程纪律
 
 - 仓库 `G:\dsh-leader`；只动本项目文件；`npm test` 必须绿。

@@ -3,6 +3,8 @@
 > 评审记录：rev1 由零上下文审计员审为 **NEEDS_REVISION**（3 blocker / 3 high / 6 medium / 3 low）。
 > 本 rev2 逐条修订，修订点见 §9。rev2 需再审计一次，PASS 后才进入 beta 开发。
 
+> **OBSOLETE (2026-11-30)：本文是 v0.2 的设计稿，不描述当前实现。** 与现状不符的关键点：`:62` 的 `enabled` 出厂默认已改为 `false`；`:66` 的 `archiveOnComplete` 已默认 `true`；`:126-128` 的模型菜单行与设置卡设计未按原案落地（0.4.x 设置页为四张卡，只注册 `plugins.detail.section`）。当前事实以 `README.md` 为准。
+
 ## 0. 定位
 
 零依赖插件：给**根会话**注入「Leader 合同」，主代理只做项目大管家——统筹、切片、派活、验收、收口；实现类工作交给子代理。子代理与嵌套会话不注入。
