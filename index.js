@@ -13,7 +13,7 @@
  *    effort 必须落在声明内；读不到声明就按未声明处理，绝不编造可选档位。
  * 4. 宿主 HTTP API（beta2）：/dsh-leader/api/* 提供状态、运行期配置、协议文本、会话开关；
  *    webServer 缺失时只跳过并记 degraded，不影响其余通道。
- * 5. 团队开关提醒（docs/TEAM-FALLBACK.md）：systemPrompt 注入时用 agentTeams.isEnabled(agent)
+ * 5. 团队开关提醒（README「teamNotice」/ protocol.default.md）：systemPrompt 注入时用 agentTeams.isEnabled(agent)
  *    现场读宿主「启用智能体团队协作」开关——关着就在合同末尾追加 1 行英文提示，开着逐字不变；
  *    读不到服务时退到本步骤工具可见性，再读不到就追加静态回退句。pre-execute 命中 agent_teams_*
  *    且开关确认为关时记一条 team-unavailable（不 deny：工具本就可见）。
@@ -64,15 +64,15 @@ export const COMMAND_NAME = 'leader'
 export { DISPATCH_TOOLS }
 
 /** 派活合同引用（deny reason 里指回合同）。 */
-export const ROUTE_CONTRACT_REF = 'docs/PLAN-v0.2.md §4.3'
+export const ROUTE_CONTRACT_REF = 'protocol.default.md §3'
 
-/** 变更路径线（selfExecCheck）关闭方式提示；设置页控件随下个版本提供。 */
+/** 变更路径线（selfExecCheck）关闭方式提示。 */
 export const SELF_EXEC_SWITCH_HINT = '可运行 /leader off，或改 $DSH_HOME/dsh-leader/config.json / '
-  + 'PATCH /dsh-leader/api/config（body {"selfExecCheck":"off"}）关闭拦截；设置页控件随下个版本提供。'
+  + 'PATCH /dsh-leader/api/config（body {"selfExecCheck":"off"}）关闭拦截。'
 
 /** 连续读/跑线（selfExecReadRun）关闭方式提示——两键分开，别让用户改错。 */
 export const SELF_EXEC_READ_RUN_SWITCH_HINT = '可运行 /leader off，或改 $DSH_HOME/dsh-leader/config.json / '
-  + 'PATCH /dsh-leader/api/config（body {"selfExecReadRun":"off"}）关闭拦截；设置页控件随下个版本提供。'
+  + 'PATCH /dsh-leader/api/config（body {"selfExecReadRun":"off"}）关闭拦截。'
 
 /** 团队退役可观测点：AgentTeams 的移除成员工具（MCP 工具名，按包含匹配）。 */
 export const TEAM_RETIRE_TOOL = 'agent_teams_remove_member'
@@ -339,7 +339,7 @@ function selfExecRunDenyReason(info, window) {
 
 function sliceDenyReason(conflicts) {
   const detail = conflicts.slice(0, 3).map((conflict) => conflictReason(conflict)).join('；')
-  return 'leader 驳回：切片写入范围与已登记 owner 冲突（合同 docs/PLAN-v0.2.md §4.4）。'
+  return 'leader 驳回：切片写入范围与已登记 owner 冲突（合同 protocol.default.md §4）。'
     + detail + '。已派出的不撤销；请改为互不相交的 scope，或复用已有 owner。'
 }
 
@@ -508,7 +508,6 @@ export function createLeaderRuntime(options = {}) {
     archivedChildren: new Set(),
     archiveTimers: new Map(),
     archiveInFlight: new Map(),
-    lastSliceCount: new Map(),
     teamMembers: new Map(),
     teamNotes: new Set(),
     workspaceRegistry: null,
@@ -671,6 +670,15 @@ export function createLeaderRuntime(options = {}) {
       }
     }
     return fallback
+  }
+
+  /**
+   * 自动路径总闸（审计 F4）：生命周期记账、自动归档、watchdog 一律按父会话判 effectiveEnabled。
+   * OFF 时这些自动路径直接静默退出——不写审计、不累计计数、不落盘、不归档。
+   * 显式用户命令（/leader close、/leader reset 等）不经过此闸，保持原行为。
+   */
+  function autoPathEnabled(sessionId) {
+    return effectiveEnabled(sessionId)
   }
 
   /** 是否有非空的 UI 配置补丁层（状态来源展示用）。 */
@@ -864,20 +872,6 @@ export function createLeaderRuntime(options = {}) {
     return { kind: 'error', text: textValue }
   }
 
-  /** 本会话真实声明数：优先已登记 scope 数，其次最近一次派活的切片数；都没有返回 null。 */
-  function sessionSliceCount(sessionId) {
-    let scopeCount = 0
-    try {
-      const bucket = registry.snapshot().sessions.find((row) => row.sessionId === sessionKeyOf(sessionId))
-      if (bucket) scopeCount = bucket.entries.reduce((total, entry) => total + entry.scopes.length, 0)
-    } catch (error) {
-      degrade('capacity-snapshot', error)
-    }
-    if (scopeCount > 0) return scopeCount
-    const last = state.lastSliceCount.get(sessionKeyOf(sessionId))
-    return Number.isInteger(last) && last > 0 ? last : null
-  }
-
   function renderStatus(sessionId, isRoot) {
     const json = statusOf(sessionId, isRoot)
     return [
@@ -1068,6 +1062,8 @@ export function createLeaderRuntime(options = {}) {
   function scheduleArchive(childId, runId, generation) {
     const config = cfg()
     if (!config.archiveOnComplete) return
+    // 自动归档总闸（审计 F4）：父会话 OFF 时不挂 timer；显式 /leader close 不走这里。
+    if (!autoPathEnabled(state.runs.get(runId)?.parentSessionId)) return
     if (state.archivedChildren.has(childId)) return
     // F2：同一 childId 只留一个待执行 timer；重复 end 不会重置窗口。
     clearArchiveTimer(childId)
@@ -1083,6 +1079,8 @@ export function createLeaderRuntime(options = {}) {
       // timer 只能归档它捕获的同一代、已结束的 run，不能影响 childId 的新一轮。
       if (state.disposed || state.archivedChildren.has(childId)) return
       if (!run || run.generation !== generation || run.id !== childId || run.endedAt == null) return
+      // 到点时再判一次：挂 timer 后开关可能被关掉，OFF 不再归档。
+      if (!autoPathEnabled(run.parentSessionId)) return
       // E6：自动归档不要求宿主停活动；运行中的新代由宿主拒绝，绝不删新记录。
       void archiveChild(childId, 'auto', { stopActivity: false })
         .catch((error) => degrade('archive-auto', error, { childId, runId }))
@@ -1163,6 +1161,13 @@ export function createLeaderRuntime(options = {}) {
     // E6：启动扫描不向宿主请求停止活动；手动 close --idle 仍按原样 stopActivity=true。
     const stopActivity = options.stopActivity !== false
     const result = { archived: 0, failed: 0, unresolved: 0 }
+    // 自动路径总闸（审计 F4）：startup 扫描要求开关 ON 且 archiveOnComplete !== false；
+    // 显式命令（/leader close --idle）照旧不受控。
+    const automatic = options.automatic === true || trigger === 'startup'
+    if (automatic) {
+      const gateConfig = cfg()
+      if (gateConfig.archiveOnComplete === false || !globalEnabled()) return result
+    }
     try {
       const config = cfg()
       const minutes = Number(config.reuseWindowMinutes)
@@ -1173,6 +1178,8 @@ export function createLeaderRuntime(options = {}) {
         if (persistedOnly && run.persisted !== true) continue
         // F2：已归档集合优先，命中即跳过（自动 timer / 手动 close 已处理过）。
         if (asString(run.id) && state.archivedChildren.has(run.id)) continue
+        // 自动路径按父会话再判一次：全局 ON、该会话自己 OFF 的子代理也不自动归档。
+        if (automatic && !autoPathEnabled(run.parentSessionId)) continue
         if (run.endedAt === null || !Number.isFinite(run.endedAt)) continue
         if (now - run.endedAt < windowMs) continue
         if (!asString(run.id)) {
@@ -1262,6 +1269,8 @@ export function createLeaderRuntime(options = {}) {
       if (!isPlainObject(info)) return
       const childSessionId = asString(info.id)
       const parentSessionId = asString(info.parentSessionId)
+      // 自动路径总闸（审计 F4）：OFF 时不记账、不写审计、不落盘；显式命令不受影响。
+      if (!autoPathEnabled(parentSessionId)) return
       let runId = asString(info.runId)
       if (runId) {
         const existing = state.runs.get(runId) ?? state.completedRuns.get(runId)
@@ -1339,6 +1348,12 @@ export function createLeaderRuntime(options = {}) {
       const resolution = findRunForEnd(info)
       const stopReason = asString(info.stopReason) ?? 'unknown'
       const run = resolution.run
+      // 自动路径总闸（审计 F4）：OFF 不写审计、不挂自动归档 timer。
+      // 开关切换前已开始的 run 仍要收账，否则 activeCount 会一直挂着。
+      if (!autoPathEnabled(run?.parentSessionId ?? asString(info.parentSessionId))) {
+        if (run) releaseDisabledRun(run, stopReason)
+        return
+      }
       if (!run) {
         record({
           event: 'subagent-end',
@@ -1395,11 +1410,35 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
+  /**
+   * OFF 期间到达的 end：只给开关切换前已开始的 run 清账（计数 / 豁免 token），
+   * 不写审计、不落盘、不挂自动归档——总闸语义下这些都属于自动路径。
+   */
+  function releaseDisabledRun(run, stopReason) {
+    try {
+      state.activeCount = Math.max(0, state.activeCount - 1)
+      changeParentActiveCount(run.parentSessionId, -1)
+      run.endedAt = clock()
+      run.stopReason = stopReason
+      run.durationMs = Math.max(0, run.endedAt - run.startedAt)
+      rememberCompletedRun(run)
+      try {
+        selfExec.endDispatch({ id: run.dispatchKey ?? run.runId, runId: run.runId })
+      } catch (error) {
+        degrade('self-exec-subagent-end', error)
+      }
+    } catch (error) {
+      degrade('subagent-end-disabled', error)
+    }
+  }
+
   /** 会话关闭时机（PLAN §4.6）：归档该会话已跟踪的直接子代理，不归档会话自身（避免误隐藏主会话）。 */
   function onSessionDisposed(session) {
     try {
       const sessionId = asString(session?.id) ?? asString(session?.header?.id)
       if (!sessionId) return
+      // 自动路径总闸（审计 F4）：OFF 时不写审计、不归档被关闭会话的子代理。
+      if (!autoPathEnabled(sessionId)) return
       record({ event: 'session-disposed', session: sessionId })
       const childIds = []
       for (const run of state.runs.values()) {
@@ -1497,6 +1536,11 @@ export function createLeaderRuntime(options = {}) {
     const timer = setInterval(() => {
       try {
         if (state.disposed) return
+        // 自动路径总闸（审计 F4）：根会话 OFF 时不告警、不写审计。
+        if (!autoPathEnabled(state.currentRootSessionId)) {
+          state.watchdogAlarmed = false
+          return
+        }
         const watchdog = cfg().watchdog
         if (!watchdog?.enabled || !(Number(watchdog.silentMinutes) > 0)) {
           state.watchdogAlarmed = false
@@ -1879,7 +1923,6 @@ export function createLeaderRuntime(options = {}) {
 
       const form = parsed.route?.form ?? null
       const declarations = collectDeclarations(parsed, turn)
-      state.lastSliceCount.set(sessionKeyOf(sessionId), parsed.slices.length || declarations.length)
 
       if (gate === 'audit') {
         // audit 不阻断：能登记就登记（与 enforce 共用声明表），冲突只记账。
@@ -2010,13 +2053,11 @@ export function createLeaderRuntime(options = {}) {
               degrade('session-state-clear', error, { session: sessionId })
             }
             registry.clearSession(sessionId)
-            state.lastSliceCount.delete(sessionKeyOf(sessionId))
             state.runHitsBySession.delete(sessionKeyOf(sessionId))
           } else {
             state.globalEnabled = cfg().enabled
             state.globalTouched = false
             registry.clearSession(DEFAULT_SESSION_KEY)
-            state.lastSliceCount.delete(DEFAULT_SESSION_KEY)
             state.runHitsBySession.delete(DEFAULT_SESSION_KEY)
           }
           return success('已重置 Leader 合同开关与切片登记（回到默认值 enabled=' + cfg().enabled + '）。')
@@ -2038,7 +2079,7 @@ export function createLeaderRuntime(options = {}) {
     if (gained && state.startupScanDone !== true) {
       state.startupScanDone = true
       state.startupScan = Promise.resolve()
-        .then(() => archiveIdle('startup', { persistedOnly: true, stopActivity: false }))
+        .then(() => archiveIdle('startup', { persistedOnly: true, stopActivity: false, automatic: true }))
         .catch((error) => {
           degrade('archive-startup', error)
           return { archived: 0, failed: 0, unresolved: 0 }
@@ -2329,21 +2370,36 @@ export function createLeaderRuntime(options = {}) {
     state.globalEnabled = partial.enabled
   }
 
+  /**
+   * 清掉 /leader on|off 留下的运行期全局覆盖，让「恢复默认」真正回到实时配置值。
+   * 只由成功的删键/重置调用触发；写盘失败时保持覆盖不动（与 syncGlobalEnabledPatch 同口径）。
+   */
+  function clearGlobalOverride() {
+    if (!state.globalTouched) return
+    state.globalTouched = false
+    state.globalEnabled = cfg().enabled
+  }
+
   function resetConfig() {
+    let result
     try {
-      return runtimeConfig.reset()
+      result = runtimeConfig.reset()
     } catch (error) {
       degrade('config-reset', error)
       return { ok: false, config: cfg(), errors: ['重置运行期配置失败：' + renderError(error)] }
     }
+    // 重置补丁层等于把 enabled 也删掉：不清运行期覆盖的话「恢复默认」会被旧覆盖压住。
+    if (isPlainObject(result) && result.ok === true) clearGlobalOverride()
+    return result
   }
 
   /**
    * W2：从 UI 补丁层删键（回到 cordis 配置/出厂默认）。
    */
   function unsetConfig(keys) {
+    let result
     try {
-      return runtimeConfig.unset(keys)
+      result = runtimeConfig.unset(keys)
     } catch (error) {
       degrade('config-unset', error)
       return {
@@ -2354,6 +2410,13 @@ export function createLeaderRuntime(options = {}) {
         fileRemoved: false,
       }
     }
+    // DELETE /config 与 POST /config/reset 共用：删 enabled 时同步撤掉运行期覆盖。
+    if (Array.isArray(keys)
+      && keys.some((key) => typeof key === 'string' && key.trim() === 'enabled')
+      && isPlainObject(result) && result.ok === true) {
+      clearGlobalOverride()
+    }
+    return result
   }
 
   function subscribe(listener) {
@@ -2518,13 +2581,6 @@ function createFallbackRuntime(config) {
     archiveChild: async () => ({ ok: false, reason: '运行期初始化失败' }),
     archiveIdle: async () => ({ archived: 0, failed: 0, unresolved: 0 }),
     waitForStartupScan: () => Promise.resolve({ archived: 0, failed: 0, unresolved: 0 }),
-    capacity: () => ({
-      limited: false,
-      limit: null,
-      active: 0,
-      atLimit: false,
-      reason: '运行期初始化失败',
-    }),
     startWatchdog: () => () => {},
     setWorkspaceRegistry: () => {},
     getSessionId,

@@ -57,7 +57,6 @@ test('优先级：文件 > cordis 配置 > 默认', (t) => {
   assert.equal(cfg.order, 1200) // 文件赢
   assert.equal(cfg.enabled, false) // 文件赢
   assert.equal(cfg.routeGate, 'enforce') // 文件没写，回到 cordis 配置
-  assert.equal(cfg.sliceGroupSize, DEFAULT_CONFIG.sliceGroupSize) // 两层都没有，出厂默认
   assert.equal(store.overridden(), true)
 })
 
@@ -122,12 +121,12 @@ test('patch：原子写（tmp + rename），落盘结构与读回一致', (t) =>
 test('patch：非法值/未知键不落盘，合法键照常生效（ok=false + errors）', (t) => {
   const file = tempConfigFile(t)
   const store = createRuntimeConfig({ baseConfig: {}, filePath: file })
-  const result = store.patch({ order: 4321, sliceGroupSize: 0 })
+  const result = store.patch({ order: 4321, auditLogMaxMB: 0 })
   assert.equal(result.ok, false)
   assert.equal(result.config.order, 4321) // 合法值生效
-  assert.equal(result.config.sliceGroupSize, DEFAULT_CONFIG.sliceGroupSize) // 非法值回落
+  assert.equal(result.config.auditLogMaxMB, DEFAULT_CONFIG.auditLogMaxMB) // 非法值回落
   assert.equal(result.errors.length, 1)
-  assert.match(result.errors[0], /sliceGroupSize/)
+  assert.match(result.errors[0], /auditLogMaxMB/)
 
   const parsed = JSON.parse(readFileSync(file, 'utf8'))
   assert.deepEqual(parsed.config, { order: 4321 }) // 非法值没有写进文件
@@ -140,8 +139,8 @@ test('patch：各键逐一校验（布尔/数字/枚举/未知键）', (t) => {
     enabled: 'no',
     order: Number.NaN,
     routeGate: 'bogus',
-    sliceGroupSize: 1.5,
-    maxActiveSubagents: -1,
+    showInputToggle: 'yes',
+    teamNotice: 'bogus',
     reuseWindowMinutes: -1,
     auditLogMaxMB: 0,
     watchdog: { enabled: 'yes', silentMinutes: -2 },
@@ -149,8 +148,8 @@ test('patch：各键逐一校验（布尔/数字/枚举/未知键）', (t) => {
   })
   assert.equal(bad.ok, false)
   assert.equal(bad.errors.length, 10) // watchdog 的两个非法子键各报一条
-  for (const name of ['enabled', 'order', 'routeGate', 'sliceGroupSize',
-    'maxActiveSubagents', 'reuseWindowMinutes', 'auditLogMaxMB', 'watchdog', 'unknownKey']) {
+  for (const name of ['enabled', 'order', 'routeGate', 'showInputToggle',
+    'teamNotice', 'reuseWindowMinutes', 'auditLogMaxMB', 'watchdog', 'unknownKey']) {
     assert.ok(bad.errors.some((message) => message.includes(name)), '应报错：' + name)
   }
   // 全部非法 ⇒ 不写文件

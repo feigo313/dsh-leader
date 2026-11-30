@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply, createLeaderRuntime, getSessionId, DISPATCH_TOOLS } from '../index.js'
@@ -238,7 +238,7 @@ test('pre-execute enforce：缺头 deny 且不调用 next；合法头放行', as
     },
   )
   assert.equal(denied.kind, 'deny')
-  assert.match(denied.reason, /§4\.3/)
+  assert.match(denied.reason, /protocol\.default\.md §3/)
   assert.equal(nextCalls, 0)
 
   const allowed = await gate(
@@ -261,7 +261,7 @@ test('enforce 切片冲突：后到 deny，公共文件单 owner', async (t) => 
   assert.equal((await dispatch(routePrompt('src/a/', 'worker-a'))).kind, 'allow')
   const conflict = await dispatch(routePrompt('src/a/index.js', 'worker-b'))
   assert.equal(conflict.kind, 'deny')
-  assert.match(conflict.reason, /§4\.4/)
+  assert.match(conflict.reason, /protocol\.default\.md §4/)
   assert.match(conflict.reason, /worker-a/)
 
   assert.equal((await dispatch(routePrompt('src/b/', 'worker-c'))).kind, 'allow')
@@ -779,5 +779,118 @@ test('selfExecReadRun=enforce：deny 理由带窗口余量（当前窗口 X/Y、
   // 最早一次滑出窗口（2 + 8 = 10 分钟）后自动恢复
   now += 8 * 60_000
   assert.deepEqual(await runtime.preExecute(bash('npm run docs'), next), { kind: 'allow' })
+})
+
+test('OFF 总闸：子代理生命周期不记账、不写审计、不归档', async (t) => {
+  const h = mount(t, { config: { enabled: false, archiveOnComplete: true, reuseWindowMinutes: 0 } })
+  h.handlers.get('subagent/start')({ runId: 'r-off', id: 'child-off', parentSessionId: 'root-off' })
+  h.handlers.get('subagent/end')({
+    runId: 'r-off',
+    id: 'child-off',
+    parentSessionId: 'root-off',
+    stopReason: 'completed',
+  })
+  h.handlers.get('session/disposed')({ id: 'root-off' })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+
+  const events = h.runtime.readAudit().map((row) => row.event)
+  for (const silent of ['subagent-start', 'subagent-end', 'session-disposed', 'archive', 'watchdog']) {
+    assert.equal(events.filter((name) => name === silent).length, 0, 'OFF 不写 ' + silent + ' 审计')
+  }
+  assert.equal(h.runtime.stats().activeCount, 0, 'OFF 不累计 activeCount')
+  assert.equal(h.runtime.stats().totalActiveCount, 0)
+  assert.equal(h.runtime.stats().trackedRuns, 0, 'OFF 不建台账')
+  assert.equal(h.runtime.stats().archivedCount, 0)
+  assert.deepEqual(h.archived, [], 'OFF 不归档')
+})
+
+test('OFF 总闸：startup 自动扫描不归档；重新打开后同一台账仍会归档', async (t) => {
+  const home = tempHome(t)
+  mkdirSync(join(home, 'dsh-leader'), { recursive: true })
+  writeFileSync(join(home, 'dsh-leader', 'runs.json'), JSON.stringify({
+    version: 1,
+    runs: [{
+      id: 'stale-off',
+      runId: 'r-stale-off',
+      parentSessionId: 'root-1',
+      lastActiveAt: Date.now() - 30 * 60_000,
+    }],
+  }))
+  const calls = []
+  const runtime = createLeaderRuntime({
+    config: { enabled: false, archiveOnComplete: true, reuseWindowMinutes: 15 },
+  })
+  t.after(() => runtime.dispose())
+  runtime.setWorkspaceRegistry({
+    archiveSession: async (id) => {
+      calls.push(id)
+    },
+  })
+
+  const offScan = await runtime.waitForStartupScan()
+  assert.deepEqual(calls, [], 'OFF 启动扫描不得调用 archiveSession')
+  assert.equal(offScan.archived, 0)
+  assert.equal(runtime.readAudit().filter((row) => row.event === 'archive').length, 0)
+
+  runtime.patchConfig({ enabled: true })
+  const onScan = await runtime.archiveIdle('startup', { persistedOnly: true, automatic: true })
+  assert.deepEqual(calls, ['stale-off'], '重新打开后同一台账仍会归档')
+  assert.equal(onScan.archived, 1)
+})
+
+test('OFF 总闸：/leader close --idle 是显式命令，仍会归档', async (t) => {
+  const h = mount(t, { config: { archiveOnComplete: false, reuseWindowMinutes: 0 } })
+  h.handlers.get('subagent/start')({ runId: 'r-cmd', id: 'child-cmd', parentSessionId: 'root-1' })
+  h.handlers.get('subagent/end')({
+    runId: 'r-cmd',
+    id: 'child-cmd',
+    parentSessionId: 'root-1',
+    stopReason: 'completed',
+  })
+  h.runtime.patchConfig({ enabled: false })
+  const result = await run(h, 'close --idle', { id: 'root-1' })
+  assert.equal(result.kind, 'success')
+  assert.deepEqual(h.archived, ['child-cmd'], '显式命令不受 OFF 总闸控制')
+})
+
+test('OFF 总闸：watchdog 不告警、不写审计；重新打开后同一 tick 仍会告警', async (t) => {
+  tempHome(t)
+  const originalSetInterval = globalThis.setInterval
+  const originalClearInterval = globalThis.clearInterval
+  const callbacks = []
+  globalThis.setInterval = (callback) => {
+    callbacks.push(callback)
+    return { unref() {} }
+  }
+  globalThis.clearInterval = () => {}
+  let now = 1_000_000
+  const runtime = createLeaderRuntime({
+    now: () => now,
+    config: { enabled: true, watchdog: { enabled: true, silentMinutes: 10 } },
+  })
+  try {
+    runtime.onSubagentStart({ runId: 'r-watch', id: 'child-watch', parentSessionId: 'root-watch' })
+    runtime.status('root-watch', true)
+    runtime.patchConfig({ enabled: false })
+    const stop = runtime.startWatchdog()
+    now += 11 * 60_000
+    callbacks[0]()
+    assert.equal(runtime.stats().watchdogAlerts, 0, 'OFF 不告警')
+    assert.equal(
+      runtime.readAudit().filter((row) => row.event === 'watchdog').length,
+      0,
+      'OFF 不写 watchdog 审计',
+    )
+
+    runtime.patchConfig({ enabled: true })
+    callbacks[0]()
+    assert.equal(runtime.stats().watchdogAlerts, 1, 'ON 对照：同一 tick 仍会告警')
+    assert.equal(runtime.readAudit().filter((row) => row.event === 'watchdog').length, 1)
+    stop()
+  } finally {
+    runtime.dispose()
+    globalThis.setInterval = originalSetInterval
+    globalThis.clearInterval = originalClearInterval
+  }
 })
 

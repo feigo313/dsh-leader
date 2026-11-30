@@ -17,14 +17,11 @@ const STATE = {
   selfExecReadRun: "enforce",
   routeGate: "audit",
   routeModelCheck: "audit",
-  dispatchModel: null,
-  dispatchEffort: null,
   archiveOnComplete: true,
   showInputToggle: true,
   reuseWindowMinutes: 15,
   activeCount: 2,
   auditCounts: { entries: 7 },
-  version: "0.3.0",
 }
 
 /* 固定契约：{ provider, model, id, efforts?, declared?, multiplier? }。
@@ -39,13 +36,6 @@ const MODELS = {
   selectionDisabled: false,
   source: "host-service",
 }
-
-/* /state 的并发字段：宿主的硬上限只认 hostMaxActiveSubagents。 */
-const HOST_STATE = Object.assign({}, STATE, {
-  hostMaxActiveSubagents: 8,
-  concurrencyLimit: null,
-  effectiveMaxActiveSubagents: 8,
-})
 
 /* Minimal React stand-in: enough to mount the real client bundle in Node with
    no DOM. createElement builds plain nodes; the renderer below runs function
@@ -827,7 +817,7 @@ test("样式：注入一份 scoped sheet，只用 [data-dsh-leader-settings]，�
   assert.match(style.textContent, /:hover/)
   assert.match(style.textContent, /:focus-visible/)
   assert.match(style.textContent, /\[data-dsh-leader-archive="switch"\]:focus-within \[data-dsh-leader-switch-track="track"\] \{ outline: 2px solid var\(--dsw-focus-ring-color, var\(--dsw-alias-state-business-primary\)\); outline-offset: 2px; \}/, "switch focus uses the host focus-ring token")
-  assert.match(style.textContent, /@media/)
+  assert.doesNotMatch(style.textContent, /@media/, "dead status-grid breakpoints are gone")
   assert.doesNotMatch(style.textContent, /:root/)
 })
 

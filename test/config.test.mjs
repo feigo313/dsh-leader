@@ -7,7 +7,7 @@ import {
   normalizeConfig,
 } from '../lib/config.js'
 
-test('默认值与 PLAN §4.1 表格一致', () => {
+test('默认值与工厂默认完全一致', () => {
   assert.deepEqual(normalizeConfig({}), {
     enabled: false,
     order: 8000,
@@ -17,7 +17,6 @@ test('默认值与 PLAN §4.1 表格一致', () => {
     selfExecReadRun: 'enforce',
     selfExecRunThreshold: 3,
     selfExecRunWindowMinutes: 10,
-    routeHeaderRequired: true,
     archiveOnComplete: true,
     reuseWindowMinutes: 15,
     teamArchiveOnRetire: false,
@@ -39,7 +38,6 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     selfExecReadRun: 'enforce',
     selfExecRunThreshold: 5,
     selfExecRunWindowMinutes: 2.5,
-    routeHeaderRequired: false,
     archiveOnComplete: true,
     reuseWindowMinutes: 0,
     teamArchiveOnRetire: true,
@@ -55,7 +53,6 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     selfExecReadRun: 'enforce',
     selfExecRunThreshold: 5,
     selfExecRunWindowMinutes: 2.5,
-    routeHeaderRequired: false,
     archiveOnComplete: true,
     reuseWindowMinutes: 0,
     teamArchiveOnRetire: true,
@@ -121,7 +118,6 @@ test('布尔项只认真布尔，字符串/数字不猜', () => {
   assert.equal(normalizeConfig({ enabled: 0 }).enabled, false)
   assert.equal(normalizeConfig({ enabled: true }).enabled, true)
   assert.equal(normalizeConfig({ enabled: false }).enabled, false)
-  assert.equal(normalizeConfig({ routeHeaderRequired: 0 }).routeHeaderRequired, true)
   assert.equal(normalizeConfig({ archiveOnComplete: 'true' }).archiveOnComplete, true)
   assert.equal(normalizeConfig({ teamArchiveOnRetire: 1 }).teamArchiveOnRetire, false)
 })
@@ -191,7 +187,7 @@ test('非法入参（null/数组/字符串）返回默认配置', () => {
 })
 
 test('不修改入参，也不共享默认对象', () => {
-  const raw = { sliceGroupSize: 0, watchdog: { enabled: false } }
+  const raw = { unknownKey: 0, watchdog: { enabled: false } }
   const snapshot = JSON.stringify(raw)
   const cfg = normalizeConfig(raw)
   assert.equal(JSON.stringify(raw), snapshot)

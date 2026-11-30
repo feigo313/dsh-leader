@@ -4,5 +4,8 @@ asar_index.pkl
 *.tmp
 asgrep.py
 
+# 本机插件缓存（含绝对路径），不入库
+.v2c/
+
 # local diagnostics
 .tmp-*.png

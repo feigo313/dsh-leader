@@ -172,7 +172,7 @@ test('GET /state：默认状态是完整可断言对象', async (t) => {
   assert.equal(typeof json.auditCounts.byEvent, 'object')
 })
 
-test('GET /state：stats 形状固定（五键门禁分账；无结束记录时 avg 为 null）', async (t) => {
+test('GET /state：stats 形状固定（四键门禁分账；无结束记录时 avg 为 null）', async (t) => {
   const h = harness(t)
   const route = prefixRoute(h.routes)
   const { status, json } = await call(route, { url: api('/state') })
@@ -838,4 +838,78 @@ test('webServer 缺失：跳过路由并记 degraded（不抛）', (t) => {
   const degraded = h.runtime.readAudit().filter((row) => row.event === 'degraded' && row.where === 'http-api')
   assert.equal(degraded.length, 1)
   assert.match(degraded[0].message, /webServer/)
+})
+
+test('GET /state：lines/enabled 与 statusOf 同口径（OFF=0；会话级覆盖优先）', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const globalOn = await call(route, { url: api('/state') })
+  assert.equal(globalOn.json.enabled, true)
+  assert.ok(globalOn.json.lines > 0)
+
+  // 全局 OFF + 会话 ON：/state 是全局口径，/state?sessionId 是该会话的 effective 值
+  await call(route, { method: 'PATCH', url: api('/config'), body: { enabled: false } })
+  const on = await call(route, {
+    method: 'POST',
+    url: api('/session'),
+    body: { sessionId: 's-on', enabled: true },
+  })
+  assert.equal(on.status, 200)
+
+  const globalOff = await call(route, { url: api('/state') })
+  assert.equal(globalOff.json.enabled, false)
+  assert.equal(globalOff.json.lines, 0, 'OFF 时行数为 0（与 statusOf 一致）')
+
+  const scopedOn = await call(route, { url: api('/state?sessionId=s-on') })
+  assert.equal(scopedOn.json.enabled, true, '会话级 ON 时不得显示 OFF')
+  assert.ok(scopedOn.json.lines > 0)
+  const session = await call(route, { url: api('/session?sessionId=s-on') })
+  assert.equal(session.json.enabled, scopedOn.json.enabled, '/state 与 /session 必须同口径')
+
+  // 全局 ON + 会话 OFF：反向一致
+  await call(route, { method: 'PATCH', url: api('/config'), body: { enabled: true } })
+  await call(route, {
+    method: 'POST',
+    url: api('/session'),
+    body: { sessionId: 's-off', enabled: false },
+  })
+  const scopedOff = await call(route, { url: api('/state?sessionId=s-off') })
+  assert.equal(scopedOff.json.enabled, false)
+  assert.equal(scopedOff.json.lines, 0)
+  const fallback = await call(route, { url: api('/state') })
+  assert.equal(fallback.json.enabled, true)
+  assert.ok(fallback.json.lines > 0)
+})
+
+test('DELETE /config 与 /config/reset：删 enabled 时清掉 /leader off 运行期覆盖', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+
+  await h.runtime.runCommand({ rawInput: 'off', agent: {} })
+  assert.equal(h.runtime.stats().globalTouched, true)
+  assert.equal((await call(route, { url: api('/state') })).json.enabled, false)
+
+  // 删别的键不清覆盖：只有 enabled 才触发
+  const other = await call(route, { method: 'DELETE', url: api('/config'), body: { keys: ['order'] } })
+  assert.equal(other.status, 200)
+  assert.equal(h.runtime.stats().globalTouched, true, '只删 enabled 才清覆盖')
+
+  const removed = await call(route, { method: 'DELETE', url: api('/config'), body: { keys: ['enabled'] } })
+  assert.equal(removed.status, 200)
+  assert.equal(removed.json.ok, true)
+  assert.equal(h.runtime.stats().globalTouched, false, '删 enabled 必须清掉运行期覆盖')
+  const after = await call(route, { url: api('/state') })
+  assert.equal(after.json.enabled, true, '恢复默认后不再被旧覆盖压住')
+  assert.equal(after.json.globalOverride, false)
+
+  // POST /config/reset 与 DELETE /config 同一实现
+  await h.runtime.runCommand({ rawInput: 'off', agent: {} })
+  const reset = await call(route, {
+    method: 'POST',
+    url: api('/config/reset'),
+    body: { keys: ['enabled'] },
+  })
+  assert.equal(reset.status, 200)
+  assert.equal(h.runtime.stats().globalTouched, false)
+  assert.equal((await call(route, { url: api('/state') })).json.enabled, true)
 })

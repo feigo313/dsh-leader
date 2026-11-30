@@ -61,34 +61,9 @@ window.__ModuleLoader__.load({
 
     const m = (zh, en) => ({ zh: zh, en: en })
     const MESSAGES = {
-      "nav.label": m("Leader 合同", "Leader Contract"),
-      "page.desc": m(
-        "只读状态：本插件这一轮接管了什么、各道门禁在哪一档，数据来自 GET /state。子代理递归深度、并行数量与模型在 DSH 官方「子智能体」页设置；下方两张卡通过本地 API 写入。",
-        "Read-only status: what this plugin takes over this turn and where each gate sits, from GET /state. Subagent depth, concurrency and models are configured in DSH's official \"Subagent\" page; the two cards below write through the local API."),
-      "section.loading": m("读取中…", "Loading…"),
-      "summary.on": m("生效中", "Active"),
-      "summary.off": m("已关闭", "Off"),
-      "summary.runtimeOverride": m("运行期覆盖", "runtime override"),
-      "group.contract": m("合同注入", "Contract injection"),
-      "group.selfExec": m("自我执行门禁", "Self-execution gate"),
-      "group.dispatch": m("派活门禁", "Dispatch gate"),
-      "group.runtime": m("运行", "Runtime"),
-      "stat.source": m("文本来源", "Text source"),
-      "stat.lines": m("协议行数", "Protocol lines"),
-      "stat.selfExecWrite": m("变更调用", "Mutating calls"),
-      "stat.selfExecRead": m("连读调用", "Read & run calls"),
-      "stat.routeGate": m("路由门禁", "Route gate"),
-      "stat.modelCheck": m("模型/等级核对", "Model & effort check"),
-      "stat.active": m("活跃子代理", "Active subagents"),
-      "stat.audit": m("审计事件", "Audit events"),
-      "stat.version": m("版本号", "Version"),
       "mode.off": m("off · 不介入", "off · no gate"),
       "mode.audit": m("audit · 只记录", "audit · record"),
       "mode.enforce": m("enforce · 拦截", "enforce · block"),
-      "status.sourceOverride": m("用户覆盖 protocol.md", "User override protocol.md"),
-      "status.sourceDefault": m("出厂默认 protocol.default.md", "Bundled protocol.default.md"),
-      "unit.lines": m("行", "lines"),
-      "unit.entries": m("条", "entries"),
       "err.connect": m("无法连接 Leader 接口 ", "Cannot reach the Leader API "),
       "err.read": m("读取接口响应失败：", "Failed to read the API response: "),
       "err.http": m("HTTP ", "HTTP "),
@@ -148,8 +123,6 @@ window.__ModuleLoader__.load({
         "只控制输入栏机器人按钮是否显示，不影响插件启停；点击那个按钮仍是会话级插件开关。",
         "Only controls whether the robot button in the input bar is shown; it does not affect plugin on/off — clicking that button still toggles the plugin for the session."),
       "ui.toggle": m("显示输入栏开关", "Show input-bar toggle"),
-      "ui.shown": m("显示", "Shown"),
-      "ui.hidden": m("隐藏", "Hidden"),
 
       /* Composer hint — the plugin never writes the official switch, so turning
          the plugin ON while it is off has to be reported to the user instead. */
@@ -204,8 +177,6 @@ window.__ModuleLoader__.load({
       border: "var(--dsw-alias-border-l2, rgba(127,127,127,0.35))",
       panel: "var(--dsw-alias-bg-layer-2, rgba(127,127,127,0.06))",
       layer1: "var(--dsw-alias-bg-layer-1, rgba(127,127,127,0.12))",
-      surface: "var(--dsw-alias-bg-layer-3, rgba(127,127,127,0.16))",
-      knob: "var(--dsw-alias-label-primary, rgba(255,255,255,0.92))",
       accent: "#2F62F0",
       accentSoft: "rgba(47,98,240,0.08)",
       accentFill: "rgba(47,98,240,0.10)",
@@ -215,57 +186,24 @@ window.__ModuleLoader__.load({
     }
     const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
 
-    const STAT_ROW = {
-      display: "flex",
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: 8,
-      minHeight: 28,
-      padding: "4px 0",
-      boxSizing: "border-box",
-      fontSize: 12.5,
-      lineHeight: 1.5,
-      minWidth: 0,
-    }
-
     const S = {
       page: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 16, width: "100%", minWidth: 0, flex: "0 0 auto", padding: "0 0 16px", color: C.text, fontSize: 13, lineHeight: 1.55 },
       card: { boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 0, width: "100%", minWidth: 0, flex: "0 0 auto", padding: 16, border: "1px solid " + C.border, borderRadius: 10, background: C.panel },
       headerRule: { height: 1, background: C.border, margin: "12px 0", flex: "0 0 auto" },
       headerBlock: { display: "flex", flexDirection: "column", gap: 0, width: "100%", minWidth: 0, flex: "0 0 auto" },
-      title: { margin: 0, fontSize: 16, fontWeight: 600, lineHeight: 1.4 },
       cardTitle: { margin: 0, fontSize: 15, fontWeight: 600, lineHeight: 1.4 },
-      heading: { margin: 0, fontSize: 13, fontWeight: 600, lineHeight: 1.5 },
-      desc: { margin: "4px 0 0", fontSize: 12, lineHeight: 1.55, color: C.sub },
       titleRow: { display: "flex", flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0, flex: "0 0 auto" },
       error: { margin: 0, padding: "8px 10px", border: "1px solid " + C.danger, borderRadius: 6, color: C.danger, background: "rgba(192,57,43,0.08)", fontSize: 12, lineHeight: 1.55, whiteSpace: "pre-wrap" },
-      muted: { margin: 0, fontSize: 12, color: C.faint },
-      summary: { display: "flex", alignItems: "center", gap: 8, flexWrap: "nowrap", minWidth: 0, flex: "0 0 auto", fontSize: 13, lineHeight: 1.5 },
-      dotOn: { width: 8, height: 8, borderRadius: 999, background: C.success, flex: "0 0 auto" },
-      dotOff: { width: 8, height: 8, borderRadius: 999, background: C.faint, flex: "0 0 auto" },
       tagOn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.border, background: C.layer1, color: C.text, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagOff: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.border, background: "transparent", color: C.faint, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagWarn: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.danger, background: "rgba(192,57,43,0.08)", color: C.danger, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
       tagInfo: { display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 20, padding: "0 8px", borderRadius: 999, border: "1px solid " + C.accent, background: C.accentSoft, color: C.accent, fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" },
-      groupList: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 16, width: "100%", minWidth: 0, flex: "0 0 auto", alignItems: "start" },
-      statGroup: { display: "flex", flexDirection: "column", gap: 4, width: "100%", minWidth: 0 },
-      statList: { display: "flex", flexDirection: "column", width: "100%", minWidth: 0 },
-      statRow: STAT_ROW,
-      statRowDivider: Object.assign({}, STAT_ROW, { borderTop: "1px solid " + C.border }),
-      statLabel: { flex: "0 0 auto", color: C.sub, whiteSpace: "nowrap" },
-      statValue: { flex: "1 1 auto", minWidth: 0, color: C.text, fontVariantNumeric: "tabular-nums", textAlign: "right", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
       pluginSection: { boxSizing: "border-box", display: "flex", flexDirection: "column", width: "100%", minWidth: 0 },
       cardDesc: { margin: "4px 0 0", fontSize: 12, lineHeight: 1.55, color: C.sub },
-      note: { margin: 0, fontSize: 12, lineHeight: 1.55, color: C.faint },
       noteSpaced: { margin: "8px 0 0", fontSize: 12, lineHeight: 1.55, color: C.faint },
       cardBody: { display: "flex", flexDirection: "column", width: "100%", minWidth: 0, flex: "0 0 auto" },
-      tip: { display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 10, boxSizing: "border-box", margin: "12px 0 0", padding: "10px 12px", border: "1px solid " + C.accent, borderLeft: "3px solid " + C.accent, borderRadius: 6, background: C.accentSoft, color: C.text, fontSize: 12.5, lineHeight: 1.6 },
-      tipIcon: { flex: "0 0 auto", lineHeight: "20px" },
-      controlRow: { display: "flex", flexDirection: "row", alignItems: "center", gap: 12, boxSizing: "border-box", minHeight: 32, padding: "4px 0", width: "100%", minWidth: 0, flexWrap: "wrap" },
       controlRowDivider: { display: "flex", flexDirection: "row", alignItems: "center", gap: 12, boxSizing: "border-box", minHeight: 32, padding: "4px 0", width: "100%", minWidth: 0, flexWrap: "wrap", borderTop: "1px solid " + C.border },
       controlLabel: { flex: "0 0 auto", minWidth: 132, color: C.sub, fontSize: 12.5, whiteSpace: "nowrap" },
-      controlValue: { flex: "1 1 auto", minWidth: 0, color: C.text, fontSize: 12.5 },
       seg: { display: "inline-flex", alignItems: "stretch", flexWrap: "wrap", gap: 2, padding: 2, border: "1px solid " + C.border, borderRadius: 8, background: C.layer1, maxWidth: "100%", flex: "1 1 auto", minWidth: 0, boxSizing: "border-box" },
       segRow: { display: "flex", flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap", width: "100%", minWidth: 0 },
       segItem: { position: "relative", display: "inline-flex", alignItems: "center", gap: 6, boxSizing: "border-box", minHeight: 26, padding: "3px 12px", borderRadius: 6, border: "1px solid transparent", background: "transparent", color: C.sub, fontSize: 12.5, lineHeight: 1.5, cursor: "pointer", whiteSpace: "nowrap" },
@@ -297,7 +235,6 @@ window.__ModuleLoader__.load({
       teamHintText: { flex: "1 1 auto", minWidth: 0 },
       teamHintClose: { flex: "0 0 auto", width: 20, height: 20, padding: 0, border: "none", borderRadius: 4, background: "transparent", color: C.sub, fontFamily: "inherit", fontSize: 15, lineHeight: "20px", cursor: "pointer" },
       secondary: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", height: 24, padding: "0 10px", flex: "0 0 auto", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, fontFamily: "inherit", fontSize: 12, lineHeight: "20px", cursor: "pointer", whiteSpace: "nowrap" },
-      secondaryBusy: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", height: 24, padding: "0 10px", flex: "0 0 auto", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.faint, fontFamily: "inherit", fontSize: 12, lineHeight: "20px", cursor: "default", opacity: 0.65, whiteSpace: "nowrap" },
     }
     S.cardAlert = Object.assign({}, S.error, { margin: "8px 0 0" })
 
@@ -335,29 +272,6 @@ window.__ModuleLoader__.load({
     function Tag({ tone, title, children }) {
       const style = tone === "on" ? S.tagOn : tone === "warn" ? S.tagWarn : tone === "info" ? S.tagInfo : S.tagOff
       return h("span", { style: style, title: typeof title === "string" ? title : undefined }, children)
-    }
-
-    function ModeTag({ mode, t }) {
-      if (typeof mode !== "string" || mode.length === 0) return h(Tag, { tone: "off" }, "—")
-      if (!MODES.includes(mode)) return h(Tag, { tone: "info" }, mode)
-      return h(Tag, { tone: mode === "enforce" ? "warn" : mode === "audit" ? "info" : "off" }, t("mode." + mode))
-    }
-
-    function Stat({ label, children, divider }) {
-      const full = typeof children === "string" || typeof children === "number" ? String(children) : undefined
-      return h("div", { style: divider ? S.statRowDivider : S.statRow },
-        h("span", { style: S.statLabel, title: typeof label === "string" ? label : undefined }, label),
-        h("span", { style: S.statValue, title: full }, children))
-    }
-
-    function StatGroup({ title, children }) {
-      const rows = (Array.isArray(children) ? children : [children])
-        .filter((row) => row !== null && row !== undefined && row !== false)
-      return h("div", { style: S.statGroup },
-        h("h3", { style: S.heading }, title),
-        h("div", { style: S.statList }, rows.map((row, index) => (
-          index === 0 ? row : h(Stat, { label: row.props.label, divider: true }, row.props.children)
-        ))))
     }
 
     const modeTone = (mode) => (mode === "enforce" ? "warn" : mode === "audit" ? "info" : "off")
@@ -894,17 +808,15 @@ window.__ModuleLoader__.load({
     }
 
     /* One scoped sheet for what inline styles cannot express: hover and
-       focus-visible states, plus the status grid's two breakpoints. Every
-       selector is prefixed with [data-dsh-leader-settings]; no :root and no
-       global element selectors. Selected states are React-driven inline. */
+       focus-visible states. Every selector is prefixed with
+       [data-dsh-leader-settings]; no :root and no global element selectors.
+       Selected states are React-driven inline. */
     const STYLE_ID = "dsh-leader-styles"
     const STYLE_CSS = [
       '[data-dsh-leader-settings] [data-dsh-leader-ctl]:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--dsw-alias-bg-layer-3, rgba(127,127,127,0.16)); }',
       '[data-dsh-leader-settings] [data-dsh-leader-ctl]:focus-visible { outline: 2px solid ' + C.accent + '; outline-offset: 1px; }',
       '[data-dsh-leader-settings] [data-dsh-leader-seg] label:focus-within { outline: 2px solid ' + C.accent + '; outline-offset: 1px; }',
       '[data-dsh-leader-settings] [data-dsh-leader-archive="switch"]:focus-within [data-dsh-leader-switch-track="track"] { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }',
-      '@media (max-width: 759.98px) { [data-dsh-leader-settings] [data-dsh-leader-groups="grid"] { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }',
-      '@media (max-width: 419.98px) { [data-dsh-leader-settings] [data-dsh-leader-groups="grid"] { grid-template-columns: minmax(0, 1fr) !important; } }',
     ].join("\n")
 
     function ensureStyles(doc) {

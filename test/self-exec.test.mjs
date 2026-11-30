@@ -318,7 +318,7 @@ test('enforce：第 2 个不同路径的变更被拒，同路径重写仍放行'
   assert.match(denied.reason, /\[ROUTE\]/)
   assert.match(denied.reason, /\/leader off/)
   assert.match(denied.reason, /PATCH \/dsh-leader\/api\/config/)
-  assert.match(denied.reason, /设置页控件随下个版本提供/)
+  assert.doesNotMatch(denied.reason, /设置页控件随下个版本提供/)
   assert.match(denied.reason, /selfExecCheck/)
   assert.match(denied.reason, /\/leader reset/)
   assert.equal(h.runtime.stats().deniedCount, 1)

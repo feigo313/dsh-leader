@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sync the release-safe tree from this repo to G:/dsh-leader-public and push.
+# Sync the release-safe tree from this repo to G:/dsh-leader-public and commit locally (no push).
 # Usage: scripts/sync-public.sh [commit message]
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"

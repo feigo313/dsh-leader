@@ -44,7 +44,7 @@ function fakeRegistry(calls) {
 function makeRuntime(t, clock, config = {}) {
   const runtime = createLeaderRuntime({
     now: clock.now,
-    config: { archiveOnComplete: false, reuseWindowMinutes: 15, ...config },
+    config: { enabled: true, archiveOnComplete: false, reuseWindowMinutes: 15, ...config },
   })
   t.after(() => runtime.dispose())
   return runtime
@@ -109,7 +109,7 @@ test('启动扫描：台账里超窗的归档、窗口内不动、缺 id 记 deg
   }))
 
   const calls = []
-  const runtime = makeRuntime(t, clock)
+  const runtime = makeRuntime(t, clock, { archiveOnComplete: true })
   runtime.setWorkspaceRegistry(fakeRegistry(calls))
   const result = await runtime.waitForStartupScan()
 
@@ -214,7 +214,7 @@ test('F2 启动扫描与已归档集合不重复：再 close / 再扫都不打�
   }))
 
   const calls = []
-  const runtime = makeRuntime(t, clock)
+  const runtime = makeRuntime(t, clock, { archiveOnComplete: true })
   runtime.setWorkspaceRegistry(fakeRegistry(calls))
   const scan = await runtime.waitForStartupScan()
   assert.equal(scan.archived, 2)
@@ -284,7 +284,7 @@ test('F2 stale timer from old run cannot archive or delete a reused child sessio
 
   const runtime = createLeaderRuntime({
     now: clock.now,
-    config: { archiveOnComplete: true, reuseWindowMinutes: 15 },
+    config: { enabled: true, archiveOnComplete: true, reuseWindowMinutes: 15 },
   })
   try {
     runtime.setWorkspaceRegistry(fakeRegistry(calls))
@@ -333,7 +333,7 @@ test('F2 in-flight auto archive must not stop or prune a reused active run', asy
   const archiveFinished = new Promise((resolve) => { markFinished = resolve })
   const runtime = createLeaderRuntime({
     now: clock.now,
-    config: { archiveOnComplete: true, reuseWindowMinutes: 15 },
+    config: { enabled: true, archiveOnComplete: true, reuseWindowMinutes: 15 },
     // 根会话身份：stats().activeCount 才按 parent 记账（无 ctx 时恒为 0）。
     ctx: { agent: { id: 'root-flight' } },
   })
@@ -414,7 +414,7 @@ test('E6 delayed auto archive success must not prune a new run started in flight
   const archiveFinished = new Promise((resolve) => { markFinished = resolve })
   const runtime = createLeaderRuntime({
     now: clock.now,
-    config: { archiveOnComplete: true, reuseWindowMinutes: 0 },
+    config: { enabled: true, archiveOnComplete: true, reuseWindowMinutes: 0 },
     // 根会话身份：stats().activeCount 按 parent 记账。
     ctx: { agent: { id: 'root-1' } },
   })
