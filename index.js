@@ -35,7 +35,7 @@ import { auditLogPath, createAuditLog } from './lib/audit.js'
 import { createRuntimeConfig } from './lib/runtime-config.js'
 import { createHttpApi } from './lib/http-api.js'
 import { createSessionStore, dshHome } from './lib/session-state.js'
-import { parseDispatchHeader } from './lib/route.js'
+import { PARSE_REASON, parseDispatchHeader } from './lib/route.js'
 import { DISPATCH_TOOLS, SELF_EXEC_EVENT, createSelfExecTracker } from './lib/self-exec.js'
 import {
   appendTeamNotice,
@@ -303,10 +303,17 @@ function conflictReason(conflict) {
     + (conflict?.registeredScope ?? '?') + '」相交'
 }
 
-function denyReason(errors) {
+function denyReason(errors, reason) {
   const detail = Array.isArray(errors) && errors.length > 0
     ? errors.slice(0, 3).join('；')
     : '未提供可解析的 [ROUTE] 头'
+  // 超长有自己的原因码：直接用错误明细开头，不能套「缺头」外壳把真实原因说错。
+  if (reason === PARSE_REASON.PROMPT_TOO_LONG) {
+    return 'leader 驳回：' + detail
+      + '。这不是缺少 [ROUTE] 声明头，补头重试不会通过；请把这次派活拆成多条，'
+      + '每条各自带完整的 [ROUTE] 头后重试。'
+      + '本插件只做调用级软拒：不改写参数、不摘工具，也不冒充物理限制。'
+  }
   return 'leader 驳回：派活 prompt 缺少合法的 [ROUTE] 声明头（合同 ' + ROUTE_CONTRACT_REF
     + '）。' + detail
     + '。请以「[ROUTE] 形态=…｜理由=…｜写入范围=…｜验收=…」开头；多切片再逐条写 [SLICE-n]。'
@@ -1452,6 +1459,33 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
+  /**
+   * m1：会话销毁时收回计数。该会话派出去且仍未结束的 run、以及该会话自身作为子代理
+   * 且仍未结束的 run 都算悬挂——逐条减 activeCount 与 parent 分账，并标记结束，
+   * 之后迟到的 subagent/end 只会被判为重复，不会二次扣减。
+   */
+  function releaseRunsForSession(sessionId) {
+    const endedAt = clock()
+    for (const run of [...state.runs.values()]) {
+      if (run.endedAt != null) continue
+      const ownsRun = run.parentSessionId === sessionId
+      const isRun = run.id === sessionId
+      if (!ownsRun && !isRun) continue
+      state.activeCount = Math.max(0, state.activeCount - 1)
+      changeParentActiveCount(run.parentSessionId, -1)
+      run.endedAt = endedAt
+      run.stopReason = ownsRun ? 'session-disposed' : 'parent-disposed'
+      run.durationMs = Math.max(0, endedAt - run.startedAt)
+      releaseScopeClaim(run)
+      rememberCompletedRun(run)
+      try {
+        selfExec.endDispatch({ id: run.dispatchKey ?? run.runId, runId: run.runId })
+      } catch (error) {
+        degrade('self-exec-subagent-end', error)
+      }
+    }
+  }
+
   /** 会话关闭时机（PLAN §4.6）：归档该会话已跟踪的直接子代理，不归档会话自身（避免误隐藏主会话）。 */
   function onSessionDisposed(session) {
     try {
@@ -1464,6 +1498,9 @@ export function createLeaderRuntime(options = {}) {
       } catch (error) {
         degrade('session-scope-clear', error, { session: sessionId })
       }
+      // m1：销毁即清账——该会话尚未等到 subagent/end 的 run 逐条收回，
+      // 否则 activeCount / activeCountsByParent 永久悬挂（实机 start 658 vs end 639）。
+      releaseRunsForSession(sessionId)
       // 自动路径总闸（审计 F4）：OFF 时不写审计、不归档被关闭会话的子代理。
       if (!autoPathEnabled(sessionId)) return
       record({ event: 'session-disposed', session: sessionId })
@@ -1480,9 +1517,11 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
-  /** team/member 事件是团队退役时 name → session id 的映射来源（仅在 teamArchiveOnRetire 时注册）。 */
+  /** team/member 事件是团队退役时 name → session id 的映射来源；开关在回调内按实时配置判定。 */
   function onSessionEvent(session, event) {
     try {
+      // m3：apply 期永远注册；开关关着时零副作用（运行期改配置后下一次事件即生效）。
+      if (!cfg().teamArchiveOnRetire) return
       if (!isPlainObject(event) || event.type !== 'team/member') return
       const data = isPlainObject(event.data) ? event.data : {}
       const member = isPlainObject(data.member) ? data.member : {}
@@ -1937,7 +1976,7 @@ export function createLeaderRuntime(options = {}) {
           })
           if (gate === 'enforce') {
             noteDeny('route-gate')
-            return { kind: 'deny', reason: denyReason(parsed.errors) }
+            return { kind: 'deny', reason: denyReason(parsed.errors, parsed.reason) }
           }
         }
         // v2.1：派活被放行只记审计计数；豁免等宿主的 subagent/start（空转派活不再解除判定）。
@@ -2800,6 +2839,8 @@ export function apply(ctx, config = {}) {
   })
 
   safely('http-api', () => {
+    // m3：webServer 未就绪的 degraded 只记一次（宿主可能在就绪前反复触发同一个 inject 回调）。
+    let warned = false
     const api = createHttpApi({
       runtime,
       protocol: {
@@ -2813,7 +2854,11 @@ export function apply(ctx, config = {}) {
       const webServer = host && (host.webServer
         || (typeof host.get === 'function' ? host.get('webServer') : undefined))
       if (!webServer || typeof webServer.register !== 'function') {
-        runtime.degrade('http-api', new Error('webServer 服务不可用，宿主 HTTP API 已跳过'))
+        // m3：宿主可能在 webServer 就绪前反复触发同一个回调；只记一次，避免刷满 degraded。
+        if (!warned) {
+          warned = true
+          runtime.degrade('http-api', new Error('webServer 服务不可用，宿主 HTTP API 已跳过'))
+        }
         return
       }
       const register = () => webServer.register(api.route)
@@ -2885,8 +2930,7 @@ export function apply(ctx, config = {}) {
   })
 
   safely('post-execute', () => {
-    // teamArchiveOnRetire=false 时完全不注册：调用链零副作用（复审 medium）。
-    if (!runtime.config.teamArchiveOnRetire) return
+    // m3：永远注册，开关由 postExecute 内部按实时 cfg 判定——apply 期短路会让运行期改配置静默无效。
     if (!ctx || typeof ctx.on !== 'function' || typeof ctx.effect !== 'function') return
     ctx.effect(
       () => ctx.on('tools/post-execute', (exec, result, next) => runtime.postExecute(exec, result, next)),
@@ -2895,8 +2939,7 @@ export function apply(ctx, config = {}) {
   })
 
   safely('team-member-events', () => {
-    // 只有开启 teamArchiveOnRetire 才需要 name→session 映射；默认零开销。
-    if (!runtime.config.teamArchiveOnRetire) return
+    // m3：永远注册；onSessionEvent 内部按实时 cfg().teamArchiveOnRetire 判定，默认零副作用。
     if (!ctx || typeof ctx.on !== 'function' || typeof ctx.effect !== 'function') return
     ctx.effect(
       () => ctx.on('session/event', (session, event) => runtime.onSessionEvent(session, event)),

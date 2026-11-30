@@ -126,17 +126,17 @@ Note on precedence: `/leader on|off` without a session id writes a **runtime glo
 
 ## Commands
 
-    /leader [status|show|on|off|close <agent>|reset]
+    /leader [status|show|on|off|close <agent>|close --idle|reset [--scopes]]
 
 - `status`: a readable summary, then one machine-readable JSON line:
 
-        {"enabled":false,"source":"default","lines":78,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+        {"enabled":false,"source":"default","lines":0,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
-  `source` is `override` (session override or runtime global override) or `default` (the configured value).
+  `source` is `override` (session override or runtime global override) or `default` (the configured value). With the plugin off, no contract text is injected, so `lines` is `0`.
 - `show`: print the contract text currently in effect.
 - `on` / `off`: per-session first; falls back to the runtime global switch.
 - `close <agent>`: accepts a subagent session id or a `runId` and calls `workspaceRegistry.archiveSession` with `stopActivity:true`. Archiving is UI management; it frees no disk and can be undone with `unarchive`.
-- `reset`: clear this session's overrides and slice registry; with no session id, fall back to the configured defaults.
+- `reset`: clear this session's overrides and slice registry; with no session id, fall back to the configured defaults. `reset --scopes` clears only slice registrations (switches and session state stay untouched).
 
 The command registers optionally through `ctx.inject(['commands'])`; when the service is missing it is not registered and no error is raised. Return values follow the host `CommandResult` (`{kind:'success'|'error', text}`); `{kind:'text'}` is not the dsh-commands contract and raises `TypeError` at the host boundary.
 

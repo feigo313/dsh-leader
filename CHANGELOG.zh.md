@@ -9,11 +9,17 @@ dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准
 ### 变更
 
 - **合同出厂默认关闭。** `lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 默认 `false`。在会话内开启之前，新装不注入合同、不跑派活门禁与自我执行门禁，自动路径同样静默：不记生命周期、不写 subagent/session 审计、不自动归档、不跑启动清扫、不归档被关闭会话的子代理。开启是会话级动作（输入栏机器人按钮，或 `/leader on`）；显式命令（`/leader close`、`/leader close --idle`、`/leader reset`）不受此限。README（中英双语）、市场条目与本更新日志均已按此默认值更新。
+- **本地 HTTP 写接口更严格。** `/dsh-leader/api/*` 下的 `POST` / `PATCH` / `PUT` / `DELETE` 现在要求 `content-type: application/json`（其他类型返回 415，同时会强制浏览器预检）。携带 `Sec-Fetch-Site` 且既非 `same-origin` 也非 `none` 的浏览器写请求返回 403；没有该头时 `Origin` 必须与 `Host` 匹配。两个头都不带的请求（curl、本地脚本）照常放行，`GET` 保持开放；无 body 的 `DELETE` 同样需要 JSON content type。
 
 ### 新增
 
+- **派活正文有独立的长度上限。** 单条派活 `prompt` 上限 20000 字符（`MAX_PROMPT_CHARS`）；超长会在解析 `[ROUTE]` 头之前被拒，原因码 `prompt-too-long`，错误写明实际字符数，拒绝文案也不再声称缺 `[ROUTE]` 头。请把工作拆成多条派活——改头不会让它通过。
 - 从输入栏机器人按钮开启会话时，若官方「启用智能体团队协作」开关为关，按钮上方显示可关闭提示：请打开官方开关以获取完整权限。
 - `GET` 与 `POST /dsh-leader/api/session` 现在同时返回只读 `teamMode`（`true` / `false`；宿主服务或根 agent 读不到时为 `null`），供客户端决定是否显示上述提示。插件只调 `isEnabled`，不调 `setEnabled`。
+
+### 修复
+
+- **切片登记不再比 run 活得更久。** run 的 owner 登记在 `subagent/end`（含异常结束与被中断）时释放，会话销毁会清掉该会话的登记，孤儿登记由 TTL 回收，崩溃或从未结束的派活不再永久占住 scope。`/leader reset --scopes` 只清切片登记，不动开关与会话状态。
 
 ### 删除
 

@@ -253,6 +253,28 @@ test('pre-execute enforce：缺头 deny 且不调用 next；合法头放行', as
   assert.equal(h.runtime.stats().deniedCount, 1)
 })
 
+test('prompt-too-long 的 deny 文案走超长原因，不冒充缺 [ROUTE] 头', async (t) => {
+  const h = mount(t, { config: { routeGate: 'enforce' } })
+  const gate = h.handlers.get('tools/pre-execute')
+  const tooLong = '[ROUTE] 形态=subagent｜理由=x｜写入范围=src/｜验收=y\n' + 'x'.repeat(20001)
+  const denied = await gate(
+    { name: 'subagent', arguments: { prompt: tooLong }, agent: { id: 'root-1' } },
+    allowNext,
+  )
+  assert.equal(denied.kind, 'deny')
+  assert.match(denied.reason, /派活正文超长/)
+  assert.match(denied.reason, /20000/)
+  assert.doesNotMatch(denied.reason, /缺少合法的 \[ROUTE\] 声明头/)
+
+  const missing = await gate(
+    { name: 'subagent', arguments: { prompt: '没有头的任务' }, agent: { id: 'root-1' } },
+    allowNext,
+  )
+  assert.equal(missing.kind, 'deny')
+  assert.match(missing.reason, /缺少合法的 \[ROUTE\] 声明头/)
+  assert.notEqual(denied.reason, missing.reason)
+})
+
 test('enforce 切片冲突：后到 deny，公共文件单 owner', async (t) => {
   const h = mount(t, { config: { routeGate: 'enforce' } })
   const gate = h.handlers.get('tools/pre-execute')
@@ -593,6 +615,35 @@ test('F3 会话关闭时归档已跟踪子代理', async (t) => {
   )
 })
 
+test('m1 会话销毁回收未结束 run 的计数；迟到 end 不二次扣减', async (t) => {
+  const h = mount(t)
+  h.handlers.get('subagent/start')({ runId: 'r-hang-1', id: 'child-hang-1', parentSessionId: 'root-1' })
+  h.handlers.get('subagent/start')({ runId: 'r-hang-2', id: 'child-hang-2', parentSessionId: 'root-1' })
+  assert.equal(h.runtime.stats().activeCount, 2)
+  assert.equal(h.runtime.stats().totalActiveCount, 2)
+
+  h.handlers.get('session/disposed')({ id: 'root-1' })
+  assert.equal(h.runtime.stats().activeCount, 0)
+  assert.equal(h.runtime.stats().totalActiveCount, 0)
+
+  h.handlers.get('subagent/end')({
+    runId: 'r-hang-1',
+    id: 'child-hang-1',
+    parentSessionId: 'root-1',
+    stopReason: 'completed',
+  })
+  assert.equal(h.runtime.stats().activeCount, 0)
+  assert.equal(h.runtime.stats().totalActiveCount, 0)
+})
+
+test('m1 子会话销毁也回收自己作为子代理的悬挂计数', async (t) => {
+  const h = mount(t)
+  h.handlers.get('subagent/start')({ runId: 'r-child', id: 'child-1', parentSessionId: 'root-1' })
+  assert.equal(h.runtime.stats().totalActiveCount, 1)
+  h.handlers.get('session/disposed')({ id: 'child-1' })
+  assert.equal(h.runtime.stats().totalActiveCount, 0)
+})
+
 test('F3 团队退役：team/member 映射后归档；解析不到记 degraded', async (t) => {
   const h = mount(t, { config: { teamArchiveOnRetire: true } })
   const memberEvent = h.handlers.get('session/event')
@@ -630,9 +681,34 @@ test('F3 团队退役：team/member 映射后归档；解析不到记 degraded',
   )
 })
 
-test('postExecute 不吞下游异常；teamArchiveOnRetire=false 不注册', async (t) => {
-  const off = mount(t)
-  assert.equal(off.handlers.has('tools/post-execute'), false)
+test('postExecute 不吞下游异常；teamArchiveOnRetire 运行期打开即生效（apply 期不短路）', async (t) => {
+  const off = mount(t, { config: { teamArchiveOnRetire: false } })
+  // m3：apply 期永远注册，开关判定留给回调内实时 cfg（否则运行期改配置静默无效）。
+  assert.equal(typeof off.handlers.get('tools/post-execute'), 'function')
+  assert.equal(typeof off.handlers.get('session/event'), 'function')
+  const offPost = off.handlers.get('tools/post-execute')
+  const offDecision = await offPost(
+    { name: 'agent_teams_remove_member', arguments: { name: 'worker-a' } },
+    { isError: false },
+    async () => ({ kind: 'accept' }),
+  )
+  assert.deepEqual(offDecision, { kind: 'accept' })
+  assert.equal(off.archived.length, 0)
+  assert.equal(off.runtime.readAudit().some((row) => row.event === 'team-retire'), false)
+
+  assert.equal(off.runtime.patchConfig({ teamArchiveOnRetire: true }).ok, true)
+  off.handlers.get('session/event')({ id: 'lead-1' }, {
+    type: 'team/member',
+    data: { member: { name: 'worker-a', id: 'child-team' } },
+  })
+  const onDecision = await offPost(
+    { name: 'agent_teams_remove_member', arguments: { name: 'worker-a' } },
+    { isError: false },
+    async () => ({ kind: 'accept' }),
+  )
+  assert.deepEqual(onDecision, { kind: 'accept' })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.deepEqual(off.archived, ['child-team'])
 
   const on = mount(t, { config: { teamArchiveOnRetire: true } })
   const post = on.handlers.get('tools/post-execute')

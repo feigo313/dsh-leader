@@ -9,11 +9,17 @@ Public change log for dsh-leader. Version numbers follow <code>package.json</cod
 ### Changed
 
 - **The contract now ships off.** `enabled` defaults to `false` in `lib/config.js` and `cordis.patch.yml`. Until a session is turned on, a fresh install injects no contract, runs no dispatch or self-execution gate, and keeps every automatic path silent: no lifecycle accounting, no subagent/session audit events, no automatic archiving, no startup idle sweep and no session-close archive. Turning on is a per-session action (the robot button in the input bar, or `/leader on`); explicit commands (`/leader close`, `/leader close --idle`, `/leader reset`) still work. The README (both languages), the market entry and this changelog state that default.
+- **Local HTTP write endpoints are stricter.** `POST` / `PATCH` / `PUT` / `DELETE` under `/dsh-leader/api/*` now require `content-type: application/json` (anything else gets 415, which also forces a browser preflight). A browser write is rejected with 403 when `Sec-Fetch-Site` is present and is neither `same-origin` nor `none`; without that header an `Origin` must match `Host`. Requests with neither header — curl and local scripts — still pass, and `GET` stays open. A bodyless `DELETE` also needs the JSON content type.
 
 ### Added
 
+- **A dedicated limit for dispatch bodies.** A dispatch `prompt` is capped at 20,000 characters (`MAX_PROMPT_CHARS`); a longer one is rejected before the `[ROUTE]` header is parsed, with reason `prompt-too-long`, an error that states the actual length, and a deny text that no longer claims the header is missing. Split the work into several dispatches — editing the header will not get it through.
 - Turning a session on from the input-bar robot button while the official "Enable agent teamwork" switch is off now shows a dismissible hint above the button: turn the official switch on for full permissions.
 - `GET` and `POST /dsh-leader/api/session` now also return a read-only `teamMode` (`true` / `false`, or `null` when the host service or root agent is unreadable), so the client can decide whether to show that hint. The plugin calls `isEnabled` only and never calls `setEnabled`.
+
+### Fixed
+
+- **Slice registrations no longer outlive their runs.** A run's owner registration is released at `subagent/end` (including abnormal and interrupted ends), session close clears that session's registrations, and stale entries expire by TTL, so a crashed or never-ended dispatch cannot hold a scope forever. `/leader reset --scopes` clears slice registrations only, leaving switches and session state untouched.
 
 ### Removed
 

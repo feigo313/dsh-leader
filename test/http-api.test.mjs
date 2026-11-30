@@ -975,6 +975,32 @@ test('webServer 缺失：跳过路由并记 degraded（不抛）', (t) => {
   assert.match(degraded[0].message, /webServer/)
 })
 
+test('webServer 反复未就绪：同一回调多次触发只记一次 degraded', (t) => {
+  tempHome(t)
+  let mountHttp = null
+  const ctx = {
+    effect: (fn) => {
+      const disposer = fn()
+      return typeof disposer === 'function' ? disposer : () => {}
+    },
+    systemPrompt: { section: () => () => {} },
+    on: () => () => {},
+    inject: (deps, callback) => {
+      if (deps.includes('webServer')) mountHttp = callback
+      return () => {}
+    },
+  }
+  const runtime = apply(ctx, { enabled: true })
+  t.after(() => runtime.dispose())
+  assert.equal(typeof mountHttp, 'function')
+  mountHttp(ctx)
+  mountHttp(ctx)
+  mountHttp(ctx)
+  const degraded = runtime.readAudit()
+    .filter((row) => row.event === 'degraded' && row.where === 'http-api')
+  assert.equal(degraded.length, 1)
+})
+
 test('GET /state：lines/enabled 与 statusOf 精确等值（OFF=0；会话级覆盖优先）', async (t) => {
   const h = harness(t)
   const route = prefixRoute(h.routes)

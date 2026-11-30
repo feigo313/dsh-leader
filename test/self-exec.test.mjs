@@ -112,6 +112,11 @@ test('classifyMutation：写工具 / file_path / shell 写盘 / 只读豁免', (
   assert.equal(probe.mutating, true)
   assert.equal(probe.paths.length, 0)
 
+  // README 口径：通用参数探针认 file_path / filePath / path / write
+  const pathProbe = classifyMutation('custom_tool', { path: 'src/custom.js' })
+  assert.equal(pathProbe.mutating, true)
+  assert.deepEqual(pathProbe.paths, ['src/custom.js'])
+
   // 路径等价归一：反斜杠、./ 前缀收敛；Windows 路径折叠大小写（v2.1）
   const win = classifyMutation('write', { file_path: 'C:\\repo\\src\\A.JS' })
   assert.deepEqual(win.paths, ['c:/repo/src/a.js'])

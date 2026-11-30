@@ -121,17 +121,17 @@
 
 ## 命令
 
-    /leader [status|show|on|off|close <agent>|reset]
+    /leader [status|show|on|off|close <agent>|close --idle|reset [--scopes]]
 
 - `status`：人读摘要 + 末行机器可读 JSON：
 
-        {"enabled":false,"source":"default","lines":78,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+        {"enabled":false,"source":"default","lines":0,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
-  `source` 为 `override`（会话级覆盖或运行期全局覆盖）或 `default`（配置值）。
+  `source` 为 `override`（会话级覆盖或运行期全局覆盖）或 `default`（配置值）。插件关闭时不注入合同文本，故 `lines` 为 `0`。
 - `show`：打印当前生效的合同文本。
 - `on` / `off`：会话级优先，退化时写运行期全局开关。
 - `close <agent>`：接受子代理 session id 或 `runId`，调 `workspaceRegistry.archiveSession`（`stopActivity:true`）。归档是界面管理，不回收磁盘，可 `unarchive` 恢复。
-- `reset`：清本会话覆盖与切片登记；无 session id 时回到配置默认。
+- `reset`：清本会话覆盖与切片登记；无 session id 时回到配置默认。`reset --scopes` 只清切片登记（开关与会话状态保持不动）。
 
 命令通过 `ctx.inject(['commands'])` 可选注册；服务缺失时不注册、不报错。返回值遵循宿主 `CommandResult`（`{kind:'success'|'error', text}`）；`{kind:'text'}` 不是 dsh-commands 的契约，未知 kind 会在宿主边界抛 `TypeError`。
 
