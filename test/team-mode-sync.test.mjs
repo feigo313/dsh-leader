@@ -74,10 +74,16 @@ const rootContext = () => ({
   scope: { session: { id: 'root-1' } },
 })
 
-test('inject 显式声明 agentTeams/agents 可选依赖（ctx.get 不再因未 inject 取空）', () => {
-  assert.ok(inject.includes('agentTeams?'), 'agentTeams 必须声明，可选后缀保证宿主没装也加载')
-  assert.ok(inject.includes('agents?'), 'agents 必须声明，可选后缀保证宿主没装也加载')
-  assert.ok(inject.includes('systemPrompt'))
+test('inject 只声明必需项，可选服务不得写入 inject', () => {
+  assert.ok(Array.isArray(inject), 'inject 必须是数组（cordis 4.x 的 Inject 联合类型）')
+  assert.ok(inject.includes('systemPrompt'), 'systemPrompt 是插件运行的必需服务')
+  assert.deepEqual(
+    inject.filter((name) => typeof name === 'string' && name.includes('?')),
+    [],
+    'cordis 不支持 service? 可选后缀：带 ? 的名字会被当作字面服务名，插件将永远等待依赖',
+  )
+  assert.ok(!inject.includes('agentTeams'), 'agentTeams 是可选依赖，走 ctx.inject 回调，不得写进 inject')
+  assert.ok(!inject.includes('agents'), 'agents 是可选依赖，走 ctx.inject 回调，不得写进 inject')
 })
 
 test('team/mode false + 插件 ON → 延后调用 setEnabled(根 agent, true) 并记成功审计', async (t) => {

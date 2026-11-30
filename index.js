@@ -46,9 +46,12 @@ import {
 import { createScopeRegistry, normalizeScope, overlaps, PUBLIC_FILES } from './lib/slices.js'
 
 export const name = 'dsh-leader'
-// 显式声明依赖（? = 可选：宿主没装对应服务时照样加载）。
-// 声明后 cordis 才会把 agentTeams / agents 注入上下文，ctx.get 不再因未 inject 取空或抛错。
-export const inject = ['systemPrompt', 'agentTeams?', 'agents?']
+// cordis 4.x 的 inject 只接受「必需服务名数组」或 name→config 映射，没有可选后缀语法。
+// 写成 'agentTeams?' 会被当成字面服务名，永远等不到，插件会卡在 pending（等待依赖）。
+// 因此这里只声明真正必需的 systemPrompt；agentTeams / agents 是可选依赖，
+// 由下方 ctx.inject(['agentTeams'], cb) / ctx.inject(['agents'], cb) 在服务就绪时缓存实例，
+// 并用 ctx.get(name, false) 兜底。
+export const inject = ['systemPrompt']
 export const SECTION_NAME = 'dsh-leader:protocol'
 
 /** /leader 命令名（宿主要求小写，不带斜杠）。 */
