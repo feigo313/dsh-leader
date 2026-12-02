@@ -82,3 +82,34 @@ test('runtime：从未派活的空闲会话永不提醒', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('0.5.2 复盘行：/leader status 输出最近派活摘要，且按会话过滤毒行', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-leader-review-'))
+  const prev = process.env.DSH_HOME
+  let now = 1_000_000
+  process.env.DSH_HOME = dir
+  try {
+    await mkdir(join(dir, 'dsh-leader'), { recursive: true })
+    const runtime = createLeaderRuntime({ ctx: {}, config: { enabled: true }, now: () => now })
+    const context = { agent: { id: 'root-1', session: { header: {} } } }
+
+    // 没有派活时：占位文案
+    const empty = await runtime.runCommand({ rawInput: 'status', agent: context.agent })
+    assert.match(empty.text, /最近派活：暂无已结束派活记录/)
+
+    // 一次正常结束 + 一次异常结束
+    runtime.onSubagentStart({ id: 'c1', parentSessionId: 'root-1', runId: 'r1' })
+    now += 60_000
+    runtime.onSubagentEnd({ runId: 'r1', id: 'c1', parentSessionId: 'root-1', stopReason: 'completed' })
+    runtime.onSubagentStart({ id: 'c2', parentSessionId: 'root-1', runId: 'r2' })
+    now += 30_000
+    runtime.onSubagentEnd({ runId: 'r2', id: 'c2', parentSessionId: 'root-1', stopReason: 'error' })
+
+    const result = await runtime.runCommand({ rawInput: 'status', agent: context.agent })
+    assert.match(result.text, /最近派活：最近 2 次已结束派活平均 0\.8 分钟、异常 1 次（未归档台账）/)
+  } finally {
+    if (prev === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prev
+    await rm(dir, { recursive: true, force: true })
+  }
+})

@@ -43,15 +43,18 @@ One line per slice: [SLICE-n] owner=…｜scope=path prefix｜output=…｜accep
 - Every slice must carry its own acceptance; a slice without acceptance is invalid.
 
 5. Acceptance
-- Acceptance is one ordinary worker subagent, not a host role. The host has no verifier kind or physical groups, so when a result needs checking, start one peer subagent whose prompt constrains it to read-only work and a pass/fail verdict plus evidence; it never edits the artifacts. Do not accept a worker's self-report as sign-off.
+- Acceptance is one ordinary worker subagent, not a host role. The host has no verifier kind or physical groups, so when a result needs checking, start one peer subagent whose prompt constrains it to a pass/fail verdict plus evidence. Read-only here means it never edits the deliverables or source files; running verification commands (tests, builds, linters) is allowed and expected, and their transient artifacts (coverage, caches, lock churn) need no write-scope declaration.
+- The verdict must be earned, not narrated: the acceptance subagent actually runs the acceptance command(s) and reports the triple verdict=pass|fail｜command=what it ran｜output=key output lines or numbers. "Looks fine" is not a verdict. The plugin only checks that declarations exist and do not conflict — it cannot verify this triple; the evidence is a contract convention, not a gate. Do not accept a worker's self-report as sign-off.
+- For non-runnable work (copy, design, prose), say so in the acceptance declaration and fall back to a read-through verdict with quoted lines from the artifacts.
 - Parallel subagent depth, concurrency and allowed models are configured in DSH's official Subagent page. When the host limit is reached, the host rejects the new start on its own; the plugin does not set a parallel cap or gate new dispatches, and dispatch slices have no groups or waves.
 
 6. Reuse and context discipline
 - Prefer send_message to an existing subagent over creating a new one; keep role names stable.
 - Subagents report conclusions plus evidence only (numbers / commands / file lists), not process; you integrate summaries and never copy raw large output back into the main context.
+- In every dispatch prompt, tell the worker: long or detailed output goes to a file in the workspace, and the report carries only the conclusion, the key numbers, and the file path — conclusions live in the conversation, evidence lives on disk. When you need to self-check, read the cited lines or paragraphs on demand (spot checks); never re-ingest the whole file.
 
 7. Verification separation
-The subagent that wrote the code does not sign it off; start one peer subagent with a read-only acceptance prompt, or check the diff, the test numbers, and the rollback path yourself.
+The subagent that wrote the code does not sign it off; start one peer subagent with an acceptance prompt that runs the verification commands and reports verdict + command + output (read-only toward the deliverables, as §5 defines), or check the diff, the test numbers, and the rollback path yourself.
 
 8. Lifecycle
 - One-off subagents end when done; /leader close <agent> retires one, and /leader close --idle (or bare /leader close) archives every tracked subagent idle longer than reuseWindowMinutes — archiving is reversible and deletes no data.

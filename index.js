@@ -803,19 +803,29 @@ export function createLeaderRuntime(options = {}) {
   }
 
   /**
-   * idle 提醒判定快照（0.5.1，替代已删除的 watchdog）：本会话活跃子代理数 +
-   * 最近一次子代理结束时刻。completedRuns 是全进程的，按 parent 会话过滤取最大值。
+   * 拆解复盘（0.5.2，审计 3-1 修正口径）：最近已结束派活的时长/异常摘要。
+   * 只算「本会话、真实结束、有时长」的行：persisted 毒行（跨进程重灌、无时长）与
+   * session-disposed / parent-disposed 收账行剔除，口径与 abnormalEnds 一致
+   * （只在真实 subagent/end 落账）；自动归档删行后的未归档台账如实标签。
+   * @returns {{ count: number, avgMs: number, abnormal: number } | null}
    */
-  function idleSnapshot(sessionId) {
+  function recentDispatchSummary(sessionId, limit = 10) {
     const key = sessionKeyOf(sessionId)
-    const activeCount = activeCountForParent(sessionId)
-    let lastEndAt = null
-    for (const run of state.completedRuns.values()) {
+    const rows = []
+    for (const run of state.runs.values()) {
+      if (run.endedAt == null || !Number.isFinite(run.endedAt)) continue
+      if (run.persisted === true) continue
+      if (run.stopReason === 'session-disposed' || run.stopReason === 'parent-disposed') continue
+      if (!Number.isFinite(run.durationMs)) continue
       if (sessionKeyOf(run.parentSessionId) !== key) continue
-      const endedAt = Number.isFinite(run.endedAt) ? run.endedAt : null
-      if (endedAt !== null && (lastEndAt === null || endedAt > lastEndAt)) lastEndAt = endedAt
+      rows.push(run)
     }
-    return { activeCount, lastEndAt }
+    rows.sort((a, b) => b.endedAt - a.endedAt)
+    const recent = rows.slice(0, limit)
+    if (recent.length === 0) return null
+    const totalMs = recent.reduce((sum, run) => sum + (run.durationMs ?? 0), 0)
+    const abnormal = recent.filter((run) => run.stopReason !== 'completed').length
+    return { count: recent.length, avgMs: Math.round(totalMs / recent.length), abnormal }
   }
 
   /**
@@ -945,6 +955,13 @@ export function createLeaderRuntime(options = {}) {
       '  Never idle：' + (idleNoticeState(idleSnapshot(sessionId), { now: clock() }).idle
         ? '提醒中（宽限窗内刚收工）' : '静默'),
       '  异常结束：' + state.abnormalEnds,
+      '  最近派活：' + (() => {
+        const summary = recentDispatchSummary(sessionId)
+        if (summary === null) return '暂无已结束派活记录'
+        const minutes = Math.round((summary.avgMs / 60_000) * 10) / 10
+        return '最近 ' + summary.count + ' 次已结束派活平均 ' + minutes + ' 分钟、异常 '
+          + summary.abnormal + ' 次（未归档台账）'
+      })(),
       JSON.stringify(json),
     ].join('\n')
   }

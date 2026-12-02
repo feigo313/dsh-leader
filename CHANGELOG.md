@@ -4,6 +4,22 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.5.2 (2026-12-02)
+
+### Changed
+
+- **Hard-evidence acceptance (contract §5/§7, both languages).** An acceptance verdict must be earned, not narrated: the acceptance subagent actually runs the acceptance command(s) and reports the triple `verdict=pass|fail｜command=what it ran｜output=key output lines or numbers`; "looks fine" is not a verdict. §5 now carries an explicit carve-out — read-only means never editing the deliverables or source files, while running verification commands (tests, builds, linters) is allowed and expected and their transient artifacts need no write-scope declaration. For non-runnable work (copy, design, prose) the acceptance declaration says so and the reviewer falls back to a read-through verdict with quoted lines. The contract stays honest about what the plugin can do: the triple is a convention the plugin cannot verify.
+- **Layered evidence (contract §6, both languages).** Every dispatch prompt now carries the duty to tell the worker: long or detailed output goes to a file in the workspace, the report carries only the conclusion, the key numbers and the file path. Conclusions live in the conversation; evidence lives on disk, and self-checks are spot reads of the cited lines — never whole-file re-ingestion.
+- Migration note: the packaged contract text is read hot, but a user override at `$DSH_HOME/dsh-leader/protocol.md` still wins — if you keep an override, merge these §5/§6/§7 changes by hand or delete the override to return to the packaged text.
+
+### Added
+
+- **Dispatch review line in `/leader status`.** "最近 N 次已结束派活平均 X 分钟、异常 M 次（未归档台账）" — recent finished dispatches for this session, average duration, abnormal count. Counting follows the audit-corrected rule: persisted rows from a previous process (no duration) and session-disposed ledger rows are excluded, matching the `abnormalEnds` caliber; the label is honest that auto-archive prunes the ledger after the reuse window.
+
+### Fixed
+
+- Removed a duplicated `idleSnapshot` definition introduced during the 0.5.1 batch (the second definition silently shadowed the first; behavior was unaffected, but the dead copy is gone).
+
 ## 0.5.1 (2026-12-02)
 
 ### Fixed
