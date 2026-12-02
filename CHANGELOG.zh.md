@@ -4,6 +4,23 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.5.1 (2026-12-02)
+
+### 修复
+
+- **切片登记随 owner 声明升级。** 同一 owner 先声明 `src/a` 再声明 `.` 时，旧逻辑会被「相交即不重复登记」吞掉，登记表里只剩旧的小范围——后续 owner 声明 `src/b` 查不到冲突直接放行（已实测复现）。合并改为「祖先折叠」：扩成 `.` 会替换掉 `src/a`，扩成 `src` 会折叠掉 `src/a/x` 与 `src/a/y`，重复声明已被覆盖的范围仍保持幂等。两个方向都有回归测试。
+- **越界的 `..` 段不再被吞成仓库根。** 旧版 `normalizeScope` 会把 `../x.js` 折成 `x.js`、把裸 `..` 折成 `.`——越界声明静默变成全仓占用，拦住后续所有派活。现在词法越界的两点段归一为空（无效 scope），登记层按 `invalid-scope` 明确拒绝该条声明。
+- `readBody` 拒收超限请求体后销毁连接：旧版未消费的剩余数据可能在 keep-alive 连接上污染下一个请求；400 响应仍先发出。
+
+### 新增
+
+- **Never idle 回合信号（接替已删除的 watchdog）。** 插件没有消息注入通道，timer 发现了空转也送不进对话；但 system prompt 的 `text` 回调每个模型步都会执行——包括子代理回报唤醒的那一轮。本会话活跃子代理为 0 且最近一次 `subagent/end` 在 10 分钟宽限窗内时，合同尾部追加一行：「All lanes have ended; re-examine the remaining work for dispatchable slices (§1b) before closing the turn.」零 timer、零注入服务，状态不满足自动消失。`/leader status` 的诊断行给出同一判定。
+- **`GET /state?sessionId=…` 新增 `selfExec` 快照**（calls / distinctPaths / dispatched / run 窗口计数 / 豁免态），接的是早已实现的 `runtime.selfExecStats`；不带 sessionId 时该字段为 `null`，不给默认桶数据。
+
+### 卫生
+
+- 清掉仓库垃圾文件（`$null`、`verify-decs.err`、`verify-decv.err`），并把产生它们的模式写进 `.gitignore`。
+
 ## 0.5.0 (2026-11-30)
 
 ### 变更

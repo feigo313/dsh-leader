@@ -43,6 +43,7 @@ import {
   probeTeamAvailability,
   resolveTeamService,
 } from './lib/team-availability.js'
+import { appendIdleNotice, idleNoticeState } from './lib/idle-notice.js'
 import { createScopeRegistry, isPlaceholderScope, normalizeScope, overlaps, PUBLIC_FILES } from './lib/slices.js'
 
 export const name = 'dsh-leader'
@@ -786,6 +787,38 @@ export function createLeaderRuntime(options = {}) {
   }
 
   /**
+   * idle 提醒判定快照（0.5.1，替代已删除的 watchdog）：本会话活跃子代理数 +
+   * 最近一次子代理结束时刻。completedRuns 是全进程的，按 parent 会话过滤取最大值。
+   */
+  function idleSnapshot(sessionId) {
+    const key = sessionKeyOf(sessionId)
+    const activeCount = activeCountForParent(sessionId)
+    let lastEndAt = null
+    for (const run of state.completedRuns.values()) {
+      if (sessionKeyOf(run.parentSessionId) !== key) continue
+      const endedAt = Number.isFinite(run.endedAt) ? run.endedAt : null
+      if (endedAt !== null && (lastEndAt === null || endedAt > lastEndAt)) lastEndAt = endedAt
+    }
+    return { activeCount, lastEndAt }
+  }
+
+  /**
+   * idle 提醒判定快照（0.5.1，替代已删除的 watchdog）：本会话活跃子代理数 +
+   * 最近一次子代理结束时刻。completedRuns 是全进程的，按 parent 会话过滤取最大值。
+   */
+  function idleSnapshot(sessionId) {
+    const key = sessionKeyOf(sessionId)
+    const activeCount = activeCountForParent(sessionId)
+    let lastEndAt = null
+    for (const run of state.completedRuns.values()) {
+      if (sessionKeyOf(run.parentSessionId) !== key) continue
+      const endedAt = Number.isFinite(run.endedAt) ? run.endedAt : null
+      if (endedAt !== null && (lastEndAt === null || endedAt > lastEndAt)) lastEndAt = endedAt
+    }
+    return { activeCount, lastEndAt }
+  }
+
+  /**
    * 官方「启用智能体团队协作」开关的只读探测（GET /session 的 teamMode 字段）。
    * 只读 isEnabled，绝不调用 setEnabled —— 本插件永不写官方开关。
    * @returns {boolean|null} true / false；服务、根 agent 或读值不可用时 null
@@ -865,7 +898,10 @@ export function createLeaderRuntime(options = {}) {
       if (!effectiveEnabled(sessionId)) return ''
       const base = protocolText()
       // 团队开关提醒：宿主开关关着就追加 1 行提示；开着时逐字不变（teamNotice=off 等于升级前）。
-      return appendTeamNotice(base, teamProbe(context), cfg())
+      const withTeam = appendTeamNotice(base, teamProbe(context), cfg())
+      // Never idle 回合信号（0.5.1，替代已删除的 watchdog）：本会话刚收工且确有派活
+      // 刚结束 → 合同尾部一行提醒；状态不满足自动消失，无 timer、无消息注入。
+      return appendIdleNotice(withTeam, idleSnapshot(sessionId), { now: clock() })
     } catch {
       return ''
     }
@@ -906,6 +942,8 @@ export function createLeaderRuntime(options = {}) {
         + '；sessionScoped=' + json.sessionScoped,
       '  注入文本：' + json.lines + ' 行；order=' + json.order,
       '  活跃子代理：' + json.activeCount,
+      '  Never idle：' + (idleNoticeState(idleSnapshot(sessionId), { now: clock() }).idle
+        ? '提醒中（宽限窗内刚收工）' : '静默'),
       '  异常结束：' + state.abnormalEnds,
       JSON.stringify(json),
     ].join('\n')

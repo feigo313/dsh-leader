@@ -263,3 +263,47 @@ test('registry：touchOwners 为存活 owner 续期，不新增登记', () => {
   assert.equal(reg.touchOwners('s1', ['ghost']), 0)
   assert.deepEqual(reg.snapshot().sessions[0].entries.map((entry) => entry.owner), ['a'])
 })
+
+test('0.5.1 回归：同 owner 先小后大，登记必须升级（不再吞大范围）', () => {
+  const reg = createScopeRegistry({ now: () => 0 })
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: ['src/a'], sessionId: 's1', turn: 1 }).ok, true)
+  // a 扩到全仓：登记升级成覆盖 '.'，而不是被旧 src/a 吞掉
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: ['.'], sessionId: 's1', turn: 2 }).ok, true)
+  const snap = reg.snapshot()
+  assert.deepEqual(snap.sessions[0].entries[0].scopes, ['.'], '旧 src/a 应被根折叠掉')
+
+  // 旧 bug 的实测漏检场景：B 派 src/b 必须被拒
+  const blocked = reg.tryRegister({ owner: 'b', scopes: ['src/b'], sessionId: 's1', turn: 3 })
+  assert.equal(blocked.ok, false)
+  assert.equal(blocked.conflicts[0].kind, 'scope-overlap')
+  assert.equal(blocked.conflicts[0].heldBy, 'a')
+  assert.equal(blocked.conflicts[0].registeredScope, '.')
+})
+
+test('0.5.1：同 owner 向中间层级升级也会折叠子登记', () => {
+  const reg = createScopeRegistry({ now: () => 0 })
+  reg.tryRegister({ owner: 'a', scopes: ['src/a/x', 'src/a/y'], sessionId: 's1', turn: 1 })
+  // a 扩到 src：两条子登记折叠成 src
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: ['src'], sessionId: 's1', turn: 2 }).ok, true)
+  assert.deepEqual(reg.snapshot().sessions[0].entries[0].scopes, ['src'])
+  // 幂等方向不变：被已有范围覆盖的新声明不新增条目
+  assert.equal(reg.tryRegister({ owner: 'a', scopes: ['src/a/z'], sessionId: 's1', turn: 3 }).ok, true)
+  assert.deepEqual(reg.snapshot().sessions[0].entries[0].scopes, ['src'])
+})
+
+test('0.5.1 回归：词法越界的两点段归一为空，登记时拒绝', () => {
+  // 越界不再被吞成根或同名子路径
+  assert.equal(normalizeScope('..'), '')
+  assert.equal(normalizeScope('../x.js'), '')
+  assert.equal(normalizeScope('a/../../b'), '')
+  // 正常词法抵消不受影响
+  assert.equal(normalizeScope('src/../a'), 'a')
+  assert.equal(normalizeScope('a/../b'), 'b')
+  // 越界 scope 视为无效：不与任何范围相交，登记按 invalid-scope 拒绝
+  assert.equal(overlaps('..', 'src/a'), false)
+  const reg = createScopeRegistry()
+  const bad = reg.tryRegister({ owner: 'a', scopes: ['../x.js'], sessionId: 's1' })
+  assert.equal(bad.ok, false)
+  assert.equal(bad.conflicts[0].kind, 'invalid-scope')
+  assert.deepEqual(reg.snapshot().sessions, [], '越界声明不得留下半登记')
+})

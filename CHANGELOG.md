@@ -4,6 +4,23 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.5.1 (2026-12-02)
+
+### Fixed
+
+- **Slice registrations now widen with their owner.** A same-owner dispatch that declared a broader `write-scope` (first `src/a`, then `.`) used to be swallowed by the overlap check, leaving the registry holding only the old, smaller scope — a later owner could then claim `src/b` with no conflict (verified by reproduction). The merge now folds ancestor scopes: widening to `.` replaces `src/a`, widening to `src` folds `src/a/x` and `src/a/y`, and re-declaring a scope already covered stays idempotent. New regression tests cover both directions.
+- **Escaping `..` segments no longer become the repository root.** `normalizeScope` previously folded `../x.js` into `x.js` and a bare `..` into `.` — an out-of-tree declaration silently became a whole-repo claim that blocked every later dispatch. Lexically escaping segments now normalize to the empty (invalid) scope, so the registry rejects the declaration with `invalid-scope` instead.
+- `readBody` now destroys the request socket after rejecting an oversized body. Previously the unread remainder could pollute the next request on a keep-alive connection; the 400 response is still sent first.
+
+### Added
+
+- **Never-idle turn signal (replaces the removed watchdog).** The plugin has no message-injection channel, so a timer could never deliver its warning into the conversation; the system prompt `text` callback, however, runs on every model step — including the one a subagent completion wakes up. When a session has zero active subagents and its most recent `subagent/end` is within a 10-minute grace window, one line is appended to the contract tail: "All lanes have ended; re-examine the remaining work for dispatchable slices (§1b) before closing the turn." No timer, no injection service, and the line disappears as soon as the state no longer holds. `/leader status` shows the same verdict as a diagnostic line.
+- **`GET /state?sessionId=…` now carries a `selfExec` snapshot** (calls, distinctPaths, dispatched, run-window counters, exemption state) from the already-implemented `runtime.selfExecStats`; without a sessionId the field is `null` instead of default-bucket data.
+
+### Housekeeping
+
+- Removed stray artifacts (`$null`, `verify-decs.err`, `verify-decv.err`) and taught `.gitignore` the patterns that produced them.
+
 ## 0.5.0 (2026-11-30)
 
 ### Changed

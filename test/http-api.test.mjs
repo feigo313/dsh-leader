@@ -181,6 +181,7 @@ test('GET /state：默认状态是完整可断言对象', async (t) => {
   assert.equal(json.auditLogMaxMB, 5)
   assert.equal(json.selfExecCheck, 'enforce')
   assert.equal(json.selfExecReadRun, 'enforce')
+  assert.equal(json.selfExec, null, '0.5.1：无 sessionId 时不给默认桶数据')
   assert.equal(json.auditCounts.entries, h.runtime.readAudit().length)
   assert.equal(typeof json.auditCounts.byEvent, 'object')
 })
@@ -202,6 +203,26 @@ test('GET /state：stats 形状固定（四键门禁分账；无结束记录时 
     avgSubagentMs: null,
     subagentEnds: 0,
   })
+})
+
+test('GET /state：带 sessionId 返回 selfExec 快照（0.5.1）', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const next = async () => ({ kind: 'allow' })
+  // 一次放行的单路径 mutation（未到阈值 2）：commit 后计数为 1，enforce 不拦
+  const denied = await h.runtime.preExecute(
+    { name: 'write', arguments: { file_path: 'a.js' }, agent: { id: 'root-1' } },
+    next,
+  )
+  assert.equal(denied.kind, 'allow', '单路径 mutation 放行，不 deny')
+
+  const { status, json } = await call(route, { url: api('/state?sessionId=root-1') })
+  assert.equal(status, 200)
+  assert.equal(json.selfExec.calls, 1)
+  assert.equal(json.selfExec.distinctPaths, 1)
+  assert.equal(json.selfExec.exempt, false)
+  assert.equal(json.selfExec.runThreshold, 3)
+  assert.equal(json.selfExec.runWindowMs, 600000)
 })
 
 test('GET /state：stats 随门禁拒绝与子代理结束增长（纯内存）', async (t) => {

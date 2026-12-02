@@ -9,3 +9,8 @@ asgrep.py
 
 # local diagnostics
 .tmp-*.png
+.tmp-*.mjs
+
+# PowerShell 笔误产物（2>$null 写错会落出字面 $null 文件）与旧验证残留
+$null
+verify-*.err
