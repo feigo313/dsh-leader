@@ -1787,7 +1787,14 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
-  /** B1：把最早的、属于该父会话的待绑定凭据挂到 run 上（一次派活一个 run）。 */
+  /**
+   * B1：把最早的、属于该父会话的待绑定凭据挂到 run 上（一次派活一个 run）。
+   * 已知近似（审计 0.5.2）：宿主 subagent/start 事件不带 dispatch 关联 ID，无法
+   * 精确匹配 claim 与 run；同会话并发派活且 start 乱序到达时，claim 会绑反。
+   * 后果有限：所有 run 正常 end 后释放集合最终一致，中途窗口靠 TTL 自愈，
+   * 偏差方向是误拦（fail-closed）不是漏检。队列超 MAX_PENDING_SCOPE_CLAIMS 丢出的
+   * 凭据不再回绑，对应登记同样由 TTL 兜底——均为已声明的兜底语义，不是缺陷。
+   */
   function bindScopeClaim(run) {
     try {
       if (!run) return
