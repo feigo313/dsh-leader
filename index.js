@@ -2901,6 +2901,33 @@ export function apply(ctx, config = {}) {
   })
 
   safely('http-api', () => {
+    // 0.5.3：宿主连接层准入（写路由先问 requestRejection）。服务可选：inject 命中就缓存，
+    // 没装 / 取不到 / 抛错都 fail-open，由 http-api.js 退回原有自我保护。
+    let connectionService = null
+    const captureConnection = (child) => {
+      try {
+        const candidate = child?.connection
+          || (typeof child?.get === 'function' ? child.get('connection') : undefined)
+        if (candidate && typeof candidate.requestRejection === 'function') connectionService = candidate
+      } catch {
+        // 取不到就走 fail-open
+      }
+    }
+    try {
+      if (typeof ctx?.inject === 'function') ctx.inject(['connection'], captureConnection)
+      else captureConnection(ctx)
+    } catch {
+      // inject 失败不影响 HTTP API 注册
+    }
+    // Reflect.get 兜底：宿主把 connection 挂在 ctx 上但 inject 不可用时仍能取到。
+    try {
+      if (!connectionService && ctx) {
+        const fallback = Reflect.get(ctx, 'connection')
+        if (fallback && typeof fallback.requestRejection === 'function') connectionService = fallback
+      }
+    } catch {
+      // fail-open
+    }
     // m3：webServer 未就绪的 degraded 只记一次（宿主可能在就绪前反复触发同一个 inject 回调）。
     let warned = false
     const api = createHttpApi({
@@ -2909,6 +2936,15 @@ export function apply(ctx, config = {}) {
         read: protocolStatus,
         path: () => overridePath(),
         backupPath: () => protocolBackupPath(),
+      },
+      rejectWrite: (request) => {
+        const service = connectionService
+        if (!service || typeof service.requestRejection !== 'function') return undefined
+        try {
+          return service.requestRejection(request)
+        } catch {
+          return undefined
+        }
       },
     })
     runtime.httpApi = api

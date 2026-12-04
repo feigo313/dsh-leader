@@ -4,6 +4,13 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.5.3 (2026-12-04)
+
+### 变更
+
+- **HTTP 写路由接入宿主连接层准入。** `/dsh-leader/api/*` 下的写方法（`POST` / `PATCH` / `PUT` / `DELETE`）现在先经宿主的 `connection.requestRejection` 判定：返回 `401` / `403` 即在现有保护链与 handler 之前拒绝。该服务是可选的——宿主没有 `connection` 服务、没有 `requestRejection` 方法或调用抛错时，插件 fail-open，退回现有自我保护（loopback、方法白名单、JSON content-type、跨站检查、64KB 体限）；`GET` 保持开放，不调用宿主准入。README（中英双语）、市场条目与本更新日志口径一致。
+- **回归测试。** 新增测试覆盖四种写方法在 403 / 401 下被拒、`undefined` 时走现有保护链、无服务 / 无方法 / 抛错时 fail-open，以及 `GET` 不受准入检查影响。
+
 ## 0.5.2 (2026-12-02)
 
 ### 变更

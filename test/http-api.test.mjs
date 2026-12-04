@@ -62,6 +62,8 @@ function harness(t, options = {}) {
       return () => {}
     }
   }
+  // 0.5.3：宿主 connection 服务桩（requestRejection）；不传就当宿主没有该服务。
+  if ('connection' in options) ctx.connection = options.connection
   // D2：宿主 settings 服务桩（describe() → [{ ns, value }]），不传就当读不到。
   // 官方团队开关 / 根 agent 也只在这里暴露，用于 /session.teamMode 的只读快照。
   if (options.settings || 'agentTeams' in options || 'agents' in options) {
@@ -1101,4 +1103,108 @@ test('DELETE /config 与 /config/reset：删 enabled 时清掉 /leader off 运�
   assert.equal(reset.status, 200)
   assert.equal(h.runtime.stats().globalTouched, false)
   assert.equal((await call(route, { url: api('/state') })).json.enabled, true)
+})
+
+// —— 宿主连接层准入（0.5.3）：写方法先问 requestRejection；GET 不问；缺服务 fail-open ——
+
+function rejectionConnection(impl, calls) {
+  return {
+    requestRejection(request) {
+      calls.push(request)
+      return impl(request)
+    },
+  }
+}
+
+test('宿主准入：requestRejection 返回 403 时四种写方法都被拒，且写不生效', async (t) => {
+  const calls = []
+  const h = harness(t, { connection: rejectionConnection(() => 403, calls) })
+  const route = prefixRoute(h.routes)
+  const writes = [
+    { method: 'POST', url: api('/session'), body: { sessionId: 's-403', enabled: true } },
+    { method: 'PATCH', url: api('/config'), body: { order: 9100 } },
+    { method: 'PUT', url: api('/protocol'), body: { text: 'host blocked' } },
+    { method: 'DELETE', url: api('/config'), body: { keys: ['order'] } },
+  ]
+  for (const item of writes) {
+    const blocked = await call(route, item)
+    assert.equal(blocked.status, 403, item.method + ' ' + item.url)
+    assert.equal(blocked.json.ok, false)
+    assert.equal(blocked.json.error.code, 'host_rejected')
+  }
+  assert.equal(calls.length, writes.length)
+  assert.equal(calls[0].method, 'POST')
+  assert.equal(calls[0].url, api('/session'))
+  assert.equal((await call(route, { url: api('/state') })).json.order, 8000, '宿主拒绝的写不得生效')
+  assert.equal(
+    (await call(route, { url: api('/session?sessionId=s-403') })).json.overridden,
+    false,
+    '宿主拒绝的会话开关不得落库',
+  )
+})
+
+test('宿主准入：requestRejection 返回 401 时拒绝（401），写不生效', async (t) => {
+  const calls = []
+  const h = harness(t, { connection: rejectionConnection(() => 401, calls) })
+  const route = prefixRoute(h.routes)
+  const blocked = await call(route, {
+    method: 'POST', url: api('/session'), body: { sessionId: 's-401', enabled: true },
+  })
+  assert.equal(blocked.status, 401)
+  assert.equal(blocked.json.ok, false)
+  assert.equal(blocked.json.error.code, 'host_rejected')
+  assert.equal(calls.length, 1)
+  assert.equal((await call(route, { url: api('/session?sessionId=s-401') })).json.overridden, false)
+})
+
+test('宿主准入：返回 undefined 时放行到现有保护链', async (t) => {
+  const calls = []
+  const h = harness(t, { connection: rejectionConnection(() => undefined, calls) })
+  const route = prefixRoute(h.routes)
+  const ok = await call(route, { method: 'PATCH', url: api('/config'), body: { order: 9100 } })
+  assert.equal(ok.status, 200)
+  assert.equal(ok.json.ok, true)
+  assert.equal(calls.length, 1)
+  // 现有自我保护仍在：非 JSON 内容类型仍 415
+  const bad = await call(route, {
+    method: 'PATCH', url: api('/config'), body: { order: 9200 }, contentType: 'text/plain',
+  })
+  assert.equal(bad.status, 415)
+  assert.equal(bad.json.error.code, 'unsupported_media_type')
+})
+
+test('宿主准入：无服务 / 无 requestRejection / 钩子抛错时 fail-open，行为与今天一致', async (t) => {
+  const variants = [
+    { name: '无 connection 服务' },
+    { name: '有服务但无 requestRejection', connection: { name: 'stub' } },
+    { name: 'requestRejection 抛错', connection: { requestRejection() { throw new Error('host bug') } } },
+  ]
+  for (const variant of variants) {
+    const h = harness(t, 'connection' in variant ? { connection: variant.connection } : {})
+    const route = prefixRoute(h.routes)
+    const ok = await call(route, { method: 'PATCH', url: api('/config'), body: { order: 9100 } })
+    assert.equal(ok.status, 200, variant.name + ': 写应放行')
+    const bad = await call(route, {
+      method: 'PATCH', url: api('/config'), body: { order: 9200 }, contentType: 'text/plain',
+    })
+    assert.equal(bad.status, 415, variant.name + ': 现有 415 保护仍在')
+    const csrf = await call(route, {
+      method: 'POST', url: api('/session'),
+      body: { sessionId: 's-open', enabled: true },
+      headers: { 'sec-fetch-site': 'cross-site' },
+    })
+    assert.equal(csrf.status, 403, variant.name + ': 现有跨站保护仍在')
+    assert.equal(csrf.json.error.code, 'cross_site_write')
+  }
+})
+
+test('宿主准入：GET 不调用 requestRejection，保持开放', async (t) => {
+  const calls = []
+  const h = harness(t, { connection: rejectionConnection(() => 403, calls) })
+  const route = prefixRoute(h.routes)
+  for (const url of [api('/state'), api('/protocol'), api('/models'), api('/session?sessionId=s1')]) {
+    const got = await call(route, { url })
+    assert.equal(got.status, 200, url)
+  }
+  assert.equal(calls.length, 0, 'GET 不应触发宿主准入')
 })

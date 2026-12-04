@@ -67,7 +67,7 @@
 - **门禁强度卡**：一个旋钮统管四个门禁键（`routeGate` / `routeModelCheck` / `selfExecCheck` / `selfExecReadRun`），分宽松 / 标准 / 严格三档。
 - **子代理归档卡**：切换完成即归档并设置复用窗口（分钟）。
 
-宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）。写方法（`POST` / `PATCH` / `PUT` / `DELETE`）必须带 `content-type: application/json`，否则 415（浏览器因此必发预检）；浏览器写请求带 `Sec-Fetch-Site` 且不是 `same-origin` / `none` 时 403，该头缺失时 `Origin` 必须与 `Host` 一致。两个头都没有的本机客户端（curl / node 脚本）放行；`GET` 只读，保持宽松。无 body 的 `DELETE` 同样要带 JSON content-type：
+宿主路由（仅 loopback；方法白名单；请求体 ≤64KB；失败统一 JSON 错误）。写方法（`POST` / `PATCH` / `PUT` / `DELETE`）必须带 `content-type: application/json`，否则 415（浏览器因此必发预检）；浏览器写请求带 `Sec-Fetch-Site` 且不是 `same-origin` / `none` 时 403，该头缺失时 `Origin` 必须与 `Host` 一致。两个头都没有的本机客户端（curl / node 脚本）放行；`GET` 只读，保持宽松。写路由现在还要经过宿主的 `connection.requestRejection` 准入检查：返回 `401` / `403` 时在现有校验之前拒绝；宿主服务或该方法不可用时 fail-open，退回上面的校验，`GET` 不参与该检查。无 body 的 `DELETE` 同样要带 JSON content-type：
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |

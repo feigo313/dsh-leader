@@ -4,6 +4,13 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.5.3 (2026-12-04)
+
+### Changed
+
+- **Host connection-layer admission for HTTP writes.** Write routes (`POST` / `PATCH` / `PUT` / `DELETE` under `/dsh-leader/api/*`) now ask the host's `connection.requestRejection` first: a `401` or `403` verdict rejects the request before the existing guards or handler run. The service is optional — when the host has no `connection` service, no `requestRejection` method, or the call throws, the plugin fails open to the existing self-protection (loopback, method allowlist, JSON content-type, cross-site check, 64 KB body limit). `GET` stays open and never consults the host. The two READMEs, the market entry and this changelog carry the same wording.
+- **Regression coverage.** New tests pin 403/401 rejection on all four write methods, pass-through on `undefined`, fail-open with no service / no method / a throwing hook, and `GET` staying outside the check.
+
 ## 0.5.2 (2026-12-02)
 
 ### Changed
