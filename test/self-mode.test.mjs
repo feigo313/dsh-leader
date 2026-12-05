@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -92,6 +92,17 @@ test('显式关闭 + enforce：注入 self 指令，派活被软拒，非派活�
     assert.match(runtime.text(rootCtx('root-x')), /Leader (?:合同|Contract)/)
     assert.equal(runtime.status('root-x', true).selfMode, false)
     assert.equal((await runtime.preExecute(execOf('subagent', { prompt: 'x' }, 'root-x'), allow)).kind, 'allow')
+  })
+})
+
+test('显式关闭 + enforce：软拒不写审计行', async () => {
+  await withHome(async (dir) => {
+    const runtime = createLeaderRuntime({ ctx: {}, config: { selfMode: 'enforce' } })
+    assert.equal(runtime.setSessionState('root-audit', false).ok, true)
+    const denied = await runtime.preExecute(execOf('subagent', { prompt: 'x' }, 'root-audit'), allow)
+    assert.equal(denied.kind, 'deny')
+    const entries = await readdir(join(dir, 'dsh-leader'))
+    assert.equal(entries.includes('audit.jsonl'), false, 'self-mode deny must not write an audit row')
   })
 })
 

@@ -4,7 +4,7 @@
 
 给 DeepSeek Harness 的根会话主代理注入一份「Leader 合同」：主代理只做大管家（统筹 / 切片 / 派活 / 验收），实现类工作交给子代理；子代理与嵌套会话不注入，避免套娃。
 
-注入之外还提供两条可观测通道（事件记账、调用级派活审计）和一套插件详情页设置面（四张卡：子代理引导、输入栏开关显示、门禁强度、子代理归档），外加本地 HTTP API 与运行期配置层。**出厂默认关闭**：`enabled` 默认 `false`，需在会话内点输入栏机器人按钮或执行 `/leader on` 才开启；关闭期间不注入合同，门禁不判定。零运行时依赖，只用 Node 内置模块；ESM，需要 Node.js 22 或更新。
+注入之外还提供两条可观测通道（事件记账、调用级派活审计）和一套插件详情页设置面（四张卡：子代理引导、输入栏开关显示、门禁强度、子代理归档），外加本地 HTTP API 与运行期配置层。**出厂默认关闭**：`enabled` 默认 `false`，需在会话内点输入栏机器人按钮或执行 `/leader on` 才开启；关闭期间不注入合同，门禁不判定——显式关闭会话的 self 模式派活检查除外（见「行为」的开关一条）。零运行时依赖，只用 Node 内置模块；ESM，需要 Node.js 22 或更新。
 
 变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -24,7 +24,7 @@
 
 ## 通道（三条）
 
-三条通道都受会话开关控制（见「行为」的开关一条）：会话关闭时，不注入合同、生命周期记账静默、门禁不运行。
+三条通道都受会话开关控制（见「行为」的开关一条）：会话关闭时，不注入合同、生命周期记账静默、门禁不运行——显式关闭会话的 self 模式派活检查除外（见「行为」的开关一条）。
 
 | # | 通道 | 做什么 | 不做什么 |
 | --- | --- | --- | --- |
@@ -79,8 +79,8 @@
 | GET | `/dsh-leader/api/protocol` | 当前合同文本与来源（override / default） |
 | PUT | `/dsh-leader/api/protocol` | 写覆盖文件（写前 `.bak`） |
 | DELETE | `/dsh-leader/api/protocol` | 删覆盖文件，恢复出厂 |
-| GET | `/dsh-leader/api/session?sessionId=…` | 会话级开关状态，外加只读 `teamMode`（`true` / `false`；宿主服务或根 agent 读不到时为 `null`） |
-| POST | `/dsh-leader/api/session` | 写会话级开关；响应同样带只读 `teamMode` |
+| GET | `/dsh-leader/api/session?sessionId=…` | 会话级开关状态，外加只读 `teamMode`（`true` / `false`；宿主服务或根 agent 读不到时为 `null`）与 `selfMode`（显式关闭进入 self 模式时为 `true`） |
+| POST | `/dsh-leader/api/session` | 写会话级开关；响应同样带只读 `teamMode` 与 `selfMode` |
 
 `teamMode` 是官方「启用智能体团队协作」开关的只读探测：插件只调 `isEnabled`，不调 `setEnabled`，因此永不写官方开关。
 
@@ -126,9 +126,9 @@
 
 - `status`：人读摘要 + 末行机器可读 JSON：
 
-        {"enabled":false,"source":"default","lines":0,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+        {"enabled":false,"source":"default","lines":0,"selfMode":false,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
-  `source` 为 `override`（会话级覆盖或运行期全局覆盖）或 `default`（配置值）。插件关闭时不注入合同文本，故 `lines` 为 `0`。
+  `source` 为 `override`（会话级覆盖或运行期全局覆盖）或 `default`（配置值）。插件关闭且未记录显式关闭时，不注入合同文本，故 `lines` 为 `0`、`selfMode` 为 `false`；显式关闭并进入 self 模式时，`selfMode` 为 `true`、`lines` 为 `1`（一行 self 指令）。
 - `show`：打印当前生效的合同文本。
 - `on` / `off`：会话级优先，退化时写运行期全局开关。
 - `close <agent>`：接受子代理 session id 或 `runId`，调 `workspaceRegistry.archiveSession`（`stopActivity:true`）。归档是界面管理，不回收磁盘，可 `unarchive` 恢复。

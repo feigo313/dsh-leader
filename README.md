@@ -4,7 +4,7 @@
 
 A plugin for DeepSeek Harness. It injects a leader contract into the root session's system prompt: the main agent plans, splits the work, dispatches subagents, and checks what comes back, while implementation work runs in those subagents. Subagents and nested sessions are not injected, so the contract never recurses.
 
-Outside the injection, the plugin provides two observability channels — event accounting and call-level dispatch auditing — plus a plugin-detail settings surface with four cards (subagent guide, input-bar toggle visibility, gate strictness, subagent archive), a local HTTP API, and a runtime config layer. **The plugin ships off**: `enabled` defaults to `false`, and a session turns it on from the robot button in the input bar or `/leader on`; while a session is off, the contract is not injected and the gates do not run. It has no runtime dependencies and uses only Node built-ins. It is ESM and requires Node.js 22 or newer.
+Outside the injection, the plugin provides two observability channels — event accounting and call-level dispatch auditing — plus a plugin-detail settings surface with four cards (subagent guide, input-bar toggle visibility, gate strictness, subagent archive), a local HTTP API, and a runtime config layer. **The plugin ships off**: `enabled` defaults to `false`, and a session turns it on from the robot button in the input bar or `/leader on`; while a session is off, the contract is not injected and the gates do not run — except the self-mode dispatch check for an explicitly turned-off session (see Behavior → Switch). It has no runtime dependencies and uses only Node built-ins. It is ESM and requires Node.js 22 or newer.
 
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
@@ -24,7 +24,7 @@ The contract text is external. `$DSH_HOME/dsh-leader/protocol.md` (user override
 
 ## Channels (three)
 
-All three channels are gated by the session switch (see Switch): once a session is off, the contract is not injected, lifecycle accounting stays silent, and the gates do not run.
+All three channels are gated by the session switch (see Switch): once a session is off, the contract is not injected, lifecycle accounting stays silent, and the gates do not run — apart from the self-mode dispatch check for an explicitly turned-off session (see Behavior → Switch).
 
 | # | Channel | Does | Does not |
 | --- | --- | --- | --- |
@@ -79,8 +79,8 @@ Host routes, loopback only, method allowlist, request body up to 64 KB, JSON err
 | GET | `/dsh-leader/api/protocol` | Contract text in effect and its source (`override` or `default`) |
 | PUT | `/dsh-leader/api/protocol` | Write the override file (a `.bak` is written first) |
 | DELETE | `/dsh-leader/api/protocol` | Delete the override file, back to the packaged text |
-| GET | `/dsh-leader/api/session?sessionId=…` | Per-session switch state plus the read-only `teamMode` (`true` / `false`, or `null` when the host service or root agent is unreadable) |
-| POST | `/dsh-leader/api/session` | Write the per-session switch; the response repeats the read-only `teamMode` |
+| GET | `/dsh-leader/api/session?sessionId=…` | Per-session switch state plus the read-only `teamMode` (`true` / `false`, or `null` when the host service or root agent is unreadable) and `selfMode` (`true` when an explicit off put the session into self mode) |
+| POST | `/dsh-leader/api/session` | Write the per-session switch; the response repeats the read-only `teamMode` and `selfMode` |
 
 `teamMode` is a read-only probe of the official "Enable agent teamwork" switch: the plugin calls `isEnabled` and never calls `setEnabled`, so it never writes the official switch.
 
@@ -131,9 +131,9 @@ Note on precedence: `/leader on|off` without a session id writes a **runtime glo
 
 - `status`: a readable summary, then one machine-readable JSON line:
 
-        {"enabled":false,"source":"default","lines":0,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
+        {"enabled":false,"source":"default","lines":0,"selfMode":false,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
-  `source` is `override` (session override or runtime global override) or `default` (the configured value). With the plugin off, no contract text is injected, so `lines` is `0`.
+  `source` is `override` (session override or runtime global override) or `default` (the configured value). With the plugin off and no explicit off recorded, no contract text is injected, so `lines` is `0` and `selfMode` is `false`. An explicitly turned-off session in self mode reports `selfMode:true` with `lines:1` (the one-line self directive).
 - `show`: print the contract text currently in effect.
 - `on` / `off`: per-session first; falls back to the runtime global switch.
 - `close <agent>`: accepts a subagent session id or a `runId` and calls `workspaceRegistry.archiveSession` with `stopActivity:true`. Archiving is UI management; it frees no disk and can be undone with `unarchive`.

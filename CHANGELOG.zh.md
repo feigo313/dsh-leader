@@ -4,6 +4,18 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.5.5 (2026-12-06)
+
+### 修复
+
+- **README 与 self 模式对齐。** 两处摘要不再笼统写「关闭后门禁都不跑」，显式关闭的例外（self 模式派活检查）已点名并链到「行为」的开关一条；`/leader status` 示例补上 `selfMode`，并说明显式关闭会话的 `lines` 为 `1`；HTTP 表的 `/session` 两个方法补上 `selfMode`。
+- **删除死代码。** `normalizeSelfMode` 无人调用，且非法值回落 `silent` 与配置默认 `enforce` 相反；归一统一由 `pickSelfMode` 负责。
+
+### 测试
+
+- 琥珀点双向锁定：官方开关打开时消失，再关回去时重新出现。
+- self 模式软拒不写审计行，已锁成回归测试。
+
 ## 0.5.4 (2026-12-05)
 
 ### 变更

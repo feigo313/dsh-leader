@@ -4,6 +4,18 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.5.5 (2026-12-06)
+
+### Fixed
+
+- **README matches self mode.** The two summary lines no longer say every gate stops while a session is off; the explicit-off exception (the self-mode dispatch check) is named and linked to the Switch bullet. The `/leader status` example now carries `selfMode` and explains `lines:1` for an explicitly-off session. The HTTP table lists `selfMode` on both `/session` routes.
+- **Dead helper removed.** `normalizeSelfMode` was unused and fell back to `silent` while the config default is `enforce`; `pickSelfMode` remains the only normalization path.
+
+### Tests
+
+- The amber dot is pinned in both directions: clears when the official switch turns on, returns when it turns off.
+- A self-mode deny is pinned as not writing an audit row.
+
 ## 0.5.4 (2026-12-05)
 
 ### Changed

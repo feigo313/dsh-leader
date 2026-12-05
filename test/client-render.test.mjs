@@ -1124,6 +1124,12 @@ test("输入栏开关：官方协作开关打开后琥珀点自动消失", async
   tree = await mounted.render()
   assert.equal(attrCount(tree, "data-dsh-leader-team-dot", "1"), 0, "dot clears once the official switch is on")
   assert.equal(attrCount(tree, "data-dsh-leader-team-hint", "1"), 0, "hint clears too")
+
+  mounted.server.enqueueSession({ ok: true, sessionId: "s-dot-sync", enabled: true, overridden: true, teamMode: false })
+  onVisible()
+  await flush()
+  tree = await mounted.render()
+  assert.equal(attrCount(tree, "data-dsh-leader-team-dot", "1"), 1, "dot returns when the official switch turns off again")
 })
 
 test("输入栏开关：中文环境提示文案为中文", async (t) => {
