@@ -22,9 +22,19 @@ test('默认值与工厂默认完全一致', () => {
     teamArchiveOnRetire: false,
     teamNotice: 'auto',
     showInputToggle: true,
+    selfMode: 'enforce',
     auditLogMaxMB: 5,
   })
   assert.deepEqual([...ROUTE_GATES], ['off', 'audit', 'enforce'])
+})
+
+test('selfMode：默认 enforce，枚举归一，非法回落', () => {
+  assert.equal(normalizeConfig({}).selfMode, 'enforce')
+  assert.equal(normalizeConfig({ selfMode: 'advisory' }).selfMode, 'advisory')
+  assert.equal(normalizeConfig({ selfMode: ' SILENT ' }).selfMode, 'silent')
+  for (const bad of ['bogus', 1, true, null, {}, []]) {
+    assert.equal(normalizeConfig({ selfMode: bad }).selfMode, 'enforce', String(bad))
+  }
 })
 
 test('合法值原样保留（含小数与 0 边界）', () => {
@@ -56,6 +66,7 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     teamArchiveOnRetire: true,
     teamNotice: 'auto',
     showInputToggle: true,
+    selfMode: 'enforce',
     auditLogMaxMB: 0.25,
   })
 

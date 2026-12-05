@@ -4,6 +4,23 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.5.4 (2026-12-05)
+
+### Changed
+
+- **Turning a session off now takes the dispatch reins back.** Previously OFF meant only "the plugin is silent": the contract disappeared, but the conversation's own delegation habit (and the host's subagent tools) kept running, so the main agent could keep dispatching while the robot button showed OFF. An explicit per-session off (the robot button or `/leader off` with a session id) now records that intent and puts the session into **self mode**: the prompt carries a single line — "Leader mode is OFF for this session: do the work yourself. Do not dispatch subagents, team tasks, or ralph; no [ROUTE] header is needed." — and under the default `selfMode: enforce`, dispatch calls (`subagent` / `subagent_fork` / `subagent_omp`, team dispatch tools, `ralph`, and literal dispatch calls inside `run_code` payloads) are denied at the call level with a reason that points back to the toggle. This is a soft rejection, not a sandbox: tools stay visible, arguments are untouched, and `/leader on` restores the contract. Fresh sessions with no recorded off state keep the factory silence (no injection, no gate); `selfMode: 'advisory'` injects the line without blocking, and `selfMode: 'silent'` restores the old behavior.
+
+### Added
+
+- `selfMode` config key (`silent` / `advisory` / `enforce`, default `enforce`) with PATCH validation.
+- `selfMode` on `GET` / `POST /dsh-leader/api/session` and `GET /dsh-leader/api/state`; the input-bar tooltip shows "Leader OFF · self mode" and a `data-dsh-leader-self-mode` attribute.
+- **Composer hint card.** The official-teamwork hint above the robot button is now a compact caret popover centred on the button: a layered title and body, a dismiss control in the title row, and a persistent amber dot while the official switch is off. The dot re-reads `/session` on focus/visibility and every 5 s, so it clears when the switch is enabled and returns when it is disabled.
+
+### Notes
+
+- No change for sessions that were never explicitly turned off: the session-state file records an explicit off, and `/leader reset` clears it.
+- Migration: to keep the old "OFF means the plugin is completely silent" behavior, set `selfMode: 'silent'` in `$DSH_HOME/dsh-leader/config.json` or PATCH `/config`.
+
 ## 0.5.3 (2026-12-04)
 
 ### Changed

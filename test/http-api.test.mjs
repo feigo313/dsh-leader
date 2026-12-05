@@ -815,7 +815,7 @@ test('GET/POST /session：会话级读写与状态文件', async (t) => {
 
   const initial = await call(route, { url: api('/session?sessionId=s-a') })
   assert.equal(initial.status, 200)
-  assert.deepEqual(initial.json, { enabled: true, overridden: false, teamMode: null })
+  assert.deepEqual(initial.json, { enabled: true, overridden: false, selfMode: false, teamMode: null })
 
   const written = await call(route, {
     method: 'POST',
@@ -824,16 +824,17 @@ test('GET/POST /session：会话级读写与状态文件', async (t) => {
   })
   assert.equal(written.status, 200)
   assert.equal(written.json.ok, true)
+  assert.equal(written.json.selfMode, true, '显式关闭 → self 模式')
 
   const after = await call(route, { url: api('/session?sessionId=s-a') })
-  assert.deepEqual(after.json, { enabled: false, overridden: true, teamMode: null })
+  assert.deepEqual(after.json, { enabled: false, overridden: true, selfMode: true, teamMode: null })
 
   // 其它会话不受影响
   const other = await call(route, { url: api('/session?sessionId=s-b') })
-  assert.deepEqual(other.json, { enabled: true, overridden: false, teamMode: null })
+  assert.deepEqual(other.json, { enabled: true, overridden: false, selfMode: false, teamMode: null })
 
-  // 注入侧同样实时生效
-  assert.equal(h.runtime.text({ agent: { id: 's-a' } }), '')
+  // 注入侧同样实时生效：显式关闭 → self 模式反指令（不是旧语义的空串）
+  assert.match(h.runtime.text({ agent: { id: 's-a' } }), /Leader mode is OFF for this session/)
   assert.match(h.runtime.text({ agent: { id: 's-b' } }), /Leader (?:合同|Contract)/)
 
   const stateFile = JSON.parse(readFileSync(join(h.home, 'dsh-leader', 'session-state.json'), 'utf8'))
@@ -1064,8 +1065,9 @@ test('GET /state：lines/enabled 与 statusOf 精确等值（OFF=0；会话级�
   })
   const scopedOff = await call(route, { url: api('/state?sessionId=s-off') })
   assert.equal(scopedOff.json.enabled, false)
+  assert.equal(scopedOff.json.selfMode, true, '显式关闭 → self 模式')
   assert.equal(scopedOff.json.lines, linesOf('s-off'))
-  assert.equal(scopedOff.json.lines, 0)
+  assert.equal(scopedOff.json.lines, 1, 'self 模式注入一行指令')
   const fallback = await call(route, { url: api('/state') })
   assert.equal(fallback.json.enabled, true)
   assert.equal(fallback.json.lines, linesOf(null), '回落到全局时也与 statusOf 精确相等')

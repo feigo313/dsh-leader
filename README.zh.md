@@ -37,7 +37,7 @@
 ## 行为
 
 - **注入**：只对根会话返回合同文本；`origin=subagent`、`delegationDepth>0`、有 `parentSession(Id)` 的会话一律返回空串。合同尾部还会带运行期动态行：团队可用性提示，以及 0.5.1 起的 Never idle 提醒——本会话活跃子代理为 0 且最近一次 `subagent/end` 在 10 分钟宽限窗内时追加一行（「All lanes have ended; re-examine the remaining work for dispatchable slices (§1b) before closing the turn.」）。它随 prompt 拼装自然落在子代理回报唤醒的那一轮，零 timer、零消息注入，状态不满足自动消失。
-- **开关**：出厂默认关闭——`lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 都是 `false`，新装不注入、不拦任何调用。在会话内点输入栏机器人按钮或执行 `/leader on` 开启，`/leader off` 关闭。取得 session id 且会话状态可写时开关是会话级；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 `sessionScoped:false`。关闭期间：不注入合同、不跑派活门禁与自我执行门禁；自动路径同样静默——生命周期记账、subagent/session 审计、自动归档、启动清扫、会话关闭归档全部不做；显式命令（`/leader close`、`/leader close --idle`、`/leader reset`）不受此限。
+- **开关**：出厂默认关闭——`lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 都是 `false`，新装不注入、不拦任何调用。在会话内点输入栏机器人按钮或执行 `/leader on` 开启，`/leader off` 关闭。取得 session id 且会话状态可写时开关是会话级；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 `sessionScoped:false`。会话级**显式关闭**（按钮或带 session id 的 `/leader off`）会记录意图并切到 **self 模式**（`selfMode`，默认 `enforce`）：合同换成一行指令「Leader mode is OFF for this session: do the work yourself…」，`enforce` 下对派活调用（三个 subagent 工具、团队派活工具、ralph，以及代码载荷里的字面派活调用）做调用级软拒，拒绝理由指回开关；`advisory` 只注入不拦，`silent` 恢复旧的完全静默。从未显式关闭过的新会话保持出厂静默。关闭期间自动路径全部静默——生命周期记账、subagent/session 审计、自动归档、启动清扫、会话关闭归档都不做；派活与自我执行门禁不运行，仅保留上述 self 模式派活检查。显式命令（`/leader close`、`/leader close --idle`、`/leader reset`）不受此限。
 - **官方团队开关提示**：从输入栏机器人按钮开启会话时，若官方「启用智能体团队协作」开关为关，按钮上方弹出可关闭提示，请用户打开官方开关以获取完整权限。插件只读该开关（`isEnabled`），永不写入。
 - **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不解析。单条派活正文上限 20000 字符（`MAX_PROMPT_CHARS`）：超长会在解析 `[ROUTE]` 头之前被拒，原因码 `prompt-too-long`，错误文案写明实际字符数；请拆成多条派活——改 `[ROUTE]` 头不会让它通过。
 - **模型 / effort 对账**：`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
@@ -109,6 +109,7 @@
 | `archiveOnComplete` | `true` | 完成后按复用窗口自动归档，传 `stopActivity:false`（可逆） |
 | `reuseWindowMinutes` | `15` | 仅 `archiveOnComplete=true` 时生效 |
 | `showInputToggle` | `true` | 是否渲染输入栏机器人按钮（仅 UI 可见性，不控制插件启停）。点击该按钮是开启会话的主入口：它通过 `POST /api/session` 切换会话级编排，插件出厂关闭 |
+| `selfMode` | `enforce` | 显式关闭的会话进入什么模式：`silent`（旧行为）、`advisory`（只注入 self 指令，不拦）、`enforce`（注入 + 对派活工具做调用级软拒）。从未显式关闭的会话始终静默 |
 | `teamArchiveOnRetire` | `false` | 团队退役后归档（监听 `agent_teams_remove_member`；id 解析不到则跳过） |
 | `teamNotice` | `auto` | `auto` / `off`：对官方团队开关的只读探测。宿主开关关闭或读不到时，`auto` 在合同后追加一行提醒；`off` 不探测、不追加。插件永不写官方开关 |
 | `auditLogMaxMB` | `5` | `audit.jsonl` 轮转上限（当前 + 2 份归档） |

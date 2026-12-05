@@ -126,9 +126,10 @@ window.__ModuleLoader__.load({
 
       /* Composer hint — the plugin never writes the official switch, so turning
          the plugin ON while it is off has to be reported to the user instead. */
-      "teamHint": m(
-        "请打开官方『启用智能体团队协作』按钮以获取完整权限",
-        "Turn on the official “Enable agent teamwork” toggle to get full permissions."),
+      "teamHint.title": m("团队协作未开启", "Teamwork is off"),
+      "teamHint.body": m(
+        "开启官方『启用智能体团队协作』\n可获得完整权限。",
+        "Turn on the official “Enable agent teamwork” switch for full permissions."),
       "teamHintClose": m("关闭提示", "Dismiss"),
     }
 
@@ -228,12 +229,18 @@ window.__ModuleLoader__.load({
       numInput: { width: 76, height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.text, fontFamily: "inherit", fontSize: 12.5, fontVariantNumeric: "tabular-nums", boxSizing: "border-box" },
       numInputDisabled: { width: 76, height: 28, padding: "0 8px", border: "1px solid " + C.border, borderRadius: 6, background: C.layer1, color: C.faint, fontFamily: "inherit", fontSize: 12.5, fontVariantNumeric: "tabular-nums", boxSizing: "border-box", cursor: "not-allowed", opacity: 0.65 },
       unit: { fontSize: 12, color: C.faint },
-      inputToggle: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", width: 28, height: 28, padding: 0, border: "none", background: "none", color: C.faint, fontFamily: "inherit", lineHeight: 1, cursor: "pointer" },
-      inputToggleOn: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", width: 28, height: 28, padding: 0, border: "none", borderRadius: 7, background: C.accentWash, color: C.accent, fontFamily: "inherit", lineHeight: 1, cursor: "pointer" },
+      inputToggle: { position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", width: 28, height: 28, padding: 0, border: "none", background: "none", color: C.faint, fontFamily: "inherit", lineHeight: 1, cursor: "pointer" },
+      inputToggleOn: { position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", width: 28, height: 28, padding: 0, border: "none", borderRadius: 7, background: C.accentWash, color: C.accent, fontFamily: "inherit", lineHeight: 1, cursor: "pointer" },
       toggleWrap: { position: "relative", display: "inline-flex", flex: "0 0 auto" },
-      teamHint: { position: "absolute", left: 0, bottom: "calc(100% + 8px)", zIndex: 20, display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 8, boxSizing: "border-box", width: 288, maxWidth: "70vw", padding: "10px 12px", border: "1px solid " + C.accent, borderLeft: "3px solid " + C.accent, borderRadius: 8, background: "var(--dsw-alias-bg-base, #FFFFFF)", boxShadow: "0 6px 20px rgba(0,0,0,0.16)", color: C.text, fontSize: 12.5, lineHeight: 1.55, textAlign: "left", whiteSpace: "normal" },
-      teamHintText: { flex: "1 1 auto", minWidth: 0 },
-      teamHintClose: { flex: "0 0 auto", width: 20, height: 20, padding: 0, border: "none", borderRadius: 4, background: "transparent", color: C.sub, fontFamily: "inherit", fontSize: 15, lineHeight: "20px", cursor: "pointer" },
+      teamHint: { position: "absolute", left: "50%", transform: "translateX(-50%)", bottom: "calc(100% + 10px)", zIndex: 20, display: "flex", flexDirection: "column", alignItems: "stretch", gap: 6, boxSizing: "border-box", width: "max-content", maxWidth: "min(264px, 70vw)", padding: "10px 12px", border: "1px solid " + C.border, borderRadius: 10, background: "var(--dsw-alias-bg-base, #FFFFFF)", boxShadow: "0 8px 24px rgba(0,0,0,0.14)", color: C.text, fontSize: 12, lineHeight: 1.55, textAlign: "left", whiteSpace: "normal" },
+      teamHintCaret: { position: "absolute", left: "50%", bottom: -5, width: 10, height: 10, marginLeft: -5, boxSizing: "border-box", background: "var(--dsw-alias-bg-base, #FFFFFF)", borderRight: "1px solid " + C.border, borderBottom: "1px solid " + C.border, transform: "rotate(45deg)", pointerEvents: "none" },
+      teamHintText: { display: "flex", flexDirection: "column", gap: 4, width: "100%", minWidth: 0 },
+      teamHintTitleRow: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 },
+      teamHintMark: { width: 6, height: 6, borderRadius: "50%", background: C.accent, flex: "0 0 auto" },
+      teamHintTitle: { fontSize: 12.5, fontWeight: 600, lineHeight: 1.4, color: C.text },
+      teamHintBody: { paddingLeft: 12, fontSize: 12, lineHeight: 1.6, color: C.sub, whiteSpace: "pre-line" },
+      teamHintClose: { flex: "0 0 auto", marginLeft: "auto", width: 20, height: 20, padding: 0, border: "none", borderRadius: 4, background: "transparent", color: C.sub, fontFamily: "inherit", fontSize: 15, lineHeight: "20px", cursor: "pointer" },
+      teamDot: { position: "absolute", top: 1, right: 1, width: 7, height: 7, borderRadius: "50%", background: "#E0A030", boxShadow: "0 0 0 1.5px var(--dsw-alias-bg-base, #FFFFFF)", pointerEvents: "none" },
       secondary: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", height: 24, padding: "0 10px", flex: "0 0 auto", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, fontFamily: "inherit", fontSize: 12, lineHeight: "20px", cursor: "pointer", whiteSpace: "nowrap" },
     }
     S.cardAlert = Object.assign({}, S.error, { margin: "8px 0 0" })
@@ -288,7 +295,15 @@ window.__ModuleLoader__.load({
       const [readFailed, setReadFailed] = useState(false)
       const [showToggle, setShowToggle] = useState(true)
       const [teamHint, setTeamHint] = useState(false)
+      /* The official teamwork switch is read-only for this plugin. When it is
+         off, the robot carries a persistent amber dot so the state survives a
+         dismissed hint. */
+      const [teamMode, setTeamMode] = useState(null)
+      /* 显式关闭后的 self 模式：标题显示 OFF · self mode，提示模型被收回成自执行。 */
+      const [selfMode, setSelfMode] = useState(false)
       const seq = useRef(0)
+      const tRef = useRef(t)
+      tRef.current = t
 
       useEffect(() => {
         if (!validSession) return undefined
@@ -300,6 +315,8 @@ window.__ModuleLoader__.load({
             const body = await requestJson("/session?sessionId=" + encodeURIComponent(sessionId), undefined, t)
             if (!live || own !== seq.current) return
             setEnabled(body.enabled === true)
+            setSelfMode(body.selfMode === true)
+            setTeamMode(body.teamMode === true ? true : body.teamMode === false ? false : null)
           } catch (error) {
             if (live && own === seq.current) setReadFailed(true)
           }
@@ -324,6 +341,49 @@ window.__ModuleLoader__.load({
         return () => { live = false }
       }, [validSession, t])
 
+      /* The official teamwork switch is host state this plugin never writes.
+         Re-read it when the tab regains visibility and on a slow timer while
+         the plugin is on, so the amber dot (and the hint) clears as soon as
+         the user enables the official switch. */
+      useEffect(() => {
+        if (!validSession || enabled !== true) return undefined
+        let live = true
+        const syncTeamMode = async () => {
+          try {
+            const body = await requestJson("/session?sessionId=" + encodeURIComponent(sessionId), undefined, tRef.current)
+            if (!live) return
+            const next = body.teamMode === true ? true : body.teamMode === false ? false : null
+            setTeamMode(next)
+            if (next === true) setTeamHint(false)
+          } catch (error) {
+            /* Advisory state only: a failed read keeps the last known value. */
+          }
+        }
+        const onVisible = () => {
+          if (typeof document !== "undefined" && document.visibilityState === "hidden") return
+          syncTeamMode()
+        }
+        const win = typeof window !== "undefined" && typeof window.addEventListener === "function" ? window : null
+        if (win) win.addEventListener("focus", onVisible)
+        if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+          document.addEventListener("visibilitychange", onVisible)
+          /* Clicking the official switch moves focus to it; sync right away
+             instead of waiting for the fallback timer. */
+          document.addEventListener("focusin", onVisible)
+        }
+        const timer = setInterval(syncTeamMode, 5000)
+        if (timer && typeof timer.unref === "function") timer.unref()
+        return () => {
+          live = false
+          if (win) win.removeEventListener("focus", onVisible)
+          if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+            document.removeEventListener("visibilitychange", onVisible)
+            document.removeEventListener("focusin", onVisible)
+          }
+          clearInterval(timer)
+        }
+      }, [validSession, enabled, sessionId])
+
       if (!validSession || readFailed || enabled === null || showToggle !== true) return null
 
       const toggle = async () => {
@@ -338,32 +398,41 @@ window.__ModuleLoader__.load({
           }, t)
           if (own !== seq.current) return
           if (typeof body.enabled === "boolean") setEnabled(body.enabled)
+          setSelfMode(body.selfMode === true)
+          setTeamMode(body.teamMode === true ? true : body.teamMode === false ? false : null)
           /* The official switch is never written by this plugin. If the server
              reports it off after an OFF -> ON click, show the one actionable
              hint (and clear it when the user switches back off). */
           if (next === true && body.teamMode === false) setTeamHint(true)
+          if (next === true && body.teamMode === true) setTeamHint(false)
           if (next === false) setTeamHint(false)
         } catch (error) {
           if (own === seq.current) setEnabled(!next)
         }
       }
 
-      const title = enabled ? "Leader ON" : "Leader OFF"
+      const title = enabled ? "Leader ON" : (selfMode ? "Leader OFF · self mode" : "Leader OFF")
       const hint = teamHint === true
         ? h("div", {
             style: S.teamHint,
-            role: "note",
+            role: "status",
+            "aria-live": "polite",
             "data-dsh-leader-team-hint": "1",
           },
-          h("span", { style: S.teamHintText }, t("teamHint")),
-          h("button", {
-            type: "button",
-            "data-dsh-leader-team-hint-close": "1",
-            title: t("teamHintClose"),
-            "aria-label": t("teamHintClose"),
-            style: S.teamHintClose,
-            onClick: () => { setTeamHint(false) },
-          }, "\u00d7"))
+          h("span", { style: S.teamHintCaret, "aria-hidden": "true", "data-dsh-leader-team-hint-caret": "1" }),
+          h("div", { style: S.teamHintText },
+            h("div", { style: S.teamHintTitleRow },
+              h("span", { style: S.teamHintMark, "aria-hidden": "true" }),
+              h("span", { style: S.teamHintTitle }, t("teamHint.title")),
+              h("button", {
+                type: "button",
+                "data-dsh-leader-team-hint-close": "1",
+                title: t("teamHintClose"),
+                "aria-label": t("teamHintClose"),
+                style: S.teamHintClose,
+                onClick: () => { setTeamHint(false) },
+              }, "\u00d7")),
+            h("span", { style: S.teamHintBody }, t("teamHint.body"))))
         : null
       return h("div", { style: S.toggleWrap, "data-dsh-leader-toggle-wrap": "1" },
         hint,
@@ -371,6 +440,7 @@ window.__ModuleLoader__.load({
           type: "button",
           "data-dsh-leader-input": "orchestration",
           "data-dsh-leader-toggle-state": enabled ? "on" : "off",
+          "data-dsh-leader-self-mode": selfMode ? "on" : "off",
           title: title,
           "aria-label": title,
           "aria-pressed": enabled ? "true" : "false",
@@ -381,7 +451,10 @@ window.__ModuleLoader__.load({
           h("path", { d: "M8 1.5v2.2M4.6 3.2 5.6 5", fill: "none", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" }),
           h("rect", { x: 3.2, y: 5, width: 9.6, height: 7.3, rx: 2.2, fill: "none", stroke: "currentColor", strokeWidth: 1.4 }),
           h("circle", { cx: 6, cy: 8.6, r: 0.9, fill: "currentColor" }),
-          h("circle", { cx: 10, cy: 8.6, r: 0.9, fill: "currentColor" }))))
+          h("circle", { cx: 10, cy: 8.6, r: 0.9, fill: "currentColor" })),
+        enabled === true && teamMode === false
+          ? h("span", { style: S.teamDot, "data-dsh-leader-team-dot": "1", "aria-hidden": "true" })
+          : null))
     }
 
     function LeaderPluginPage(props) {

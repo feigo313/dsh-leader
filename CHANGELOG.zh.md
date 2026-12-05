@@ -4,6 +4,23 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.5.4 (2026-12-05)
+
+### 变更
+
+- **关掉会话现在真的把派活权收回来。** 旧语义里 OFF 只代表「插件静默」：合同消失，但会话自身的派活惯性（以及宿主子代理工具）还在跑，于是机器人按钮显示 OFF、主代理却继续拉子代理。现在会话级**显式关闭**（按钮或带 session id 的 `/leader off`）会记录意图并把会话切到 **self 模式**：prompt 里只有一行——「Leader mode is OFF for this session: do the work yourself. Do not dispatch subagents, team tasks, or ralph; no [ROUTE] header is needed.」；默认 `selfMode: enforce` 下，派活调用（`subagent` / `subagent_fork` / `subagent_omp`、团队派活工具、`ralph`，以及 `run_code` 载荷里的字面派活调用）做调用级软拒，拒绝理由指回开关。这是软拒不是沙箱：工具仍可见、参数不改，`/leader on` 即恢复合同。从未显式关闭过的会话保持出厂静默（不注入、不拦）；`selfMode: 'advisory'` 只注入不拦，`selfMode: 'silent'` 恢复旧行为。
+
+### 新增
+
+- `selfMode` 配置键（`silent` / `advisory` / `enforce`，默认 `enforce`），PATCH 逐键校验。
+- `GET` / `POST /dsh-leader/api/session` 与 `GET /dsh-leader/api/state` 增加 `selfMode`；输入栏提示显示「Leader OFF · self mode」，并带 `data-dsh-leader-self-mode` 属性。
+- **输入栏提示卡。** 机器人按钮上方的官方协作提示改为以按钮为中心的紧凑箭头气泡：标题与说明分层、关闭钮在标题行、官方开关关着时机器人右上角常驻琥珀点。琥珀点在聚焦/可见性变化时以及每 5 秒重读 `/session`：开关打开即熄灭，再关回去会重新出现。
+
+### 说明
+
+- 从未显式关闭过的会话无变化：显式关闭才写会话状态，`/leader reset` 会清掉该记录。
+- 迁移：想保留旧的「OFF＝插件完全静默」行为，请在 `$DSH_HOME/dsh-leader/config.json` 写 `selfMode: 'silent'`，或 PATCH `/config`。
+
 ## 0.5.3 (2026-12-04)
 
 ### 变更

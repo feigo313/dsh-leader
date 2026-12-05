@@ -1,0 +1,112 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  SELF_MODE_LINE,
+  isSelfModeDispatchTool,
+  selfModeDenyReason,
+  selfModeEnabled,
+} from '../lib/self-mode.js'
+import { createLeaderRuntime } from '../index.js'
+
+const rootCtx = (id) => ({ agent: { id, session: { header: {} } } })
+const execOf = (name, args, id) => ({ name, arguments: args ?? {}, agent: { id, session: { header: {} } } })
+const allow = async () => ({ kind: 'allow' })
+
+async function withHome(fn) {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-leader-selfmode-'))
+  const prev = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    await mkdir(join(dir, 'dsh-leader'), { recursive: true })
+    return await fn(dir)
+  } finally {
+    if (prev === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prev
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+test('self 模式常量 / 工具集合 / 归一', () => {
+  assert.match(SELF_MODE_LINE, /^Leader mode is OFF for this session/)
+  assert.match(SELF_MODE_LINE, /do the work yourself/)
+  assert.equal(selfModeEnabled('advisory'), true)
+  assert.equal(selfModeEnabled('enforce'), true)
+  assert.equal(selfModeEnabled('silent'), false)
+  for (const name of ['subagent', 'subagent_fork', 'subagent_omp',
+    'team_task_create', 'agent_teams_create', 'agent_teams_send_message', 'ralph']) {
+    assert.equal(isSelfModeDispatchTool(name), true, name)
+  }
+  for (const name of ['read', 'grep', 'team_task_list', 'agent_teams_status', '', null, 42]) {
+    assert.equal(isSelfModeDispatchTool(name), false, String(name))
+  }
+  const reason = selfModeDenyReason('subagent')
+  assert.match(reason, /self 模式/)
+  assert.match(reason, /subagent/)
+  assert.match(reason, /不是物理限制/)
+})
+
+test('出厂 OFF 的新会话保持静默（没有显式关闭记录就不进 self 模式）', async () => {
+  await withHome(async () => {
+    const runtime = createLeaderRuntime({ ctx: {}, config: { selfMode: 'enforce' } })
+    assert.equal(runtime.text(rootCtx('root-fresh')), '')
+    const result = await runtime.preExecute(execOf('subagent', { prompt: 'x' }, 'root-fresh'), allow)
+    assert.equal(result.kind, 'allow')
+    assert.equal(runtime.status('root-fresh', true).selfMode, false)
+  })
+})
+
+test('显式关闭 + enforce：注入 self 指令，派活被软拒，非派活放行', async () => {
+  await withHome(async () => {
+    const runtime = createLeaderRuntime({ ctx: {}, config: { selfMode: 'enforce' } })
+    assert.equal(runtime.setSessionState('root-x', false).ok, true)
+
+    const text = runtime.text(rootCtx('root-x'))
+    assert.match(text, /Leader mode is OFF for this session/)
+    const status = runtime.status('root-x', true)
+    assert.equal(status.enabled, false)
+    assert.equal(status.selfMode, true)
+    assert.equal(status.lines, 1)
+
+    const denied = await runtime.preExecute(execOf('subagent', { prompt: 'x' }, 'root-x'), allow)
+    assert.equal(denied.kind, 'deny')
+    assert.match(denied.reason, /self 模式/)
+
+    const team = await runtime.preExecute(execOf('team_task_create', {}, 'root-x'), allow)
+    assert.equal(team.kind, 'deny')
+
+    const read = await runtime.preExecute(execOf('read', { file_path: 'a.js' }, 'root-x'), allow)
+    assert.equal(read.kind, 'allow')
+
+    // 代码载荷里的字面派活同样被拦
+    const payload = await runtime.preExecute(
+      execOf('run_code', { code: "await tools.subagent({ prompt: 'x' })" }, 'root-x'),
+      allow,
+    )
+    assert.equal(payload.kind, 'deny')
+
+    // 重新打开 → 合同恢复，self 模式退出
+    assert.equal(runtime.setSessionState('root-x', true).ok, true)
+    assert.match(runtime.text(rootCtx('root-x')), /Leader (?:合同|Contract)/)
+    assert.equal(runtime.status('root-x', true).selfMode, false)
+    assert.equal((await runtime.preExecute(execOf('subagent', { prompt: 'x' }, 'root-x'), allow)).kind, 'allow')
+  })
+})
+
+test('显式关闭 + advisory：只注入不拦；silent：旧行为完全静默', async () => {
+  await withHome(async () => {
+    const advisory = createLeaderRuntime({ ctx: {}, config: { selfMode: 'advisory' } })
+    assert.equal(advisory.setSessionState('root-a', false).ok, true)
+    assert.match(advisory.text(rootCtx('root-a')), /Leader mode is OFF for this session/)
+    assert.equal(advisory.status('root-a', true).selfMode, true)
+    assert.equal((await advisory.preExecute(execOf('subagent', { prompt: 'x' }, 'root-a'), allow)).kind, 'allow')
+
+    const silent = createLeaderRuntime({ ctx: {}, config: { selfMode: 'silent' } })
+    assert.equal(silent.setSessionState('root-s', false).ok, true)
+    assert.equal(silent.text(rootCtx('root-s')), '')
+    assert.equal(silent.status('root-s', true).selfMode, false)
+    assert.equal((await silent.preExecute(execOf('subagent', { prompt: 'x' }, 'root-s'), allow)).kind, 'allow')
+  })
+})

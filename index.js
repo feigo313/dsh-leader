@@ -36,7 +36,8 @@ import { createRuntimeConfig } from './lib/runtime-config.js'
 import { createHttpApi } from './lib/http-api.js'
 import { createSessionStore, dshHome } from './lib/session-state.js'
 import { PARSE_REASON, parseDispatchHeader } from './lib/route.js'
-import { DISPATCH_TOOLS, SELF_EXEC_EVENT, createSelfExecTracker } from './lib/self-exec.js'
+import { DISPATCH_TOOLS, SELF_EXEC_EVENT, createSelfExecTracker, payloadDispatchTools } from './lib/self-exec.js'
+import { SELF_MODE_LINE, isSelfModeDispatchTool, selfModeDenyReason, selfModeEnabled } from './lib/self-mode.js'
 import {
   appendTeamNotice,
   isTeamToolName,
@@ -698,6 +699,33 @@ export function createLeaderRuntime(options = {}) {
     return fallback
   }
 
+  /** 显式写入会话状态且 enabled=false 的会话；新装 / 从未开关过的会话不算。 */
+  function explicitSessionOff(sessionId) {
+    if (!sessionStoreOk || !sessionStore) return false
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return false
+    try {
+      const entry = sessionStore.entry(sessionId)
+      return Boolean(entry && entry.enabled === false)
+    } catch (error) {
+      degrade('session-state-entry', error, { session: sessionId })
+      return false
+    }
+  }
+
+  /**
+   * self 模式是否生效（2026-12-05）：显式关闭 + selfMode 非 silent + 当前确实未启用。
+   * 只有「用户亲手关掉过」的会话才进入 self 模式；出厂 OFF 的新会话保持零注入。
+   */
+  function selfModeActive(sessionId) {
+    try {
+      if (!selfModeEnabled(cfg().selfMode)) return false
+      if (effectiveEnabled(sessionId)) return false
+      return explicitSessionOff(sessionId)
+    } catch {
+      return false
+    }
+  }
+
   /**
    * 自动路径总闸（审计 F4）：生命周期记账、自动归档一律按父会话判 effectiveEnabled。
    * OFF 时这些自动路径直接静默退出——不写审计、不累计计数、不落盘、不归档。
@@ -729,13 +757,17 @@ export function createLeaderRuntime(options = {}) {
   function statusOf(sessionId, isRoot) {
     if (isRoot === true && sessionId) rememberRootSessionId(sessionId)
     const enabled = effectiveEnabled(sessionId)
+    const selfMode = !enabled && selfModeActive(sessionId)
     const config = cfg()
     const source = hasSessionOverride(sessionId) || state.globalTouched || configOverridden()
       ? 'override'
       : 'default'
-    const text = enabled && isRoot === true ? protocolText() : ''
+    const text = isRoot === true
+      ? (enabled ? protocolText() : (selfMode ? SELF_MODE_LINE : ''))
+      : ''
     return {
       enabled,
+      selfMode,
       source,
       lines: countLines(text),
       order: config.order,
@@ -905,7 +937,11 @@ export function createLeaderRuntime(options = {}) {
       if (!isRootSessionContext(context)) return ''
       const sessionId = getSessionId(context)
       rememberRootSessionId(sessionId)
-      if (!effectiveEnabled(sessionId)) return ''
+      if (!effectiveEnabled(sessionId)) {
+        // 显式关闭（按钮 / /leader off 写过会话状态）→ self 模式：注入一行反指令，
+        // 收回派活惯性。新装 / 从未开关过的会话仍是出厂静默（零注入）。
+        return selfModeActive(sessionId) ? SELF_MODE_LINE : ''
+      }
       const base = protocolText()
       // 团队开关提醒：宿主开关关着就追加 1 行提示；开着时逐字不变（teamNotice=off 等于升级前）。
       const withTeam = appendTeamNotice(base, teamProbe(context), cfg())
@@ -948,6 +984,7 @@ export function createLeaderRuntime(options = {}) {
     return [
       'Leader 合同状态',
       '  开关：' + (json.enabled ? '开' : '关') + '（来源：' + json.source + '）',
+      '  Self 模式：' + (json.selfMode ? '开（显式关闭，主代理自执行）' : '关'),
       '  会话：' + (json.isRoot ? '根会话' : '非根会话（不注入）')
         + '；sessionScoped=' + json.sessionScoped,
       '  注入文本：' + json.lines + ' 行；order=' + json.order,
@@ -1990,6 +2027,25 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
+  /**
+   * self 模式派活软拒（2026-12-05）：显式关闭的会话在 selfMode=enforce 下，
+   * 对三个 subagent 工具、团队派活与 ralph、以及代码载荷里的字面派活调用返回 deny。
+   * 不写审计（OFF 自动路径静默），不改参数、不摘工具、不冒充物理限制。
+   */
+  function selfModeDispatchDeny(exec, tool, sessionId) {
+    try {
+      if (cfg().selfMode !== 'enforce') return null
+      if (!selfModeActive(sessionId)) return null
+      const direct = isSelfModeDispatchTool(tool)
+      const payload = direct ? [] : payloadDispatchTools(tool, exec?.arguments)
+      if (!direct && payload.length === 0) return null
+      return { kind: 'deny', reason: selfModeDenyReason(direct ? tool : payload[0]) }
+    } catch (error) {
+      degrade('self-mode', error)
+      return null
+    }
+  }
+
   /** tools/pre-execute：派活门禁 + 主代理自我执行检测（selfExecCheck）。 */
   async function preExecute(exec, next) {
     const passThrough = async () => (typeof next === 'function' ? await next() : { kind: 'allow' })
@@ -2003,7 +2059,12 @@ export function createLeaderRuntime(options = {}) {
       if (isTeamToolName(tool)) noteTeamToolUse(exec, tool, sessionId)
       // F1：合同关闭后彻底不管（连 audit 都不记）—— self-execution 分支同样先判：
       // OFF 时直接放行，不 deny、不记 denied 审计（selfExecGate 内部还有一道同判做防御）。
-      if (!effectiveEnabled(sessionId)) return await passThrough()
+      // 例外（2026-12-05）：显式关闭且 selfMode=enforce 的会话进入 self 模式，
+      // 对派活类工具做调用级软拒，把「关掉开关」真正收回成主代理自执行。
+      if (!effectiveEnabled(sessionId)) {
+        const selfDenied = isRootSessionContext(exec) ? selfModeDispatchDeny(exec, tool, sessionId) : null
+        return selfDenied ?? await passThrough()
+      }
 
       // 非派活工具先过「主代理自我执行」检测；派活本身不是变更类调用，不会被它卡住。
       // 载荷里调派活工具的 run_code 在 classifySelfExec 里归类 dispatch，同样不计数、不被拦。
@@ -2640,6 +2701,7 @@ export function createLeaderRuntime(options = {}) {
     unsetConfig,
     subscribe,
     sessionEnabled,
+    selfMode: selfModeActive,
     rootAgentOf,
     setAgentsService,
     rootSessionId,
@@ -2723,6 +2785,7 @@ function createFallbackRuntime(config) {
     effortCatalog: () => ({ source: 'unavailable' }),
     status: () => ({
       enabled: false,
+      selfMode: false,
       source: 'default',
       lines: 0,
       order: cfg.order ?? 8000,
@@ -2785,6 +2848,7 @@ function createFallbackRuntime(config) {
     patchConfig: () => ({ ok: false, config: cfg, errors: ['运行期初始化失败'] }),
     subscribe: () => () => {},
     sessionEnabled: () => false,
+    selfMode: () => false,
     sessionOverridden: () => false,
     sessionStateAvailable: () => false,
     setSessionState: () => ({ ok: false, code: 'unavailable', reason: '运行期初始化失败' }),

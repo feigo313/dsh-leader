@@ -60,6 +60,21 @@ test('set 覆盖本会话，list 带 updatedAt（注入时钟）', (t) => {
   )
 })
 
+test('entry：显式条目返回 enabled/updatedAt，无条目或非法 id 返回 null', (t) => {
+  const dir = tempDir(t)
+  const store = createSessionStore({
+    filePath: join(dir, 'session-state.json'),
+    now: () => Date.parse('2026-01-02T03:04:05.000Z'),
+  })
+  assert.equal(store.entry('missing'), null)
+  assert.equal(store.entry(undefined), null)
+  assert.equal(store.entry(''), null)
+  assert.equal(store.set('s-on', true), true)
+  assert.deepEqual(store.entry('s-on'), { enabled: true, updatedAt: '2026-01-02T03:04:05.000Z' })
+  assert.equal(store.set('s-off', false), true)
+  assert.deepEqual(store.entry('s-off'), { enabled: false, updatedAt: '2026-01-02T03:04:05.000Z' })
+})
+
 test('updatedAt 跟随每次写入，clear 后回退 globalDefault', (t) => {
   const dir = tempDir(t)
   let clock = Date.parse('2026-02-03T00:00:00.000Z')

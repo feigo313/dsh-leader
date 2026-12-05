@@ -140,14 +140,15 @@ test('patch：各键逐一校验（布尔/数字/枚举/未知键）', (t) => {
     routeGate: 'bogus',
     showInputToggle: 'yes',
     teamNotice: 'bogus',
+    selfMode: 'bogus',
     reuseWindowMinutes: -1,
     auditLogMaxMB: 0,
     unknownKey: true,
   })
   assert.equal(bad.ok, false)
-  assert.equal(bad.errors.length, 8)
+  assert.equal(bad.errors.length, 9)
   for (const name of ['enabled', 'order', 'routeGate', 'showInputToggle',
-    'teamNotice', 'reuseWindowMinutes', 'auditLogMaxMB', 'unknownKey']) {
+    'teamNotice', 'selfMode', 'reuseWindowMinutes', 'auditLogMaxMB', 'unknownKey']) {
     assert.ok(bad.errors.some((message) => message.includes(name)), '应报错：' + name)
   }
   // 全部非法 ⇒ 不写文件

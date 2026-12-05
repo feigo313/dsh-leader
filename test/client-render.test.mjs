@@ -1031,6 +1031,18 @@ test("输入栏开关：英文 hover 提示随开关切换", async (t) => {
   assert.equal(toggleOf(tree).props.title, "Leader OFF")
 })
 
+test("输入栏开关：显式关闭的 self 模式在标题与 data 属性上标出", async (t) => {
+  const mounted = await mountInput(t, {
+    sessionId: "s-self",
+    session: { enabled: false, overridden: true, selfMode: true },
+  })
+  const button = toggleOf(mounted.tree)
+  assert.equal(button.props.title, "Leader OFF · self mode")
+  assert.equal(button.props["aria-label"], "Leader OFF · self mode")
+  assert.equal(button.props["data-dsh-leader-self-mode"], "on")
+  assert.equal(button.props["data-dsh-leader-toggle-state"], "off")
+})
+
 test("输入栏开关：没有 sessionId 不渲染也不发请求", async (t) => {
   const mounted = await mountInput(t, {})
   assert.equal(mounted.tree, null)
@@ -1073,16 +1085,45 @@ test("输入栏开关：OFF→ON 且官方开关关着 → 弹可关闭提示", 
   await flush()
   const tree = await mounted.render()
   const hint = oneAttr(tree, "data-dsh-leader-team-hint", "1")
+  assert.match(textOf(hint), /Teamwork is off/)
   assert.match(textOf(hint), /Enable agent teamwork/)
   assert.match(textOf(hint), /full permissions/)
+  assert.equal(hint.props.style.left, "50%", "hint is centered on the robot button")
+  assert.equal(hint.props.style.transform, "translateX(-50%)")
+  assert.equal(hint.props.role, "status", "hint is announced, not a static note")
+  assert.equal(attrCount(hint, "data-dsh-leader-team-hint-caret", "1"), 1, "hint carries a pointer caret")
+  assert.equal(attrCount(mounted.tree, "data-dsh-leader-team-dot", "1"), 0, "dot only appears after an ON click")
+  assert.equal(attrCount(tree, "data-dsh-leader-team-dot", "1"), 1, "team-mode dot marks the off official switch")
   assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "on")
 
   await oneAttr(tree, "data-dsh-leader-team-hint-close", "1").props.onClick()
   await flush()
   const closed = await mounted.render()
   assert.equal(attrCount(closed, "data-dsh-leader-team-hint", "1"), 0, "the hint is dismissible")
+  assert.equal(attrCount(closed, "data-dsh-leader-team-dot", "1"), 1, "dismissing the hint keeps the state dot")
   assert.equal(toggleOf(closed).props["data-dsh-leader-toggle-state"], "on",
     "dismissing the hint does not roll back our own state")
+})
+
+test("输入栏开关：官方协作开关打开后琥珀点自动消失", async (t) => {
+  const mounted = await mountInput(t, {
+    sessionId: "s-dot-sync",
+    session: { enabled: false, overridden: false },
+    sessionPost: { ok: true, sessionId: "s-dot-sync", enabled: true, overridden: true, teamMode: false },
+  })
+  await toggleOf(mounted.tree).props.onClick()
+  await flush()
+  let tree = await mounted.render()
+  assert.equal(attrCount(tree, "data-dsh-leader-team-dot", "1"), 1, "dot marks the off official switch")
+
+  mounted.server.enqueueSession({ ok: true, sessionId: "s-dot-sync", enabled: true, overridden: true, teamMode: true })
+  const onVisible = globalThis.document.listeners.get("visibilitychange")
+  assert.equal(typeof onVisible, "function", "the card watches for a return to the tab")
+  onVisible()
+  await flush()
+  tree = await mounted.render()
+  assert.equal(attrCount(tree, "data-dsh-leader-team-dot", "1"), 0, "dot clears once the official switch is on")
+  assert.equal(attrCount(tree, "data-dsh-leader-team-hint", "1"), 0, "hint clears too")
 })
 
 test("输入栏开关：中文环境提示文案为中文", async (t) => {

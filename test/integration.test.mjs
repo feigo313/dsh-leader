@@ -160,10 +160,12 @@ test('/leader status 的 JSON 可断言', async (t) => {
     'isRoot',
     'lines',
     'order',
+    'selfMode',
     'sessionScoped',
     'source',
   ])
   assert.equal(status.enabled, true)
+  assert.equal(status.selfMode, false)
   assert.equal(status.source, 'default')
   assert.equal(status.order, 8000)
   assert.equal(status.isRoot, true)
@@ -175,7 +177,8 @@ test('/leader status 的 JSON 可断言', async (t) => {
 test('会话级 on/off 只影响本会话；reset 恢复默认', async (t) => {
   const h = mount(t)
   await run(h, 'off', { id: 's1' })
-  assert.equal(h.ctx.section.text({ agent: { id: 's1' } }), '')
+  assert.match(h.ctx.section.text({ agent: { id: 's1' } }), /Leader mode is OFF for this session/)
+  assert.equal(statusOf((await run(h, 'status', { id: 's1' })).text).selfMode, true)
   assert.match(h.ctx.section.text({ agent: { id: 's2' } }), /Leader (?:合同|Contract)/)
 
   const status = statusOf((await run(h, 'status', { id: 's1' })).text)
