@@ -3002,6 +3002,8 @@ export function apply(ctx, config = {}) {
         backupPath: () => protocolBackupPath(),
       },
       rejectWrite: (request) => {
+        // 0.2.2-rc.2 起宿主已移除 connection.requestRejection：这里是有 guard 的空转，
+        // 保留只为更旧宿主的 fail-open 兼容，不要当成有效校验。
         const service = connectionService
         if (!service || typeof service.requestRejection !== 'function') return undefined
         try {
