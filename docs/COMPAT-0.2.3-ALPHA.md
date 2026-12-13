@@ -1,6 +1,6 @@
 # dsh-leader × DSH 0.2.3-alpha compatibility report
 
-Status: analysis complete for 0.2.3-alpha.4 (published on npm). No plugin code was changed.
+Status: analysis complete for 0.2.3-alpha.4 (published on npm). Plugin code changes since the report (models-source fallback) shipped in 0.5.7; see the 0.3.0-rc.1 addendum at the end.
 Plugin version analysed: dsh-leader 0.5.5 (G:\dsh-leader).
 Baseline used for comparison: @deepseek-ai/dsh 0.2.2-rc.5 (the version installed in the desktop runtime, per
 `runtime.json` desktopVersion 0.2.2-rc.5).
@@ -170,3 +170,21 @@ Worktree: `G:\dsh-leader-compat-worktree`, branch `compat/0.2.3-alpha`, forked f
 
 Remaining before this branch could ship: assemble a real 0.2.3 host (Node >= 24.22.3), run the client half in a
 React 19.3 browser, and re-run `npm run compat-check` against the final rc/beta tree.
+
+## Addendum — 0.3.0-rc.1 (2026-12-13)
+
+`@deepseek-ai/dsh` 0.3.0-rc.1 is on npm (`next` tag; `latest` is still 0.2.2-rc.5). Evidence collected for dsh-leader 0.5.7:
+
+- Breaking feed: the packaged `docs/upgrade-guide/` lists exactly one item in the v0.3.0 section — removal of
+  `@deepseek-ai/dsh-client-ui-rewind` (its `ctx.rewind` service, `rewind` Remote and retract control). dsh-leader
+  references `rewind` nowhere; `@deepseek-ai/dsh-client-ui-slots` still exists at 0.3.0-rc.1.
+- Enforcement is real: the same guide tree (v0.2.1-alpha.3 entry) documents that install and profile boot read
+  `engines.dsh` **before** DSH peer ranges and refuse out-of-range plugins as `incompatible-version`.
+- semver trap confirmed by node-semver CLI: `>=0.2.2-rc.5 <0.3.0` matches only `0.2.2-rc.5` and rejects
+  `0.2.3-alpha.4`, `0.3.0-alpha.1`, `0.3.0-rc.1`, `0.3.0`. 0.5.7 ships
+  `>=0.2.2-rc.5 <0.3.0 || >=0.2.3-0 <0.2.4-0 || >=0.3.0-rc.1 <0.4.0`: admits 0.2.2-rc.5 / 0.2.3-alpha.4 / 0.3.0-rc.1 / 0.3.0 / 0.3.1, refuses 0.2.2-rc.4 and 0.4.0.
+- Live smoke (desktop host whose app.asar reports `@deepseek-ai/dsh` 0.3.0-rc.1, 2026-12-13): dsh-leader loads as a
+  profile bundle; `GET /dsh-leader/api/state` returns 200 with config and session counters; `GET /dsh-leader/api/models`
+  returns 200 with `source=host-service` (`current()` still present at rc.1). Still unproven on 0.3.0: dispatch gate
+  with the contract enabled, and the client UI cards in a live browser.
+- Before widening past `<0.4.0`: re-run `npm run compat-check` against the final 0.3.0 GA tree.

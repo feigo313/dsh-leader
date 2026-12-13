@@ -4,6 +4,20 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.5.7 (2026-12-13)
+
+### Changed
+
+- **Adapted to DSH 0.3.0-rc.1.** `engines.dsh` widens to `>=0.2.2-rc.5 <0.3.0 || >=0.2.3-0 <0.2.4-0 || >=0.3.0-rc.1 <0.4.0`. The 0.5.6 range rejected the very host it was written for: under node-semver rules a bare `<0.3.0` also excludes `0.3.0-rc.1` (and every `0.2.3-alpha.x`, contradicting the compat report), and hosts enforce `engines.dsh` before peer ranges, refusing out-of-range installs as `incompatible-version`.
+
+### Added
+
+- `compat/0.2.3-alpha` merged in: `lib/models-source.js` now reads `allowedRoutes()`/`defaultRoute()` when a host has dropped `current()`; `scripts/compat-check.mjs` (`npm run compat-check`) probes every depended-on host interface against a DSH source tree; 6 migration tests; `docs/COMPAT-0.2.3-ALPHA.md` lands on `main` with a 0.3.0-rc.1 addendum (0.5.6 docs cited it, but it was never committed).
+
+### Verified
+
+- Live on a 0.3.0-rc.1 desktop host: the plugin loads and `GET /dsh-leader/api/state` / `GET /dsh-leader/api/models` answer through the host service; the 0.3.0 breaking feed has the single rewind item this plugin never referenced; `npm test` 363/363.
+
 ## 0.5.6 (2026-12-13)
 
 ### Added

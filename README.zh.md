@@ -86,7 +86,7 @@
 
 ## 宿主兼容性
 
-`dsh-leader` 0.5.6 在 `engines.dsh` 声明 DeepSeek Harness 宿主范围：`>=0.2.2-rc.5 <0.3.0`。插件只依赖稳定宿主契约（`systemPrompt.section`、`tools/pre-execute`、`subagent/start|end`、`session/disposed`、`commands`、`webServer`、`llm`、`$DSH_HOME`），对 0.2.3-alpha.4 的静态核验无硬 break（见 `docs/COMPAT-0.2.3-ALPHA.md`）。上界是保守的：**0.3.0 及更高宿主未经实测**，没有在 0.3.0 宿主上做过冒烟。认 `engines.dsh` 的宿主可拒绝范围外安装；实机安装拦截仍待验证。
+`dsh-leader` 0.5.7 在 `engines.dsh` 声明 DeepSeek Harness 宿主范围：`>=0.2.2-rc.5 <0.3.0 || >=0.2.3-0 <0.2.4-0 || >=0.3.0-rc.1 <0.4.0`（范围里的预发布分支是承重的：按 node-semver 规则，只写 `<0.3.0` 会连 `0.3.0-rc.1` 和全部 `0.2.3-alpha.x` 一起拒掉）。插件只依赖稳定宿主契约（`systemPrompt.section`、`tools/pre-execute`、`subagent/start|end`、`session/disposed`、`commands`、`webServer`、`llm`、`$DSH_HOME`），对 0.2.3-alpha.4 的静态核验无硬 break（见 `docs/COMPAT-0.2.3-ALPHA.md`）。0.3.0 线的升级指南 breaking 仅一条（移除 `@deepseek-ai/dsh-client-ui-rewind`），本插件从未引用它。0.3.0-rc.1 桌面宿主实测（asar 内 `@deepseek-ai/dsh` 0.3.0-rc.1，2026-12-13）：插件正常加载，`GET /dsh-leader/api/state` 与 `GET /dsh-leader/api/models` 返回 200；派活门禁在 0.3.0 宿主上尚未开合同实测。宿主自 v0.2.1-alpha.3 之后的版本起先按 `engines.dsh` 判兼容（见宿主升级指南），范围外安装会以 `incompatible-version` 拒绝。
 
 插件自身仍要求 Node.js 22 或更新；宿主可能要求更新的 Node（0.2.3-alpha.4 要求 `^24.22.3 || >=26.13.1`）。
 

@@ -4,6 +4,20 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.5.7 (2026-12-13)
+
+### 变更
+
+- **适配 DSH 0.3.0-rc.1。** `engines.dsh` 放宽为 `>=0.2.2-rc.5 <0.3.0 || >=0.2.3-0 <0.2.4-0 || >=0.3.0-rc.1 <0.4.0`。0.5.6 的范围恰好把目标宿主拒了：按 node-semver 规则，只写 `<0.3.0` 会连 `0.3.0-rc.1`（以及全部 `0.2.3-alpha.x`，与兼容报告自相矛盾）一起排除，而宿主在 peer 范围之前先按 `engines.dsh` 判兼容，范围外安装以 `incompatible-version` 拒绝。
+
+### 新增
+
+- 合并 `compat/0.2.3-alpha` 分支：宿主缺少 `current()` 时 `lib/models-source.js` 改读 `allowedRoutes()`/`defaultRoute()`；新增 `scripts/compat-check.mjs`（`npm run compat-check`）对 DSH 源码树逐项探测插件依赖的宿主接口；6 条迁移测试；`docs/COMPAT-0.2.3-ALPHA.md` 正式落 `main` 并补 0.3.0-rc.1 附录（0.5.6 文档通篇引用它却从未提交过）。
+
+### 验证
+
+- 0.3.0-rc.1 桌面宿主实测：插件加载，`GET /dsh-leader/api/state` 与 `GET /dsh-leader/api/models` 经宿主服务返回 200；0.3.0 线 breaking 仅 rewind 一条且本插件零引用；`npm test` 363/363。
+
 ## 0.5.6 (2026-12-13)
 
 ### 新增
