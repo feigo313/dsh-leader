@@ -29,7 +29,8 @@
     "assets/"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "compat-check": "node scripts/compat-check.mjs"
   },
   "dsh": {
     "bundle": {
