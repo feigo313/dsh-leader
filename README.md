@@ -84,6 +84,12 @@ Host routes, loopback only, method allowlist, request body up to 64 KB, JSON err
 
 `teamMode` is a read-only probe of the official "Enable agent teamwork" switch: the plugin calls `isEnabled` and never calls `setEnabled`, so it never writes the official switch.
 
+## Host compatibility
+
+`dsh-leader` 0.5.6 declares a DeepSeek Harness host range in `engines.dsh`: `>=0.2.2-rc.5 <0.3.0`. The plugin relies on stable host contracts (`systemPrompt.section`, `tools/pre-execute`, `subagent/start|end`, `session/disposed`, `commands`, `webServer`, `llm`, `$DSH_HOME`) and shows no hard break against 0.2.3-alpha.4 in static verification (`docs/COMPAT-0.2.3-ALPHA.md`). The upper bound is conservative: host **0.3.0 and later are not verified** — the plugin has not been smoke-tested on a 0.3.0 host. A host that honors `engines.dsh` can refuse an out-of-range install; live-install enforcement is still pending verification.
+
+The plugin itself still needs Node.js 22 or newer; the host may require a newer Node (0.2.3-alpha.4 asks for `^24.22.3 || >=26.13.1`).
+
 ## Install
 
 `dsh-leader` is a DeepSeek Harness plugin package. It declares a bundle patch (`cordis.patch.yml`) and a web client, has no runtime dependencies, and needs no build step. Node.js 22 or newer.

@@ -84,6 +84,12 @@
 
 `teamMode` 是官方「启用智能体团队协作」开关的只读探测：插件只调 `isEnabled`，不调 `setEnabled`，因此永不写官方开关。
 
+## 宿主兼容性
+
+`dsh-leader` 0.5.6 在 `engines.dsh` 声明 DeepSeek Harness 宿主范围：`>=0.2.2-rc.5 <0.3.0`。插件只依赖稳定宿主契约（`systemPrompt.section`、`tools/pre-execute`、`subagent/start|end`、`session/disposed`、`commands`、`webServer`、`llm`、`$DSH_HOME`），对 0.2.3-alpha.4 的静态核验无硬 break（见 `docs/COMPAT-0.2.3-ALPHA.md`）。上界是保守的：**0.3.0 及更高宿主未经实测**，没有在 0.3.0 宿主上做过冒烟。认 `engines.dsh` 的宿主可拒绝范围外安装；实机安装拦截仍待验证。
+
+插件自身仍要求 Node.js 22 或更新；宿主可能要求更新的 Node（0.2.3-alpha.4 要求 `^24.22.3 || >=26.13.1`）。
+
 ## 安装
 
 `dsh-leader` 是 DeepSeek Harness 的插件包：自带 bundle patch（`cordis.patch.yml`）与 Web 客户端，零运行时依赖、无需构建，要求 Node.js 22 或更新。

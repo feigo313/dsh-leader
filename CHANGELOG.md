@@ -4,6 +4,12 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.5.6 (2026-12-13)
+
+### Added
+
+- **Host compatibility declaration.** `package.json` now carries an `engines.dsh` range of `>=0.2.2-rc.5 <0.3.0`, so a host that honors `engines.dsh` can refuse an out-of-range install. The range follows `docs/COMPAT-0.2.3-ALPHA.md`: no hard break through 0.2.3-alpha.4 (static verification only), and 0.3.0+ is deliberately excluded because it has not been smoke-tested. A short compatibility note is added to `README.md`, `README.zh.md` and both marketplace descriptions.
+
 ## 0.5.5 (2026-12-06)
 
 ### Fixed
