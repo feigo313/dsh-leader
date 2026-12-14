@@ -728,6 +728,153 @@ test('postExecute 不吞下游异常；teamArchiveOnRetire 运行期打开即生
   )
 })
 
+/* ------------------------------------------------------------------ *
+ * 0.3.0 团队模型：teammate = subagent，subagent/end 即团队退役
+ * ------------------------------------------------------------------ */
+
+test('0.3.0 团队退员：team/mode 开启 + subagent 结束 → 立即归档，且不双重归档', async (t) => {
+  // reuseWindowMinutes=0：archiveOnComplete 的 timer 立刻到点，用来验证不会第二次调宿主。
+  const h = mount(t, { config: { teamArchiveOnRetire: true, reuseWindowMinutes: 0 } })
+  h.handlers.get('session/event')({ id: 'root-team' }, { type: 'team/mode', data: { enabled: true } })
+  h.handlers.get('subagent/start')({ runId: 'r-team-030', id: 'child-team-030', parentSessionId: 'root-team' })
+  h.handlers.get('subagent/end')({
+    runId: 'r-team-030',
+    id: 'child-team-030',
+    parentSessionId: 'root-team',
+    stopReason: 'completed',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+
+  const retireRows = h.runtime.readAudit().filter((row) => row.event === 'team-retire')
+  assert.equal(retireRows.length, 1)
+  assert.equal(retireRows[0].target, 'child-team-030')
+  assert.equal(retireRows[0].resolved, true)
+  assert.equal(retireRows[0].source, 'subagent-end')
+  // 团队退役已归档：归档成功会清掉自动归档 timer，即便到点也命中去重集合
+  assert.deepEqual(h.archived, ['child-team-030'])
+  assert.equal(h.archiveCalls.length, 1)
+  assert.equal(h.archiveCalls[0].options.stopActivity, false)
+})
+
+test('0.3.0 团队退员：teamArchiveOnRetire=false 时团队路径不归档', async (t) => {
+  // 关掉 archiveOnComplete 以隔离团队路径
+  const h = mount(t, { config: { teamArchiveOnRetire: false, archiveOnComplete: false } })
+  h.handlers.get('session/event')({ id: 'root-team-switch-off' }, {
+    type: 'team/mode',
+    data: { enabled: true },
+  })
+  h.handlers.get('subagent/start')({
+    runId: 'r-team-switch-off',
+    id: 'child-team-switch-off',
+    parentSessionId: 'root-team-switch-off',
+  })
+  h.handlers.get('subagent/end')({
+    runId: 'r-team-switch-off',
+    id: 'child-team-switch-off',
+    parentSessionId: 'root-team-switch-off',
+    stopReason: 'completed',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+
+  assert.deepEqual(h.archived, [])
+  assert.equal(h.runtime.readAudit().some((row) => row.event === 'team-retire'), false)
+})
+
+test('0.3.0 团队退员：团队模式关着或未知时不归档', async (t) => {
+  const h = mount(t, { config: { teamArchiveOnRetire: true, archiveOnComplete: false } })
+  h.handlers.get('session/event')({ id: 'root-team-mode-off' }, {
+    type: 'team/mode',
+    data: { enabled: false },
+  })
+  for (const [runId, childId, parentSessionId] of [
+    ['r-mode-off', 'child-mode-off', 'root-team-mode-off'],
+    // 该父会话从未收到 team/mode 事件：未知不等于开
+    ['r-mode-unknown', 'child-mode-unknown', 'root-team-mode-unknown'],
+  ]) {
+    h.handlers.get('subagent/start')({ runId, id: childId, parentSessionId })
+    h.handlers.get('subagent/end')({ runId, id: childId, parentSessionId, stopReason: 'completed' })
+  }
+  await new Promise((resolve) => setTimeout(resolve, 25))
+
+  assert.deepEqual(h.archived, [])
+  assert.equal(h.runtime.readAudit().some((row) => row.event === 'team-retire'), false)
+})
+
+test('0.3.0 团队退员：官方 isEnabled 读到开时直接归档（无需 team/mode 事件）', async (t) => {
+  tempHome(t)
+  const calls = []
+  const runtime = createLeaderRuntime({
+    ctx: {
+      get: (name) => {
+        if (name === 'agentTeams') return { isEnabled: () => true }
+        if (name === 'agents') return { get: (id) => ({ id }) }
+        return undefined
+      },
+    },
+    config: { enabled: true, teamArchiveOnRetire: true, archiveOnComplete: false },
+  })
+  t.after(() => runtime.dispose())
+  runtime.setWorkspaceRegistry({
+    archiveSession: async (id) => {
+      calls.push(id)
+    },
+  })
+  runtime.onSubagentStart({ runId: 'r-team-svc', id: 'child-team-svc', parentSessionId: 'root-team-svc' })
+  runtime.onSubagentEnd({
+    runId: 'r-team-svc',
+    id: 'child-team-svc',
+    parentSessionId: 'root-team-svc',
+    stopReason: 'completed',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+
+  assert.deepEqual(calls, ['child-team-svc'])
+  assert.ok(
+    runtime.readAudit().some((row) => row.event === 'team-retire' && row.source === 'subagent-end'),
+  )
+})
+
+test('0.3.0 团队退员：团队模式缓存随会话销毁清理', async (t) => {
+  const h = mount(t, { config: { teamArchiveOnRetire: true, archiveOnComplete: false } })
+  h.handlers.get('session/event')({ id: 'root-gone' }, { type: 'team/mode', data: { enabled: true } })
+  h.handlers.get('session/disposed')({ id: 'root-gone' })
+  // 会话已销毁：缓存清掉，之后的 subagent 结束不再当作团队退役
+  h.handlers.get('subagent/start')({ runId: 'r-gone', id: 'child-gone', parentSessionId: 'root-gone' })
+  h.handlers.get('subagent/end')({
+    runId: 'r-gone',
+    id: 'child-gone',
+    parentSessionId: 'root-gone',
+    stopReason: 'completed',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+
+  assert.deepEqual(h.archived, [])
+})
+
+test('0.3.0 团队退员：归档失败只记 degraded，不影响 subagent/end 记账', async (t) => {
+  const h = mount(t, {
+    config: { teamArchiveOnRetire: true, archiveOnComplete: false },
+    archiveImpl: async () => {
+      throw new Error('archive boom')
+    },
+  })
+  h.handlers.get('session/event')({ id: 'root-fail' }, { type: 'team/mode', data: { enabled: true } })
+  h.handlers.get('subagent/start')({ runId: 'r-fail', id: 'child-fail', parentSessionId: 'root-fail' })
+  h.handlers.get('subagent/end')({
+    runId: 'r-fail',
+    id: 'child-fail',
+    parentSessionId: 'root-fail',
+    stopReason: 'completed',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+
+  const rows = h.runtime.readAudit()
+  assert.ok(rows.some((row) => row.event === 'subagent-end' && row.id === 'child-fail'))
+  assert.ok(rows.some((row) => row.event === 'team-retire' && row.target === 'child-fail'))
+  assert.ok(rows.some((row) => row.event === 'degraded' && row.where === 'archive'))
+  assert.equal(h.runtime.status('root-fail', true).activeCount, 0)
+})
+
 test('F6 pre-execute 异常不调用 next（fail-open allow）', async (t) => {
   const h = mount(t, { config: { routeGate: 'enforce' } })
   const gate = h.handlers.get('tools/pre-execute')
@@ -1107,4 +1254,3 @@ test('OFF 总闸：team-retire 观察者不记审计、不自动归档', async (
   assert.equal(h.runtime.readAudit().filter((row) => row.event === 'team-retire').length, 0)
   assert.deepEqual(h.archived, [], 'OFF 期间不自动归档退役成员')
 })
-

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { apply, protocolText } from '../index.js'
 import { DEFAULT_CONFIG, normalizeConfig } from '../lib/config.js'
 import {
+  LEGACY_TEAM_TOOL_NAMES,
   TEAM_FALLBACK_LINE,
   TEAM_OFF_LINE,
   appendTeamNotice,
@@ -165,10 +166,22 @@ test('isTeamToolName：官方 team_task_* 与第三方 agent_teams_* 都算', ()
   assert.equal(isTeamToolName('agent_teams_create'), true)
   assert.equal(isTeamToolName('agent_teams_remove_member'), true)
   assert.equal(isTeamToolName('team_task_get'), true)
+  // legacy 官方名（0.2.1-rc.2 起被 subagent 取代）：旧宿主仍可能暴露，识别不能漏
+  assert.equal(isTeamToolName('spawn_teammate'), true)
+  assert.deepEqual([...LEGACY_TEAM_TOOL_NAMES], ['spawn_teammate'])
   assert.equal(isTeamToolName('subagent'), false)
   assert.equal(isTeamToolName('agent_teams'), false)
   assert.equal(isTeamToolName(''), false)
   assert.equal(isTeamToolName(null), false)
+})
+
+test('probeTeamAvailability：工具清单里只有 legacy spawn_teammate 也算团队可用', () => {
+  const agent = { id: 'root-1' }
+  const legacyOnly = { view: () => new Map([['read', {}], ['spawn_teammate', {}]]) }
+  assert.deepEqual(
+    probeTeamAvailability({ context: { agent, toolSet: legacyOnly } }),
+    { state: 'on', source: 'tools' },
+  )
 })
 
 test('resolveTeamService：没有 ctx.get / 服务形状不对时返回 null', () => {

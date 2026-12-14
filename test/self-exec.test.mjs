@@ -1171,6 +1171,11 @@ test('v2.2 分类：run_code 载荷含派活调用 → dispatch；写盘仍按 m
     classifySelfExec('run_code', { code: 'await tools.agent_teams_create({ name: "t" })' }).classification,
     'dispatch',
   )
+  // legacy 团队派活名 spawn_teammate（0.2.1-rc.2 起官方移除）仍按派活归类
+  assert.equal(
+    classifySelfExec('run_code', { code: 'await tools.spawn_teammate({ name: "w" })' }).classification,
+    'dispatch',
+  )
   assert.equal(classifySelfExec('code', { script: dispatchCode('subagent') }).classification, 'dispatch')
   assert.equal(
     classifySelfExec('python', { code: 'await tools.subagent({ prompt: "x" })' }).classification,

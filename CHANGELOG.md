@@ -4,6 +4,18 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.5.8 (2026-12-14)
+
+### Fixed
+
+- **Legacy `spawn_teammate` rejoins the dispatch lists.** The official team dispatch tool was replaced in v0.2.1-rc.2 (`subagent` / `subagent_fork`), but old hosts and third-party plugins may still expose it. It is recognized again by `DISPATCH_PAYLOAD_TOOLS`, so a `run_code` payload calling `tools.spawn_teammate(...)` is classified as `dispatch`, self mode (`enforce`) denies it, and `isTeamToolName` / tool-set probing treat it as a team tool. The `agent_teams_*` prefix recognition is unchanged.
+- **Team-retire archiving works on DSH 0.3.0.** 0.3.0 no longer has `agent_teams_remove_member`: a teammate is a continuable subagent entry. With `teamArchiveOnRetire=true`, a `subagent/end` whose parent root session is in team mode now archives that child immediately (`team-retire` audit row with `source: 'subagent-end'`, `stopActivity:false`) instead of doing nothing. Team mode reads the official `isEnabled` first and falls back to a cached `team/mode` session event (bounded map, cleared when the session is disposed). The legacy `agent_teams_remove_member` observer is kept for old hosts and third-party agent-teams plugins. Archiving stays best effort: a failure records `degraded`, and the normal auto-archive timer remains as a retry (a no-op once archived). The default remains `false`.
+
+### Tests
+
+- `spawn_teammate` coverage across the payload classifier, the self-mode deny list, `isTeamToolName` and tool-set probing.
+- 0.3.0 team-retire integration cases: `team/mode` on plus subagent end archives exactly once (no double archive with `archiveOnComplete`); `teamArchiveOnRetire=false` and team mode off/unknown do not archive; the official `isEnabled` path archives without a `team/mode` event; the cached mode is cleared on session dispose; a failed archive records `degraded` and leaves the `subagent/end` accounting intact.
+
 ## 0.5.7 (2026-12-13)
 
 ### Changed

@@ -204,6 +204,8 @@ const DEFAULT_SESSION_KEY = '(default)'
 const PUBLIC_FILE_SET = new Set(PUBLIC_FILES.map((file) => normalizeScope(file)))
 const MAX_TEAM_MEMBERS = 200
 const MAX_TEAM_NOTES = 200
+/** 团队模式（team/mode 事件）缓存上限：按 session id，超限淘汰最早写入的会话。 */
+const MAX_TEAM_MODE_SESSIONS = 200
 const MAX_TIMER_MS = 2_147_483_647
 /** F2：已归档 childId 的内存集合上限（只用于去重，超出淘汰最早记录）。 */
 const MAX_ARCHIVED_CHILDREN = 200
@@ -542,6 +544,8 @@ export function createLeaderRuntime(options = {}) {
     archiveInFlight: new Map(),
     teamMembers: new Map(),
     teamNotes: new Set(),
+    // 团队模式缓存：官方服务读不到时，team/mode 会话事件的最近值就是回退来源。
+    teamModes: new Map(),
     workspaceRegistry: null,
     timers: new Set(),
     disposed: false,
@@ -876,6 +880,19 @@ export function createLeaderRuntime(options = {}) {
     } catch {
       return null
     }
+  }
+
+  /**
+   * 团队模式判定（0.3.0）：优先读官方服务（teamModeOf → isEnabled），读不到（null）时
+   * 回退到 team/mode 会话事件缓存。两者都没有 → null（未知，绝不猜成开或关）。
+   * @returns {boolean|null}
+   */
+  function teamModeFor(sessionId) {
+    const live = teamModeOf(sessionId)
+    if (live !== null) return live
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return null
+    const cached = state.teamModes.get(sessionId)
+    return typeof cached === 'boolean' ? cached : null
   }
 
   /** 当前根会话 id（apply 期快照，供启动初始态对账用）。 */
@@ -1522,10 +1539,45 @@ export function createLeaderRuntime(options = {}) {
         abnormal,
         archived: false,
       })
-      if (childId) scheduleArchive(childId, runId, run.generation)
+      if (childId) {
+        // 0.3.0 团队模型：teammate 就是可继续的 subagent 条目（team/member 不再产生新事件），
+        // 团队模式下 subagent 结束即退役。archiveOnComplete 的 timer 仍照常挂：归档成功时
+        // 它会被清掉（即便到点也命中已归档集合空转），归档失败时正好充当复用窗口后的一次重试。
+        archiveTeamRetire(childId, parentSessionId)
+        scheduleArchive(childId, runId, run.generation)
+      }
       persistRuns()
     } catch (error) {
       degrade('subagent-end', error)
+    }
+  }
+
+  /**
+   * 0.3.0 团队退员（teammate = subagent）：父根会话处于团队模式时，subagent 结束即退役。
+   * 只在 teamArchiveOnRetire 打开时动作；尽力而为，任何异常只 degrade，
+   * 绝不抛进生命周期回调，也不改变 subagent/end 的记账。
+   * @returns {boolean} 是否已按团队退役路径发起归档
+   */
+  function archiveTeamRetire(childId, parentSessionId) {
+    try {
+      if (!cfg().teamArchiveOnRetire) return false
+      if (!childId || !parentSessionId) return false
+      if (teamModeFor(parentSessionId) !== true) return false
+      record({
+        event: 'team-retire',
+        tool: null,
+        name: null,
+        target: childId,
+        resolved: true,
+        source: 'subagent-end',
+      })
+      // 子代理已经结束：绝不向宿主请求停止活动（与自动归档同一口径）。
+      void archiveChild(childId, 'team-retire', { stopActivity: false })
+        .catch((error) => degrade('team-retire-archive', error, { target: childId }))
+      return true
+    } catch (error) {
+      degrade('team-retire', error, { target: childId ?? null })
+      return false
     }
   }
 
@@ -1583,6 +1635,8 @@ export function createLeaderRuntime(options = {}) {
     try {
       const sessionId = asString(session?.id) ?? asString(session?.header?.id)
       if (!sessionId) return
+      // 团队模式缓存属于该会话：销毁即清，避免长进程里残留旧开关值。
+      state.teamModes.delete(sessionId)
       // B1：切片登记是纯内存态，会话销毁即清空（不受自动路径总闸影响，避免登记泄漏）。
       try {
         registry.clearSession(sessionId)
@@ -1609,12 +1663,31 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
-  /** team/member 事件是团队退役时 name → session id 的映射来源；开关在回调内按实时配置判定。 */
+  /**
+   * 会话事件的两种用途：
+   * - team/mode：缓存官方团队开关的最近值，供团队模式判定的回退读取。它只是内存缓存
+   *   （有上限、会话销毁即清），不受 teamArchiveOnRetire 影响，运行期打开开关也能用上；
+   * - team/member：旧宿主 / 第三方 agent-teams 的 name → session id 映射来源，
+   *   只在 teamArchiveOnRetire 打开时维护（开关在回调内按实时配置判定）。
+   */
   function onSessionEvent(session, event) {
     try {
+      if (!isPlainObject(event)) return
+      const sessionId = getSessionId(session) ?? asString(session?.id) ?? asString(session?.header?.id)
+      if (event.type === 'team/mode') {
+        const data = isPlainObject(event.data) ? event.data : {}
+        if (typeof data.enabled !== 'boolean' || !sessionId) return
+        state.teamModes.set(sessionId, data.enabled)
+        while (state.teamModes.size > MAX_TEAM_MODE_SESSIONS) {
+          const oldest = state.teamModes.keys().next()
+          if (oldest.done) break
+          state.teamModes.delete(oldest.value)
+        }
+        return
+      }
       // m3：apply 期永远注册；开关关着时零副作用（运行期改配置后下一次事件即生效）。
       if (!cfg().teamArchiveOnRetire) return
-      if (!isPlainObject(event) || event.type !== 'team/member') return
+      if (event.type !== 'team/member') return
       const data = isPlainObject(event.data) ? event.data : {}
       const member = isPlainObject(data.member) ? data.member : {}
       const name = asString(member.name)

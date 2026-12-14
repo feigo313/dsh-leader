@@ -4,6 +4,18 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.5.8 (2026-12-14)
+
+### 修复
+
+- **legacy `spawn_teammate` 重新进入派活名单。** 官方团队派活工具在 v0.2.1-rc.2 被 `subagent` / `subagent_fork` 取代，但旧宿主与第三方插件仍可能暴露它。`DISPATCH_PAYLOAD_TOOLS` 重新识别它：`run_code` 载荷里调用 `tools.spawn_teammate(...)` 会归类为 `dispatch`，self 模式（`enforce`）会拒绝它，`isTeamToolName` 与工具清单探测也会把它当团队工具。`agent_teams_*` 前缀识别保持不变。
+- **团队退员归档在 DSH 0.3.0 上恢复生效。** 0.3.0 已没有 `agent_teams_remove_member`：teammate 就是可继续的 subagent 条目。`teamArchiveOnRetire=true` 时，父根会话处于团队模式的 `subagent/end` 现在会立即归档该子会话（`team-retire` 审计行带 `source: 'subagent-end'`，`stopActivity:false`），而不是什么都不做。团队模式先读官方 `isEnabled`，读不到回退缓存的 `team/mode` 会话事件（有上限的 Map，会话销毁即清）。旧宿主与第三方 agent-teams 插件的 `agent_teams_remove_member` 观察者保留。归档仍是尽力而为：失败只记 `degraded`，普通自动归档计时器留作重试（已归档后到点空转）。默认值仍是 `false`。
+
+### 测试
+
+- `spawn_teammate` 在载荷分类、self 模式 deny 名单、`isTeamToolName` 与工具清单探测上的覆盖。
+- 0.3.0 团队退员集成用例：`team/mode` 开启 + subagent 结束恰好归档一次（与 `archiveOnComplete` 不双重归档）；`teamArchiveOnRetire=false` 与团队模式关着/未知都不归档；官方 `isEnabled` 路径无需 `team/mode` 事件即可归档；缓存的团队模式随会话销毁清理；归档失败只记 `degraded`，`subagent/end` 记账不受影响。
+
 ## 0.5.7 (2026-12-13)
 
 ### 变更

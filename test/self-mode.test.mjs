@@ -36,7 +36,8 @@ test('self 模式常量 / 工具集合 / 归一', () => {
   assert.equal(selfModeEnabled('enforce'), true)
   assert.equal(selfModeEnabled('silent'), false)
   for (const name of ['subagent', 'subagent_fork', 'subagent_omp',
-    'team_task_create', 'agent_teams_create', 'agent_teams_send_message', 'ralph']) {
+    'team_task_create', 'agent_teams_create', 'agent_teams_send_message',
+    'spawn_teammate', 'ralph']) {
     assert.equal(isSelfModeDispatchTool(name), true, name)
   }
   for (const name of ['read', 'grep', 'team_task_list', 'agent_teams_status', '', null, 42]) {
@@ -76,6 +77,10 @@ test('显式关闭 + enforce：注入 self 指令，派活被软拒，非派活�
 
     const team = await runtime.preExecute(execOf('team_task_create', {}, 'root-x'), allow)
     assert.equal(team.kind, 'deny')
+
+    // legacy 团队派活名同样在 deny 名单里
+    const legacyTeam = await runtime.preExecute(execOf('spawn_teammate', {}, 'root-x'), allow)
+    assert.equal(legacyTeam.kind, 'deny')
 
     const read = await runtime.preExecute(execOf('read', { file_path: 'a.js' }, 'root-x'), allow)
     assert.equal(read.kind, 'allow')

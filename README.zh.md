@@ -42,7 +42,7 @@
 - **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不解析。单条派活正文上限 20000 字符（`MAX_PROMPT_CHARS`）：超长会在解析 `[ROUTE]` 头之前被拒，原因码 `prompt-too-long`，错误文案写明实际字符数；请拆成多条派活——改 `[ROUTE]` 头不会让它通过。
 - **模型 / effort 对账**：`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
 - **切片登记**：会话级 scope 表；同一产物路径只允许一个 owner（按声明判定）。公共文件（README / package.json / index.js / 锁文件）默认单 owner。`enforce` 下后到的冲突调用被整次拒绝，已派出的不撤销。
-- **生命周期**：`subagent/end` 记 runId / 子会话 id / 父会话 id / stopReason / 耗时；`activeCount` 按父会话分别计数。默认**自动归档**：完成的子代理在 `reuseWindowMinutes` 后归档，窗口内仍可复用，窗口外清出名单（`archiveOnComplete=true`，计时器 `unref`，进程可退出）。自动归档调 `archiveSession(childId, {stopActivity:false})`，不让宿主背着用户停活动；`/leader close <agent>` 传 `stopActivity:true`（活跃 / 未知会话错误分开提示）。每个自动计时器捕获自己这一代的 run，只清同代记录：同一 child id 期间起了新 run 时，在途归档不动新记录与计时器（如实报 `superseded`）。另两个归档时机：`session/disposed`（会话关闭）归档该会话已跟踪的直接子代理；`teamArchiveOnRetire=true` 时在 `agent_teams_remove_member` 成功后，用参数 / 结果 / `team/member` 映射解析 session id 归档，解析不到记 `degraded` 跳过。
+- **生命周期**：`subagent/end` 记 runId / 子会话 id / 父会话 id / stopReason / 耗时；`activeCount` 按父会话分别计数。默认**自动归档**：完成的子代理在 `reuseWindowMinutes` 后归档，窗口内仍可复用，窗口外清出名单（`archiveOnComplete=true`，计时器 `unref`，进程可退出）。自动归档调 `archiveSession(childId, {stopActivity:false})`，不让宿主背着用户停活动；`/leader close <agent>` 传 `stopActivity:true`（活跃 / 未知会话错误分开提示）。每个自动计时器捕获自己这一代的 run，只清同代记录：同一 child id 期间起了新 run 时，在途归档不动新记录与计时器（如实报 `superseded`）。另三个归档时机：`session/disposed`（会话关闭）归档该会话已跟踪的直接子代理；`teamArchiveOnRetire=true` 时团队退役立即归档。DSH 0.3.0 里 teammate 就是可继续的 subagent 条目，所以父根会话处于团队模式时，`subagent/end` 即归档该子会话（`team-retire` 审计行带 `source: 'subagent-end'`）；团队模式先读官方 `isEnabled`，读不到回退缓存的 `team/mode` 会话事件。旧宿主 / 第三方 agent-teams 插件的 `agent_teams_remove_member` 观察者保留：参数 / 结果 / `team/member` 映射解析到 session id 才归档，解析不到记 `degraded` 跳过。团队退役归档是尽力而为：失败只记 `degraded`，普通自动归档计时器留作重试（已归档后到点空转）。
 - **fail-open**：任何异常只记录不抛；`apply` 自身失败也不会让宿主加载失败。
 
 ## 自我执行检测
@@ -54,7 +54,7 @@
 - **读免费**：只读工具（`read`、`read_files`、`grep`、`glob`、`ops_read_*`、`ops_stat`、`list_*`）不计数、不清零、不拦。
 - **变更类记账**：写工具、带 `file_path` / `path` 或 `write` 参数的调用、shell 里的明显写盘命令（重定向、`tee`、`sed -i`、`dd of=`、git 写子命令、PowerShell 写 cmdlet），以及 `run_code` / `code` / `python` 里调用 fs 写盘 API 的代码（`fs.writeFile`、`writeFileSync`、`appendFile`、`rename`、`copyFile`、`unlink`、`mkdir`、`createWriteStream`、Python `open(..., 'w')`、`write_text`、`shutil.copy`、`os.remove`）。按「不同路径」在会话内累计，同一文件反复改只算 1 条；嵌套 `edits[]` 与补丁正文（`+++` 文件头、`*** Update File:`、`diff --git`）按每个文件计，Windows 路径折叠大小写；解析不出路径的变更类调用按「一次调用 = 一条未知路径」折算。
 - **run 记账**：`shell` / `pwsh` / `ops_bash` / `terminal_send` / 既非 mutation 也非派活的 `run_code` 各计 1 次，落在 `selfExecRunWindowMinutes`（默认 10 分钟）滑动窗口里。没有命令白名单：`npm test` 与 `git status` 一样计数。被拒调用不计数，窗口过期自愈。
-- **代码载荷派活（v2.2）**：`run_code` / `code` / `python` / `node` 载荷里实际调用派活工具——`tools.subagent(...)`、`tools.subagent_fork(...)`、`tools.subagent_omp(...)`、`tools.agent_teams_*` 派活族、`tools.team_task_create`、`tools.ralph`——时整次调用归类 `dispatch`：不计数、不拦、不占 run 窗口。载荷同时写盘仍按 `mutation` 计；只出现在字符串或注释里的名字不算。该分类不授予豁免——只有真实的 `subagent/start` 才授予。
+- **代码载荷派活（v2.2）**：`run_code` / `code` / `python` / `node` 载荷里实际调用派活工具——`tools.subagent(...)`、`tools.subagent_fork(...)`、`tools.subagent_omp(...)`、`tools.agent_teams_*` 派活族、`tools.spawn_teammate`（legacy 官方团队名）、`tools.team_task_create`、`tools.ralph`——时整次调用归类 `dispatch`：不计数、不拦、不占 run 窗口。载荷同时写盘仍按 `mutation` 计；只出现在字符串或注释里的名字不算。该分类不授予豁免——只有真实的 `subagent/start` 才授予。
 - **触线**：第 2 条不同变更路径，或窗口内第 3 次 run 动作（`selfExecRunThreshold`，默认 3）。
 - **结果**：`audit` 往 `audit.jsonl` 记一条 `self-execution` 事件后放行；`enforce` 拒绝这一次调用——被拒的调用不算已执行，工具仍可见、参数不改，重试仍会被拒。派活本身不受这条检测影响，不会把会话卡死。被拒后不要重试同一调用、等窗口过期或 reset 门禁：仍需工具就立即真实派活；若通过 `run_code` 派活，代码必须实际执行字面派活调用，不能只提到它。
 - **关闭方式**：设置页的「门禁强度」卡会把 `selfExecCheck` 与 `selfExecReadRun` 连同两个派活门禁键一起改，没有单独的控件；只改其中一个键时，直接写运行期配置层 `$DSH_HOME/dsh-leader/config.json` 的 `{"selfExecCheck":"off"}` 或 `{"selfExecReadRun":"off"}`，删掉该键回到默认档；`/leader reset` 清空本会话计数与豁免状态。
@@ -116,7 +116,7 @@
 | `reuseWindowMinutes` | `15` | 仅 `archiveOnComplete=true` 时生效 |
 | `showInputToggle` | `true` | 是否渲染输入栏机器人按钮（仅 UI 可见性，不控制插件启停）。点击该按钮是开启会话的主入口：它通过 `POST /api/session` 切换会话级编排，插件出厂关闭 |
 | `selfMode` | `enforce` | 显式关闭的会话进入什么模式：`silent`（旧行为）、`advisory`（只注入 self 指令，不拦）、`enforce`（注入 + 对派活工具做调用级软拒）。从未显式关闭的会话始终静默 |
-| `teamArchiveOnRetire` | `false` | 团队退役后归档（监听 `agent_teams_remove_member`；id 解析不到则跳过） |
+| `teamArchiveOnRetire` | `false` | 团队退役后归档：0.3.0 上是团队模式根会话（`isEnabled` 或缓存的 `team/mode` 事件）下结束的子代理，另保留旧 `agent_teams_remove_member` 观察者；id 解析不到则跳过 |
 | `teamNotice` | `auto` | `auto` / `off`：对官方团队开关的只读探测。宿主开关关闭或读不到时，`auto` 在合同后追加一行提醒；`off` 不探测、不追加。插件永不写官方开关 |
 | `auditLogMaxMB` | `5` | `audit.jsonl` 轮转上限（当前 + 2 份归档） |
 
@@ -159,7 +159,7 @@
 
 - 不摘工具、不改参数、不冒充物理限制；`deny` 不是沙箱。
 - 只按声明判冲突，不读磁盘、不验声明属实。
-- 团队退役归档是尽力而为：参数 / 结果 / `team/member` 映射能解析出 session id 才归档，解析不到只记 `degraded`，不猜。
+- 团队退役归档是尽力而为：0.3.0 上只在父根会话确知处于团队模式时归档结束的子代理；旧路径仍是参数 / 结果 / `team/member` 映射能解析出 session id 才归档；解析不到只记 `degraded`，不猜。
 - 模型菜单行（`conversation.input.model.options`）未做：会话级开关走 `/leader on|off` 或 `POST /dsh-leader/api/session`。子代理递归深度、并行数与允许模型由 DSH 官方子智能体页设置，插件既不复制允许列表，也不接管默认模型。
 
 ## 不做什么
