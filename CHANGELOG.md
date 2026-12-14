@@ -4,6 +4,15 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.5.9 (2026-12-14)
+
+### Changed
+
+- **OFF now really means off.** Every off session - including a factory-fresh one with no recorded toggle - is in self mode: the prompt carries the one-line self directive and, under `selfMode: enforce` (the default), dispatch calls are denied at the call level. The input-bar button is the delegation master switch: only ON allows dispatch. `selfMode: silent` keeps the old fully-silent behavior, and `advisory` injects the line without blocking.
+### Tests
+
+- Factory-off sessions now assert self-mode injection and dispatch denial; a globally-on session asserts no self mode.
+
 ## 0.5.8 (2026-12-14)
 
 ### Fixed

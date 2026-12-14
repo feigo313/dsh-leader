@@ -703,28 +703,15 @@ export function createLeaderRuntime(options = {}) {
     return fallback
   }
 
-  /** 显式写入会话状态且 enabled=false 的会话；新装 / 从未开关过的会话不算。 */
-  function explicitSessionOff(sessionId) {
-    if (!sessionStoreOk || !sessionStore) return false
-    if (typeof sessionId !== 'string' || sessionId.length === 0) return false
-    try {
-      const entry = sessionStore.entry(sessionId)
-      return Boolean(entry && entry.enabled === false)
-    } catch (error) {
-      degrade('session-state-entry', error, { session: sessionId })
-      return false
-    }
-  }
-
   /**
-   * self 模式是否生效（2026-12-05）：显式关闭 + selfMode 非 silent + 当前确实未启用。
-   * 只有「用户亲手关掉过」的会话才进入 self 模式；出厂 OFF 的新会话保持零注入。
+   * self 模式是否生效（2026-12-14 扩展）：任何 OFF 会话 + selfMode 非 silent。
+   * Boss 定的「关＝真关」：不只用户亲手关掉过的会话，出厂 OFF 的新会话同样进入
+   * self 模式（注入一行自执行指令；enforce 下调用层软拒派活）。按钮 ON 才放行派活。
    */
   function selfModeActive(sessionId) {
     try {
       if (!selfModeEnabled(cfg().selfMode)) return false
-      if (effectiveEnabled(sessionId)) return false
-      return explicitSessionOff(sessionId)
+      return !effectiveEnabled(sessionId)
     } catch {
       return false
     }
@@ -761,7 +748,7 @@ export function createLeaderRuntime(options = {}) {
   function statusOf(sessionId, isRoot) {
     if (isRoot === true && sessionId) rememberRootSessionId(sessionId)
     const enabled = effectiveEnabled(sessionId)
-    const selfMode = !enabled && selfModeActive(sessionId)
+    const selfMode = selfModeActive(sessionId)
     const config = cfg()
     const source = hasSessionOverride(sessionId) || state.globalTouched || configOverridden()
       ? 'override'

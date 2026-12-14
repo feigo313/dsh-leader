@@ -554,7 +554,7 @@ test('PATCH /config：enabled=false 实时改变注入（section 文本走实时
 
   const off = await call(route, { method: 'PATCH', url: api('/config'), body: { enabled: false } })
   assert.equal(off.status, 200)
-  assert.equal(h.runtime.text({}), '')
+  assert.match(h.runtime.text({}), /^Leader mode is OFF for this session/)
   const state = await call(route, { url: api('/state') })
   assert.equal(state.json.enabled, false)
 
@@ -624,7 +624,7 @@ test('优先级修复：覆盖为 on 时 PATCH enabled=false 同样立刻生效'
   const state = await call(route, { url: api('/state') })
   assert.equal(state.json.enabled, false)
   assert.equal(state.json.globalOverride, false)
-  assert.equal(h.runtime.text({}), '')
+  assert.match(h.runtime.text({}), /^Leader mode is OFF for this session/)
 })
 
 test('PATCH /config：非法值 400，合法键仍生效', async (t) => {
@@ -1025,7 +1025,7 @@ test('webServer 反复未就绪：同一回调多次触发只记一次 degraded'
   assert.equal(degraded.length, 1)
 })
 
-test('GET /state：lines/enabled 与 statusOf 精确等值（OFF=0；会话级覆盖优先）', async (t) => {
+test('GET /state：lines/enabled 与 statusOf 精确等值（OFF=1 行 self 指令；会话级覆盖优先）', async (t) => {
   const h = harness(t)
   const route = prefixRoute(h.routes)
   // statusOf 是 /leader status 的同一函数：/state.lines 必须严格相等，不能只断言 > 0。
@@ -1047,7 +1047,7 @@ test('GET /state：lines/enabled 与 statusOf 精确等值（OFF=0；会话级�
   const globalOff = await call(route, { url: api('/state') })
   assert.equal(globalOff.json.enabled, false)
   assert.equal(globalOff.json.lines, linesOf(null), 'OFF 时 /state.lines 与 statusOf 精确相等')
-  assert.equal(globalOff.json.lines, 0)
+  assert.equal(globalOff.json.lines, 1, 'OFF 注入一行 self 指令')
 
   const scopedOn = await call(route, { url: api('/state?sessionId=s-on') })
   assert.equal(scopedOn.json.enabled, true, '会话级 ON 时不得显示 OFF')

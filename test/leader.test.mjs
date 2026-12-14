@@ -32,8 +32,13 @@ test('子代理 / 嵌套 / 有父会话一律不注入', () => {
   assert.equal(s.text(child), '')
 })
 
-test('enabled=false 时不注入', () => {
+test('enabled=false 时注入 self 模式指令（关＝真关）', () => {
   const s = mount({ enabled: false })
+  assert.match(s.text({}), /^Leader mode is OFF for this session/)
+})
+
+test('enabled=false + selfMode=silent 时不注入', () => {
+  const s = mount({ enabled: false, selfMode: 'silent' })
   assert.equal(s.text({}), '')
 })
 
@@ -91,4 +96,3 @@ test('坏 runs.json 不会让运行期初始化失败（TDZ 回归）', async ()
     await rm(dir, { recursive: true, force: true })
   }
 })
-

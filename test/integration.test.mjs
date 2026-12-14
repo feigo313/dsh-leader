@@ -119,9 +119,9 @@ function dispatchExec(prompt, extra = {}) {
   return { name: 'subagent', arguments: { prompt, ...extra }, agent: { id: 'root-1' } }
 }
 
-test('enabled=false 不注入；order 默认为 8000', (t) => {
+test('enabled=false 注入 self 模式指令；order 默认为 8000', (t) => {
   const h = mount(t, { config: { enabled: false } })
-  assert.equal(h.ctx.section.text({}), '')
+  assert.match(h.ctx.section.text({}), /^Leader mode is OFF for this session/)
   assert.equal(h.ctx.section.order, 8000)
   assert.equal(h.ctx.section.interpolate, false)
 })
@@ -137,7 +137,7 @@ test('sessionScoped=false 时 /leader off 写全局运行期开关', async (t) =
 
   const off = await run(h, 'off', {})
   assert.equal(off.kind, 'success')
-  assert.equal(h.ctx.section.text({}), '')
+  assert.match(h.ctx.section.text({}), /^Leader mode is OFF for this session/)
 
   const status = statusOf((await run(h, 'status', {})).text)
   assert.equal(status.sessionScoped, false)
@@ -573,21 +573,22 @@ test('F2 /leader close 传 stopActivity，并区分活跃/未知错误', async (
   assert.match(unknownResult.text, /不认识该 session id/)
 })
 
-test('F1 /leader off 后 enforce 门禁彻底放行', async (t) => {
+test('F1 /leader off 后 self 模式拒绝派活；/leader on 后回到 [ROUTE] 门禁', async (t) => {
   const h = mount(t, { config: { routeGate: 'enforce' } })
   const gate = h.handlers.get('tools/pre-execute')
   await run(h, 'off', {})
 
   let nextCalls = 0
-  const allowed = await gate(
+  const deniedOff = await gate(
     { name: 'subagent', arguments: { prompt: '没有头的任务' }, agent: { id: 'root-1' } },
     async () => {
       nextCalls += 1
       return { kind: 'allow' }
     },
   )
-  assert.deepEqual(allowed, { kind: 'allow' })
-  assert.equal(nextCalls, 1)
+  assert.equal(deniedOff.kind, 'deny')
+  assert.match(deniedOff.reason, /self 模式/)
+  assert.equal(nextCalls, 0)
 
   await run(h, 'on', {})
   const denied = await gate(
@@ -598,7 +599,8 @@ test('F1 /leader off 后 enforce 门禁彻底放行', async (t) => {
     },
   )
   assert.equal(denied.kind, 'deny')
-  assert.equal(nextCalls, 1)
+  assert.doesNotMatch(denied.reason, /self 模式/)
+  assert.equal(nextCalls, 0)
 })
 
 test('F3 会话关闭时归档已跟踪子代理', async (t) => {

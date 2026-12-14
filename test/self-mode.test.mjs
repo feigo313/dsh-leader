@@ -49,13 +49,25 @@ test('self 模式常量 / 工具集合 / 归一', () => {
   assert.match(reason, /不是物理限制/)
 })
 
-test('出厂 OFF 的新会话保持静默（没有显式关闭记录就不进 self 模式）', async () => {
+test('出厂 OFF 的新会话同样进入 self 模式（关＝真关），派活被软拒、非派活放行', async () => {
   await withHome(async () => {
     const runtime = createLeaderRuntime({ ctx: {}, config: { selfMode: 'enforce' } })
-    assert.equal(runtime.text(rootCtx('root-fresh')), '')
+    assert.match(runtime.text(rootCtx('root-fresh')), /Leader mode is OFF for this session/)
     const result = await runtime.preExecute(execOf('subagent', { prompt: 'x' }, 'root-fresh'), allow)
+    assert.equal(result.kind, 'deny')
+    assert.equal(runtime.status('root-fresh', true).selfMode, true)
+    const read = await runtime.preExecute(execOf('read', { file_path: 'a.js' }, 'root-fresh'), allow)
+    assert.equal(read.kind, 'allow')
+  })
+})
+
+test('全局 ON 的会话不进 self 模式，派活放行', async () => {
+  await withHome(async () => {
+    const runtime = createLeaderRuntime({ ctx: {}, config: { enabled: true, selfMode: 'enforce' } })
+    assert.equal(runtime.status('root-on', true).selfMode, false)
+    assert.doesNotMatch(runtime.text(rootCtx('root-on')), /Leader mode is OFF/)
+    const result = await runtime.preExecute(execOf('subagent', { prompt: 'x' }, 'root-on'), allow)
     assert.equal(result.kind, 'allow')
-    assert.equal(runtime.status('root-fresh', true).selfMode, false)
   })
 })
 
