@@ -1,0 +1,104 @@
+# dsh-leader 项目上下文
+
+> 快照：2026-12-14（+08）· `main` @ `a722fd0` · v0.5.9
+> 来源：CHANGELOG 0.5.3–0.5.9、git/gh/npm 现场查询、宿主 asar 解包核对、`$DSH_HOME/dsh-leader` 运行态。
+> 读法：`AGENTS.md` 是操作规则；本文件是接手前的现状与易错点；逐版历史看 `CHANGELOG.md`。不要把本文件当对外文案。
+
+## 1. 它是什么
+
+DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条通道（合同注入、子代理生命周期记账、`[ROUTE]` 派活门禁/自我执行门禁）、子代理自动归档、插件详情页四张卡和本地 HTTP API。它不是编排器，也不是团队运行时；不做 worktree 隔离、并发控制、上下文压缩或磁盘清理。
+
+出厂 `enabled:false`。自 0.5.9 起 **OFF 是绝对禁用**：任何关闭的会话（包括从未按过按钮的新会话）都进入 self 模式，注入一行自执行指令，并在默认 `enforce` 下对派活类工具做调用级软拒；输入栏机器人按钮就是委派总闸，只有 ON 才放行派活。`selfMode: silent` 可退回旧的完全静默，`advisory` 只注入不拦。
+
+## 2. 发布状态（三端）
+
+| 端 | 状态 |
+| --- | --- |
+| 仓库 | `package.json` 0.5.9；HEAD `a722fd0`；`origin/main` 同；annotated tag `v0.5.9` |
+| GitHub Release | `v0.5.9 - OFF means truly off`，2026-12-14 14:26 +08，带 `dsh-leader-0.5.9.tgz` |
+| npm | 官方源 `latest = 0.5.9`（本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
+| 市场条目 | `docs/market-entry.yml` 已按 0.5.9 口径更新；PR **#22936 OPEN**，前一版 #22916 已关闭 |
+| 测试 | `npm test` = **372/372**；无 lint / typecheck / build |
+
+发布链：改版本 → 双语 CHANGELOG/README + market-entry → 重钉 `package.json.readme` → commit → annotated tag → `npm publish` → push → GitHub Release → 市场 PR。每一步出站都要 Boss 明确授权。
+
+## 3. 0.5.3 → 0.5.9 的变化
+
+- **0.5.3**：HTTP 写路由先问宿主 `connection.requestRejection`，401/403 在任何本地检查前拒绝；服务/方法缺失或抛错时 fail-open 到原有保护（loopback、方法白名单、JSON content-type、跨站检查、64 KB）。`GET` 不经过该检查。
+- **0.5.4**：显式关闭的会话进入 **self mode**（`silent` / `advisory` / `enforce`，默认 `enforce`）；新增 composer 提示卡、琥珀点、`data-dsh-leader-self-mode`，`/session` 与 `/state` 带 `selfMode`。
+- **0.5.5**：README 与 self mode 对齐；删除未使用的 `normalizeSelfMode`；补测试。
+- **0.5.6**：声明 `engines.dsh`，但范围写错：`>=0.2.2-rc.5 <0.3.0` 在 node-semver 下也会排除 `0.3.0-rc.1` 和所有 `0.2.3-alpha.x`。
+- **0.5.7**：修正范围；合并 `compat/0.2.3-alpha`（`models-source` 回退 `allowedRoutes()`/`defaultRoute()`；`scripts/compat-check.mjs`；6 个迁移测试；`docs/COMPAT-0.2.3-ALPHA.md` 带 0.3.0-rc.1 附录）。
+- **0.5.8**：legacy `spawn_teammate` 重新进入派活载荷与 self mode deny 口径；0.3.0 团队退员归档改走 `subagent/end`（团队模式下），团队模式优先读官方 `isEnabled`、回退 `team/mode` 事件缓存；旧的 `agent_teams_remove_member` 观察者保留给旧宿主/第三方。测试 370。
+- **0.5.9**：OFF＝真关。`selfModeActive` 不再要求“显式关闭过”，任何 OFF 会话都生效；按钮 ON/OFF 成为绝对启用/禁用。输入栏图标保持原单机器人头（多头方案在 18px 下不可辨，Boss 拍板放弃）。测试 372。
+
+## 4. 宿主兼容口径（最容易说错）
+
+- 当前 `engines.dsh`：`>=0.2.2-rc.5 <0.3.0 || >=0.2.3-0 <0.2.4-0 || >=0.3.0-rc.1 <0.4.0`。两个 prerelease 分支是承重的，不要简化回 `<0.3.0`。
+- node-semver 陷阱：`0.2.3-alpha.4 < 0.2.3-alpha-0`，所以下界必须是数字 `>=0.2.3-0`，不能写 `>=0.2.3-alpha-0`。
+- 宿主自 v0.2.1-alpha.3 之后的版本线**先执行 `engines.dsh`**，再退回 peer ranges；范围不符会直接拒绝安装，不是“待验证”。
+- **本机宿主现状（2026-12-14 实测）**：`D:\DeepSeek Harness\resources\app.asar` 内 `dsh/package.json` = `@deepseek-ai/dsh-desktop-runtime` **0.3.0-rc.1**；`dsh -V` = 0.3.0-rc.1；exe FileVersion = 0.3.0-rc.1。不要再引用“运行中的桌面 asar 是 0.2.2-rc.5”的旧结论。
+- 0.3.0 的 breaking feed 只有一条：移除 `@deepseek-ai/dsh-client-ui-rewind`。本插件从未引用它。
+- **静态兼容（2026-12-14）**：从 app.asar 解包出 392 个 `@deepseek-ai/*` 包后跑 `node scripts/compat-check.mjs --dsh <解包根>` → **PASS**，17 个探针全 OK；`subagentModelSelection` 为 modern API 有、legacy `current()` 无。
+- **真实宿主装载（2026-12-14）**：`GET /dsh-leader/api/state` 返回 401（宿主 web 鉴权），未知路由返回 404，说明插件 web API 前缀已在运行中的 0.3.0-rc.1 宿主注册。宿主 web 鉴权挡住深层 API 直连，未取到已鉴权的响应体。
+- **未活测面**：客户端 UI 实际渲染、合同注入后的真实回合、派活门禁拦截。对外只能说“装载、静态兼容、测试已验证”，不要说“0.3.0 全功能验证完成”。
+- `connection.requestRejection` 在 0.2.2-rc.5 / 0.2.3-alpha.4 上不存在（0.2.2-rc.2 起移除）；0.3.0-rc.1 未单独核实。插件对缺失服务 fail-open，不要把它当成当前宿主必然生效的额外防线。
+
+## 5. 默认值与开关
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `false` | 出厂关闭；OFF＝self 模式。会话级开关优先，无 sessionId 时回落运行期全局 override |
+| `routeGate` | `audit` | 缺 `[ROUTE]` 头/切片冲突：audit 放行，enforce 拒绝 |
+| `routeModelCheck` | `audit` | 声明 model/effort 与实际不符：audit 放行，enforce 拒绝 |
+| `selfExecCheck` | `enforce` | 第二条不同路径的变更调用拒绝 |
+| `selfExecReadRun` | `enforce` | 窗口内第 3 次 run 动作拒绝 |
+| `selfExecRunThreshold` / `WindowMinutes` | `3` / `10` | run 窗口 |
+| `selfMode` | `enforce` | 所有 OFF 会话：注入一行 + 调用层拒绝派活；`advisory` 只注入；`silent` 回到旧静默 |
+| `archiveOnComplete` / `reuseWindowMinutes` | `true` / `15` | 自动归档，`stopActivity:false` |
+| `teamArchiveOnRetire` | `false` | 团队退员归档：0.3.0 走 `subagent/end`，旧/第三方走 `agent_teams_remove_member`；尽力而为 |
+| `teamNotice` | `auto` | 只读探测官方团队开关，关着/读不到时合同尾部加一行；插件从不写官方开关 |
+| `auditLogMaxMB` | `5` | 当前 + 2 份归档 |
+| `order` | `8000` | 注入顺序 |
+| `showInputToggle` | `true` | 只控制输入栏机器人按钮是否渲染，不控制启停 |
+
+一句话：**两道 audit（派活头、模型对账）+ 两道 enforce（自我执行、连跑）**，外加 OFF 会话的 self 模式软拒。说成“四道全 audit/enforce”都是错的。
+
+## 6. 本机运行态与已知漂移
+
+- 桌面 profile `~/.dsh/profiles/desktop/package.json`：`dsh-leader = link:G:/dsh-leader`，`dsh.profile.bundles` 含 `dsh-leader`。宿主 asar 0.3.0-rc.1。
+- `$DSH_HOME/dsh-leader/protocol.md`：2026-12-02 12:08，10,772 B / 69 行，是“包内英文合同 + 用户追加的 Waves and per-wave acceptance 段”。它与 `protocol.default.md` 不等（后者 66 行）；**改包内合同后要手工同步 override**，否则实际生效的是旧文本。删 override 前先备份。
+- `$DSH_HOME/dsh-leader/config.json`：仍有已退役键 `parallelFirst` / `concurrencyLimit` / `dispatchModel` / `dispatchEffort`。`normalizeConfig` 保留未知键、不报错；这些不是运行时 truth。
+- `$DSH_HOME/dsh-leader/audit.jsonl`：2026-12-14 约 1.6 MB / 6,812 行；历史累计 `degraded` 约 1,990（含 2026-12-14 的 4 条 `webServer 服务不可用`，属多上下文挂载噪声，HTTP 前缀仍已注册），待一次性 triage。
+- `compat/0.2.3-alpha` 已合并；worktree `G:/dsh-leader-compat-worktree`（`ad53c60`）可清理。
+- 未跟踪文件不是产品文件：`audit.json`、`.release-tmp/`、`.context/`、`docs/HANDOFF-2026-12-02.md`（0.5.2 时点，已过期）、`docs/COMPETITORS-REDO.md` / `docs/PRODUCT-INTRODUCTION.md`（基线 0.4.4）、`docs/share-card-*.html`、`docs/download-trend.html`、`docs/dsh-structured-download-trend.html`、`docs/.impl-0.5.3-notes.md`、`docs/AUDIT-0.5.7-DSH-0.3.0-RC1.md`、`docs/icon-preview*.svg|html`。不要 `git add -A`。
+- `AGENTS.md` 在工作区有一处未提交修改（新增「项目现状」段，指向本文件）；不属于任何一次发布提交，是否提交由 Boss 定。
+- 本机 GitHub 通道：Watt Toolkit 反向代理走 `127.0.0.1:443` 自带 CA；MSYS `curl` 不信任（需 `-k`），`git` / `gh` 信任链正常。
+- 全局 pre-push 钩子要求 30 分钟内的 consent token（`~/.zcode/push-consent`）；Boss 明确授权 push 后再写，别自行推断授权。
+
+## 7. 待办与风险
+
+1. **市场 PR**：#22936（0.5.9）OPEN；#22916（0.5.8/0.5.9 混合，已关）、#22743（0.5.7，已关）、#22721（0.5.6，已合并）。只读巡检；关闭/合并/回复前问 Boss。
+2. **`degraded` 累计约 1,990**：值得一次性分类（团队退员无法解析 session id、webServer 未就绪、归档失败等），不要当成“插件坏了”。
+3. **0.3.0 适配的未活测面**：客户端 UI 渲染、合同注入后的真实回合、派活门禁端到端。两处软缺口已在 0.5.8/0.5.9 修掉，但“修掉缺口”不等于“全功能验证”。
+4. **本机 override / config 漂移**：见 §6；合同或默认值变更时要同步。
+5. **未跟踪文档处置**：过期交接、0.4.4 基线竞品/产品介绍、分享卡 HTML；决定“刷新提交 / 归档 / 删除”，不要原样提交。
+6. **`compat-check` 的默认根**：`scripts/compat-check.mjs` 默认探 `G:\dsh-harness`，该 checkout 可能不是当前宿主版本；用 `--dsh <path>` 指向真实 DSH 树，或 `DSH_COMPAT_ROOT`。
+7. **npm 上的 DSH 版本线**：`latest/next/alpha` 会变，现场查，不要引用旧快照；0.3.0 正式版发布后要重新核对 breaking feed 与 live smoke。
+
+## 8. 验证与纪律
+
+- 提交前：`npm test`（372/372）。兼容回归：`npm run compat-check`（或 `node scripts/compat-check.mjs --dsh <path>`）。
+- 文档：英文主版本 + 中文对照，同一次提交；改 README 必须同一提交重钉 `package.json.readme`；默认值/门控改动同步 README 双语、`docs/market-entry.yml`、CHANGELOG 双语。
+- 授权：不 push、不打 tag、不 `npm publish`、不提市场 PR，除非 Boss 明确授权；全局 pre-push 钩子会拒绝没有 consent token 的推送。
+- 提交：只 add 自己的文件；禁止 `git add -A`；未跟踪清单见 §6。
+- 对外口径：0.5.9 是“OFF＝真关已发布，装载/静态兼容/测试已验证”，不是“0.3.0 全功能验证完成”。
+
+## 9. 代码地图（模块级）
+
+- `index.js`：插件入口与运行时装配（配置、协议、三通道、归档、`/leader` 命令、`webServer`、切片登记与 run 台账、团队模式缓存）。
+- `client.js`：Web 客户端半；只挂 `plugins.detail.section` 四张卡 + 输入栏机器人按钮 / 提示。按钮图标两态沿用单机器人头。
+- `lib/`：`audit`、`config`、`effort-catalog`、`http-api`、`idle-notice`、`models-source`、`route`、`runtime-config`、`self-exec`、`self-mode`、`session-state`、`slices`、`team-availability`。
+- `test/`：20+ 个测试文件；纯函数、集成、HTTP、客户端渲染、快照、不变量（含 `no-official-write.test.mjs`）。
+- `scripts/compat-check.mjs`：对 DSH 源树探测所有依赖接口，输出 MISSING/OK。
+- `docs/COMPAT-0.2.3-ALPHA.md`：0.2.3-alpha.4 兼容报告 + 0.3.0-rc.1 附录；`docs/AUDIT-0.5.7-DSH-0.3.0-RC1.md`：0.5.7 对 0.3.0-rc.1 的审计；`docs/HANDOFF-2026-12-02.md` 是 0.5.2 时点交接，架构细节可参考，版本/状态以本文件为准。
