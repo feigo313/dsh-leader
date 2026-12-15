@@ -85,6 +85,7 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 5. **未跟踪文档处置**：过期交接、0.4.4 基线竞品/产品介绍、分享卡 HTML；决定“刷新提交 / 归档 / 删除”，不要原样提交。
 6. **`compat-check` 的默认根**：`scripts/compat-check.mjs` 默认探 `G:\dsh-harness`，该 checkout 可能不是当前宿主版本；用 `--dsh <path>` 指向真实 DSH 树，或 `DSH_COMPAT_ROOT`。
 7. **npm 上的 DSH 版本线**：`latest/next/alpha` 会变，现场查，不要引用旧快照；0.3.0 正式版发布后要重新核对 breaking feed 与 live smoke。
+8. **0.6.0 发版 todo（Boss 2026-12-16 定版）**：下一次发版版本号＝0.6.0，不是 0.5.10——M11（model-check 独立）与 M12（生命周期记账移出总闸）属行为变化，走 minor bump。起点＝本地 commit `054e8f2`（2026-12-16，22 条审计修复 + 双语文档同步，测试 422/422；CHANGELOG 已有 `Unreleased` 段待改名 0.6.0）。发版链照 §2/§8 执行，每个出站步骤（tag/publish/push/Release/市场 PR）仍需 Boss 逐项授权。
 
 ## 8. 验证与纪律
 
