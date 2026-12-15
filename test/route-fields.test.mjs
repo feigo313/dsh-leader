@@ -106,3 +106,79 @@ test('英文头坏分隔符（逗号）照样被抓，不能偏爱英文写法',
   assert.equal(r.ok, false)
   assert.ok(r.errors.some((e) => e.includes('坏分隔符')), r.errors.join(' / '))
 })
+
+// ==== M4/M5（audit 2026-12-15 修复波次 1）：值内自由文本不再误伤，真坏分隔符仍拦 ====
+
+test('M4：值含裸 |（半角）按续接并入上一字段，值完整保留', () => {
+  const r = parseDispatchHeader('[ROUTE] form=subagent｜reason=fix A | B｜write-scope=src/｜acceptance=tests pass')
+  assert.equal(r.ok, true, r.errors.join(' / '))
+  assert.deepEqual(r.errors, [])
+  assert.equal(r.route.reason, 'fix A | B')
+  assert.equal(r.route.writeScope, 'src/')
+  assert.equal(r.route.acceptance, 'tests pass')
+})
+
+test('M4：值含裸 | 时 write-scope 与 [SLICE-n] 联动解析不受牵连', () => {
+  const r = parseDispatchHeader(
+    [
+      '[ROUTE] form=subagent｜reason=fix A | B｜write-scope=lib/route.js｜acceptance=npm test green',
+      '[SLICE-1] owner=w1｜scope=src/a/｜output=src/a/index.js｜acceptance=npm test',
+    ].join('\n'),
+  )
+  assert.equal(r.ok, true, r.errors.join(' / '))
+  assert.equal(r.route.writeScope, 'lib/route.js')
+  assert.equal(r.slices.length, 1)
+  assert.equal(r.slices[0].scope, 'src/a/')
+  assert.deepEqual(r.slices[0].errors, [])
+})
+
+test('M5 探针 r17：reason 值含 " output=" 不再误拒', () => {
+  const r = parseDispatchHeader('[ROUTE] form=subagent｜reason=告诉 worker output=逐行 JSON｜write-scope=b｜acceptance=c')
+  assert.equal(r.ok, true, r.errors.join(' / '))
+  assert.equal(r.route.reason, '告诉 worker output=逐行 JSON')
+})
+
+test('M5 探针 r18：reason 值含 " form=" 不再误拒', () => {
+  const r = parseDispatchHeader('[ROUTE] form=subagent｜reason=use form=omp for batch｜write-scope=b｜acceptance=c')
+  assert.equal(r.ok, true, r.errors.join(' / '))
+  assert.equal(r.route.reason, 'use form=omp for batch')
+})
+
+test('M5 探针 r19：acceptance 值含 " scope=" 不再误拒', () => {
+  const r = parseDispatchHeader('[ROUTE] form=subagent｜reason=a｜write-scope=b｜acceptance=diff scope=src only')
+  assert.equal(r.ok, true, r.errors.join(' / '))
+  assert.equal(r.route.acceptance, 'diff scope=src only')
+})
+
+test('真坏分隔符：分号/顿号连接两个字段仍报错（收窄只放行空格前缀）', () => {
+  const semicolon = parseDispatchHeader('[ROUTE] form=subagent；reason=x｜write-scope=s｜acceptance=ok')
+  assert.equal(semicolon.ok, false)
+  assert.ok(semicolon.errors.some((e) => e.includes('坏分隔符')), semicolon.errors.join(' / '))
+
+  const dunhao = parseDispatchHeader('[ROUTE] form=subagent、reason=x｜write-scope=s｜acceptance=ok')
+  assert.equal(dunhao.ok, false)
+  assert.ok(dunhao.errors.some((e) => e.includes('坏分隔符')), dunhao.errors.join(' / '))
+})
+
+test('M4×M5 自洽：续接段（未知前缀并入上一字段）内的逗号坏分隔符仍被发现', () => {
+  const r = parseDispatchHeader('[ROUTE] form=subagent｜reason=先说结论｜备注, acceptance=没写｜write-scope=s')
+  assert.equal(r.ok, false)
+  assert.ok(r.errors.some((e) => e.includes('坏分隔符')), r.errors.join(' / '))
+})
+
+test('未知前缀段并入上一字段值（whatever=y 进 reason，不开新字段）', () => {
+  const r = parseDispatchHeader('[ROUTE] form=subagent｜reason=x|whatever=y｜write-scope=s｜acceptance=ok')
+  assert.equal(r.ok, true, r.errors.join(' / '))
+  assert.deepEqual(r.errors, [])
+  assert.equal(r.route.reason, 'x|whatever=y')
+})
+
+test('无上一字段的开头残段仍报坏字段段：=x 缺字段名 / 未知键缺 =，两种文案保持', () => {
+  const noName = parseDispatchHeader('[ROUTE] =x｜form=subagent｜reason=a｜write-scope=s｜acceptance=ok')
+  assert.equal(noName.ok, false)
+  assert.ok(noName.errors.some((e) => e.includes('坏字段段') && e.includes('缺少字段名')), noName.errors.join(' / '))
+
+  const junk = parseDispatchHeader('[ROUTE] junk=x｜form=subagent｜reason=a｜write-scope=s｜acceptance=ok')
+  assert.equal(junk.ok, false)
+  assert.ok(junk.errors.some((e) => e.includes('坏字段段') && e.includes('应为 key=value')), junk.errors.join(' / '))
+})

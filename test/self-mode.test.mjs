@@ -138,3 +138,39 @@ test('显式关闭 + advisory：只注入不拦；silent：旧行为完全静默
     assert.equal((await silent.preExecute(execOf('subagent', { prompt: 'x' }, 'root-s'), allow)).kind, 'allow')
   })
 })
+
+test('M6（2026-12-15）：续派通道 send_message / team_task_update 同入软拒名单（直调 + run_code 载荷）', async () => {
+  await withHome(async () => {
+    const runtime = createLeaderRuntime({ ctx: {}, config: { selfMode: 'enforce' } })
+    assert.equal(runtime.setSessionState('root-m6', false).ok, true)
+
+    // 直调：send_message（对存活子代理续派消息）
+    const message = await runtime.preExecute(
+      execOf('send_message', { agent: 'child-1', message: '继续' }, 'root-m6'), allow)
+    assert.equal(message.kind, 'deny', 'send_message 直调必须被软拒（OFF＝派活总闸）')
+
+    // 直调：team_task_update（重派 / 改派任务）
+    const taskUpdate = await runtime.preExecute(
+      execOf('team_task_update', { task_id: 't1', owner: 'm2' }, 'root-m6'), allow)
+    assert.equal(taskUpdate.kind, 'deny')
+
+    // 与既有 agent_teams_send_message 口径一致：新旧名都拦
+    const legacyMessage = await runtime.preExecute(
+      execOf('agent_teams_send_message', { agent: 'child-1' }, 'root-m6'), allow)
+    assert.equal(legacyMessage.kind, 'deny')
+
+    // run_code 载荷：tools.send_message / tools.team_task_update 字面调用
+    const payloadMessage = await runtime.preExecute(
+      execOf('run_code', { code: 'await tools.send_message({ agent: "a", message: "go" })' }, 'root-m6'), allow)
+    assert.equal(payloadMessage.kind, 'deny')
+    const payloadTask = await runtime.preExecute(
+      execOf('run_code', { code: 'await tools.team_task_update({ task_id: "t", owner: "m2" })' }, 'root-m6'), allow)
+    assert.equal(payloadTask.kind, 'deny')
+
+    // 只读类不拦：team_task_get / team_task_list（与 agent_teams_status 口径一致）
+    const readTask = await runtime.preExecute(execOf('team_task_get', { task_id: 't1' }, 'root-m6'), allow)
+    assert.equal(readTask.kind, 'allow')
+    const listTask = await runtime.preExecute(execOf('team_task_list', {}, 'root-m6'), allow)
+    assert.equal(listTask.kind, 'allow')
+  })
+})

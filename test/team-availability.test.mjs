@@ -320,3 +320,21 @@ test('teamAvailability：运行期对外可查（HTTP/测试共用）', (t) => {
   })
   assert.deepEqual(h.runtime.teamAvailability({}), { state: 'skipped', source: 'no-agent' })
 })
+
+test('M25③：toolSet.view 缺 keys() 的异形视图判 unavailable，不 fail-open 成 on', () => {
+  const weird = { size: 2, has: () => true }
+  assert.deepEqual(
+    probeTeamAvailability({ context: { agent: 'a' }, toolSet: { view: () => weird } }),
+    { state: 'unavailable', source: 'tools' },
+    '异形视图（有 size/has 无 keys）读不出可见性 → unavailable',
+  )
+  // 标准 Map 形状行为不变：无团队工具 → unavailable；含官方工具 → on
+  assert.deepEqual(
+    probeTeamAvailability({ context: { agent: 'a' }, toolSet: { view: () => new Map([['read', {}]]) } }),
+    { state: 'unavailable', source: 'tools' },
+  )
+  assert.deepEqual(
+    probeTeamAvailability({ context: { agent: 'a' }, toolSet: { view: () => new Map([['team_task_create', {}]]) } }),
+    { state: 'on', source: 'tools' },
+  )
+})

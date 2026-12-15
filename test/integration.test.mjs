@@ -1121,9 +1121,10 @@ test('selfExecReadRun=enforce：deny 理由带窗口余量（当前窗口 X/Y、
   assert.deepEqual(await runtime.preExecute(bash('npm run docs'), next), { kind: 'allow' })
 })
 
-test('OFF 总闸：子代理生命周期不记账、不写审计、不归档', async (t) => {
+test('OFF 总闸收窄（M12）：生命周期照记、审计行与自动归档仍静默', async (t) => {
   const h = mount(t, { config: { enabled: false, archiveOnComplete: true, reuseWindowMinutes: 0 } })
   h.handlers.get('subagent/start')({ runId: 'r-off', id: 'child-off', parentSessionId: 'root-off' })
+  assert.equal(h.runtime.selfExecStats('root-off').exempt, true, 'OFF 期 start 照记派活豁免（重 ON 后不误拒）')
   h.handlers.get('subagent/end')({
     runId: 'r-off',
     id: 'child-off',
@@ -1137,9 +1138,9 @@ test('OFF 总闸：子代理生命周期不记账、不写审计、不归档', a
   for (const silent of ['subagent-start', 'subagent-end', 'session-disposed', 'archive']) {
     assert.equal(events.filter((name) => name === silent).length, 0, 'OFF 不写 ' + silent + ' 审计')
   }
-  assert.equal(h.runtime.stats().activeCount, 0, 'OFF 不累计 activeCount')
+  assert.equal(h.runtime.stats().activeCount, 0, 'start/end 配对后活跃计数收平')
   assert.equal(h.runtime.stats().totalActiveCount, 0)
-  assert.equal(h.runtime.stats().trackedRuns, 0, 'OFF 不建台账')
+  assert.equal(h.runtime.stats().trackedRuns, 1, 'M12：run 台账照记（end 后保留，等归档窗口）')
   assert.equal(h.runtime.stats().archivedCount, 0)
   assert.deepEqual(h.archived, [], 'OFF 不归档')
 })
@@ -1255,4 +1256,17 @@ test('OFF 总闸：team-retire 观察者不记审计、不自动归档', async (
   assert.deepEqual(decision, { kind: 'accept' })
   assert.equal(h.runtime.readAudit().filter((row) => row.event === 'team-retire').length, 0)
   assert.deepEqual(h.archived, [], 'OFF 期间不自动归档退役成员')
+})
+
+test('M6 集成：从未开关的 OFF 会话（factory OFF + enforce）续派三通道全软拒', async (t) => {
+  const h = mount(t, { config: { enabled: false, selfMode: 'enforce' } })
+  const rootExec = (name, args) => ({ name, arguments: args, agent: { id: 's-off', session: { header: {} } } })
+  const allowNext = async () => ({ kind: 'allow' })
+  // 与 p8 探针 p1-p4 同口径：factory OFF 会话（无会话状态条目）也进 self 模式
+  assert.equal((await h.runtime.preExecute(rootExec('subagent', { prompt: 'x' }), allowNext)).kind, 'deny')
+  assert.equal((await h.runtime.preExecute(rootExec('send_message', { agent: 'a', message: '继续' }), allowNext)).kind, 'deny')
+  assert.equal((await h.runtime.preExecute(rootExec('team_task_update', { task_id: 't', owner: 'm2' }), allowNext)).kind, 'deny')
+  assert.equal((await h.runtime.preExecute(rootExec('run_code', { code: 'await tools.send_message({ agent: "a", message: "go" })' }), allowNext)).kind, 'deny')
+  // 与 agent_teams_send_message 口径对齐：旧名同样拦
+  assert.equal((await h.runtime.preExecute(rootExec('agent_teams_send_message', { agent: 'a' }), allowNext)).kind, 'deny')
 })

@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { apply } from '../index.js'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { apply, createLeaderRuntime } from '../index.js'
 
 function mount(config = {}) {
   let section = null
@@ -16,6 +19,20 @@ function mount(config = {}) {
 const subagent = { agent: { session: { header: { origin: 'subagent' } } } }
 const nested = { scope: { session: { header: { delegationDepth: 1 } } } }
 const child = { agent: { session: { header: { parentSessionId: 's1' } } } }
+
+/** runtime 级用例独立 $DSH_HOME（audit / 会话状态 / config 落盘互不串档）。 */
+async function withHome(fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-leader-leader-'))
+  const prev = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    return await fn(dir)
+  } finally {
+    if (prev === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prev
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
 
 test('根会话注入出厂协议', () => {
   const s = mount()
@@ -95,4 +112,84 @@ test('坏 runs.json 不会让运行期初始化失败（TDZ 回归）', async ()
     else process.env.DSH_HOME = prev
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('M9：/leader on|off 会话状态写入失败显式报错，不静默升全局 override', async () => {
+  await withHome(async (dir) => {
+    // DSH_HOME 指向一个普通文件：session-state 的 mkdir/rename 持久失败（重试后仍抛）
+    const blocker = join(dir, 'blocker')
+    writeFileSync(blocker, 'not a directory', 'utf8')
+    process.env.DSH_HOME = blocker
+    const runtime = createLeaderRuntime({ ctx: {}, config: { enabled: true } })
+    const result = await runtime.runCommand({ rawInput: 'off', agent: { id: 'root-m9' } })
+    assert.equal(result.kind, 'error', '写失败必须显式报错，不静默回落全局')
+    assert.match(result.text, /会话状态写入失败/)
+    assert.match(result.text, /不回落全局开关/)
+    // 全局运行期开关未被触碰：其它会话的 source 仍是 default（不是 override）
+    assert.equal(runtime.status('other-session', true).source, 'default',
+      '写失败不得静默把全局 override 点亮（波及其它会话）')
+    assert.equal(runtime.status('other-session', true).enabled, true,
+      'config enabled 未被覆盖，其它会话不受影响')
+  })
+})
+
+test('M11：routeGate=off 时 routeModelCheck 独立生效（enforce 违规照拒、无头不误拒）', async () => {
+  await withHome(async () => {
+    const runtime = createLeaderRuntime({
+      ctx: {},
+      config: { enabled: true, routeGate: 'off', routeModelCheck: 'enforce' },
+    })
+    const rootExec = (args) => ({ name: 'subagent', arguments: args, agent: { id: 'root-m11' } })
+    const allowNext = async () => ({ kind: 'allow' })
+    // 无头派活：没有 [ROUTE] 声明可对账，不判违规（route-gate 已关，不拒无头）
+    const headless = await runtime.preExecute(rootExec({ prompt: 'no header', model: 'other/model' }), allowNext)
+    assert.equal(headless.kind, 'allow')
+    // 有合法头 + model 声明与实际参数不符 → deny（model-check 独立于 routeGate）
+    const bad = '[ROUTE] form=subagent｜reason=m｜write-scope=src/m｜acceptance=t｜model=declared/model'
+    const denied = await runtime.preExecute(rootExec({ prompt: bad, model: 'actual/model' }), allowNext)
+    assert.equal(denied.kind, 'deny', 'routeGate=off 不再连带跳过 model-check')
+    assert.match(denied.reason, /model/)
+    assert.equal(runtime.stats().deniesByGate['model-check'], 1)
+    // 有合法头 + 对账一致 → 放行
+    const good = '[ROUTE] form=subagent｜reason=m｜write-scope=src/m2｜acceptance=t｜model=actual/model'
+    const ok = await runtime.preExecute(rootExec({ prompt: good, model: 'actual/model' }), allowNext)
+    assert.equal(ok.kind, 'allow')
+  })
+})
+
+test('M22：status 文案按来源分档（从未显式关闭=未启用；显式关闭=显式关闭）', async () => {
+  await withHome(async () => {
+    // 出厂 OFF（config enabled=false，从未写过会话状态）→「未启用」
+    const factory = createLeaderRuntime({ ctx: {}, config: { enabled: false } })
+    const text1 = (await factory.runCommand({
+      rawInput: 'status', agent: { id: 'fresh-m22', session: { header: {} } },
+    })).text
+    assert.match(text1, /Self 模式：未启用（自执行模式生效）/)
+    assert.doesNotMatch(text1, /显式关闭（自执行模式生效）/, '从未点过按钮不得称「显式关闭」')
+    // 显式写过关闭状态 →「显式关闭」
+    const explicit = createLeaderRuntime({ ctx: {}, config: { enabled: true } })
+    assert.equal(explicit.setSessionState('off-m22', false).ok, true)
+    const text2 = (await explicit.runCommand({
+      rawInput: 'status', agent: { id: 'off-m22', session: { header: {} } },
+    })).text
+    assert.match(text2, /Self 模式：显式关闭（自执行模式生效）/)
+    // ON 会话仍是「关」
+    const text3 = (await explicit.runCommand({
+      rawInput: 'status', agent: { id: 'on-m22', session: { header: {} } },
+    })).text
+    assert.match(text3, /Self 模式：关/)
+  })
+})
+
+test('M23：status.source 按门控键覆盖判定（只改无关键=default；改门控键=override）', async () => {
+  await withHome(async (dir) => {
+    const configPath = join(dir, 'p-status.json')
+    const runtime = createLeaderRuntime({ ctx: {}, config: { enabled: false }, configPath })
+    runtime.patchConfig({ auditLogMaxMB: 2 })
+    assert.equal(runtime.status('fresh-m23', true).source, 'default',
+      'config 只改非门控键（auditLogMaxMB）不算 override')
+    runtime.patchConfig({ routeGate: 'enforce' })
+    assert.equal(runtime.status('fresh-m23', true).source, 'override',
+      '门控键（routeGate）被覆盖算 override')
+  })
 })

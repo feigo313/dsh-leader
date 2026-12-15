@@ -347,3 +347,47 @@ test('runtimeConfigPath 跟随 DSH_HOME', (t) => {
   })
   assert.equal(runtimeConfigPath(), join(dir, 'dsh-leader', 'config.json'))
 })
+test('M24 极端阈值护栏：越界回落默认并产生可见告警（onWarning + warnings()）', (t) => {
+  const file = tempConfigFile(t)
+  const seen = []
+  const config = createRuntimeConfig({
+    baseConfig: { selfExecRunThreshold: 1e21, selfExecRunWindowMinutes: 1e-9, auditLogMaxMB: 1e-9 },
+    filePath: file,
+    onWarning: (error) => seen.push(error.message),
+  })
+  const got = config.get()
+  assert.equal(got.selfExecRunThreshold, DEFAULT_CONFIG.selfExecRunThreshold)
+  assert.equal(got.selfExecRunWindowMinutes, DEFAULT_CONFIG.selfExecRunWindowMinutes)
+  assert.equal(got.auditLogMaxMB, DEFAULT_CONFIG.auditLogMaxMB)
+  assert.equal(config.warnings().length, seen.length) // 告警通道一致、不静默吞
+  assert.ok(config.warnings().some((w) => w.message.includes('selfExecRunThreshold')))
+  assert.ok(config.warnings().some((w) => w.message.includes('selfExecRunWindowMinutes')))
+  assert.ok(config.warnings().some((w) => w.message.includes('auditLogMaxMB')))
+})
+
+test('M24 正常阈值不受护栏影响；config.json 文件层的极端值同样回落+告警', (t) => {
+  const file = tempConfigFile(t)
+  const config = createRuntimeConfig({
+    baseConfig: { selfExecRunThreshold: 3, selfExecRunWindowMinutes: 30, auditLogMaxMB: 5 },
+    filePath: file,
+  })
+  assert.deepEqual(
+    [config.get().selfExecRunThreshold, config.get().selfExecRunWindowMinutes, config.get().auditLogMaxMB],
+    [3, 30, 5],
+  )
+  assert.deepEqual(config.warnings(), [])
+  // 手编 config.json 直接塞 1e21（Number.isInteger(1e21)=true）：读取路径必须兜住
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify({ version: CONFIG_FILE_VERSION, config: { selfExecRunThreshold: 1e21 } }), 'utf8')
+  assert.equal(config.get().selfExecRunThreshold, DEFAULT_CONFIG.selfExecRunThreshold)
+  assert.ok(config.warnings().some((w) => w.message.includes('selfExecRunThreshold')))
+})
+
+test('M24 patch 通道拒绝越界阈值（部分生效口径不变）', (t) => {
+  const file = tempConfigFile(t)
+  const config = createRuntimeConfig({ baseConfig: {}, filePath: file })
+  const result = config.patch({ selfExecRunThreshold: 1e21, auditLogMaxMB: 1e-9 })
+  assert.equal(result.ok, false)
+  assert.ok(result.errors.some((line) => line.includes('selfExecRunThreshold')))
+  assert.ok(result.errors.some((line) => line.includes('auditLogMaxMB')))
+})

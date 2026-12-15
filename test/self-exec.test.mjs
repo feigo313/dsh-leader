@@ -11,7 +11,9 @@ import {
   classifySelfExec,
   collectPatchTextPaths,
   normalizeMutationPath,
+  payloadDispatchTools,
 } from '../lib/self-exec.js'
+import { isSelfModeDispatchTool } from '../lib/self-mode.js'
 
 /** 每个用例独立 $DSH_HOME，避免 audit / 会话状态 / 配置串档。 */
 function tempHome(t) {
@@ -1321,4 +1323,282 @@ test('v2.2 空转派活类 run_code 不授予豁免：随后连续 run 仍被拒
 
   // 窗口仍满 2/3 → 随后的普通 run 照样拒
   assert.equal((await g(bashExec('npm run build'), allowNext)).kind, 'deny')
+})
+
+/* ------------------------------------------------------------------ *
+ * 2026-12-15 审计修复：M1 解构/别名 fs 写 · M2 正则字面量击穿 · M3 git 写子命令
+ * · M19 open 模式 / writeSync / sed 多文件 · M16 进替换 · M6 派活名单
+ * ------------------------------------------------------------------ */
+
+test('M1：require/import/await import 解构引入的 fs 写方法，裸调用按变更计', () => {
+  const code = (body) => classifyMutation('run_code', { code: body })
+  for (const [name, body, expected] of [
+    ['cjs 解构', "const { writeFileSync } = require('fs'); writeFileSync('a.txt', 'x')", ['a.txt']],
+    ['node:fs 解构', "const { writeFile } = require('node:fs'); writeFile('b.txt', 'x')", ['b.txt']],
+    ['fs/promises 解构', "const { writeFile } = require('fs/promises'); writeFile('c.txt', 'x')", ['c.txt']],
+    ['esm import 解构', "import { writeFile } from 'node:fs/promises'\nawait writeFile('d.txt', x)", ['d.txt']],
+    ['解构重命名', "const { writeFileSync: wfs } = require('fs'); wfs('e.txt', 'x')", ['e.txt']],
+    ['promises 解构', "const { promises } = require('fs'); promises.writeFile('f.txt', 'x')", ['f.txt']],
+    ['promises 重命名解构', "const { promises: p } = require('node:fs'); p.rm('g.txt')", ['g.txt']],
+    ['await import 解构', "const { appendFile } = await import('node:fs/promises')\nappendFile('h.txt', x)", ['h.txt']],
+    ['多名字解构', "const { mkdirSync, rm } = require('fs'); rm('i.txt')", ['i.txt']],
+    ['let 解构', "let { writeFileSync } = require('fs'); writeFileSync('a2.txt', 'x')", ['a2.txt']],
+    ['var 解构', "var { rm } = require('node:fs'); rm('a3.txt')", ['a3.txt']],
+    ['import as 重命名', "import { writeFile as wf } from 'fs/promises'\nwf('a4.txt', x)", ['a4.txt']],
+    ['双引号 require 解构', 'const { rm } = require("fs"); rm("a5.txt")', ['a5.txt']],
+  ]) {
+    const result = code(body)
+    assert.equal(result?.mutating, true, name)
+    assert.equal(result.reason, 'code-write', name)
+    assert.deepEqual(result.paths, expected, name)
+  }
+
+  // open/openSync 解构改名后走「写模式才算」同口径
+  const renamedOpen = code("const { openSync: o } = require('fs'); o('j.txt', 'w')")
+  assert.equal(renamedOpen?.mutating, true)
+  assert.deepEqual(renamedOpen.paths, ['j.txt'])
+  assert.equal(code("const { openSync: o } = require('fs'); o('j.txt', 'r')"), null)
+
+  // 非 fs 说明符 / 只读方法解构不误报
+  assert.equal(code("const { promisify } = require('util'); promisify(fn)"), null)
+  assert.equal(code("const { readFile } = require('fs'); readFile('a.txt', 'utf8')"), null)
+  // 绑定语句出现在字符串里不产生假绑定
+  assert.equal(code(`const s = "const { writeFileSync } = require('fs')"`), null)
+  // 对象字面量赋值不是解构绑定：不产生假绑定
+  assert.equal(code("const cfg = { writeFileSync: true }; fs.readFileSync('r.txt')"), null)
+  // 解构但不调用：整次调用仍是非变更类
+  assert.equal(code("const { writeFileSync } = require('fs'); console.log('x')"), null)
+})
+
+test('M1：const 赋值别名（方法 / promises 对象 / 模块对象）与一层透传', () => {
+  const code = (body) => classifyMutation('run_code', { code: body })
+  for (const [name, body, expected] of [
+    ['方法别名', "const w = fs.writeFile; w('a.txt', d)", ['a.txt']],
+    ['fsSync 方法别名', "const w = fsSync.writeFileSync; w('b.txt', d)", ['b.txt']],
+    ['promises 方法别名', 'const w = fs.promises.writeFile; w(\'c.txt\', d)', ['c.txt']],
+    ['require 链方法别名', "const w = require('fs').writeFileSync; w('d.txt', d)", ['d.txt']],
+    ['promises 对象别名', 'const p = fs.promises; p.writeFile(\'e.txt\', d)', ['e.txt']],
+    ['require 对象别名', "const f = require('fs'); f.writeFileSync('f.txt', d)", ['f.txt']],
+    ['await import 对象别名', "const fsp = await import('node:fs/promises')\nfsp.writeFile('g.txt', d)", ['g.txt']],
+    ['import 默认别名', "import fsp from 'node:fs/promises'\nawait fsp.writeFile('h.txt', d)", ['h.txt']],
+    ['import * as 别名', "import * as fsp from 'fs/promises'\nawait fsp.writeFile('i.txt', d)", ['i.txt']],
+    ['import 默认+命名', "import fs, { writeFile } from 'node:fs'\nfs.writeFileSync('j.txt', d)", ['j.txt']],
+    ['对象别名再绑定方法', 'const w = fs.writeFile; const w2 = w; w2(\'k.txt\', d)', ['k.txt']],
+  ]) {
+    const result = code(body)
+    assert.equal(result?.mutating, true, name)
+    assert.deepEqual(result.paths, expected, name)
+  }
+
+  // 只读成员不因别名误报；绑定不改变 readFileSync 的旧口径
+  assert.equal(code("const p = fs.promises; p.readFile('a.txt', 'utf8')"), null)
+  assert.equal(code("const r = require('fs').readdirSync; r('dir')"), null)
+  // open/openSync 简单别名与点号形式同口径：写模式才算，纯读模式不算
+  const aliasOpen = code("const o = fs.open; o('l.txt', 'w')")
+  assert.equal(aliasOpen?.mutating, true)
+  assert.deepEqual(aliasOpen.paths, ['l.txt'])
+  assert.equal(code("const o = fs.open; o('l.txt', 'r')"), null)
+  // 别名绑定后重赋值的残余风险按设计文档 §9 留档（不追运行期重赋值）
+})
+
+test('M1 端到端：解构引入的 fs 写按路径累计，enforce 下第二路径被拒', async (t) => {
+  const h = harness(t, { selfExecCheck: 'enforce', selfExecReadRun: 'off' })
+  const g = gate(h)
+  const first = rootExec('run_code', {
+    code: "const { writeFileSync } = require('fs'); writeFileSync('a.txt', 'x')",
+  })
+  assert.deepEqual(await g(first, allowNext), { kind: 'allow' })
+  const second = rootExec('run_code', {
+    code: "import { writeFile } from 'node:fs/promises'\nawait writeFile('b.txt', x)",
+  })
+  const denied = await g(second, allowNext)
+  assert.equal(denied.kind, 'deny')
+  // 被拒不落账，但事件里的 distinctPaths 证明别名写法与点号写法同口径累计
+  assert.equal(selfEvents(h).length, 1)
+  assert.equal(selfEvents(h)[0].distinctPaths, 2)
+})
+
+test('M2：正则字面量含引号不再击穿字符串遮罩，同行真实写调用命中', () => {
+  const code = (body) => classifyMutation('run_code', { code: body })
+
+  const sameLine = code(`const s = v.replace(/"/g, ''); fs.writeFileSync('out.json', s)`)
+  assert.equal(sameLine?.mutating, true)
+  assert.deepEqual(sameLine.paths, ['out.json'])
+
+  const altQuote = code(`const t = /'/g; fs.writeFileSync('out.txt', x)`)
+  assert.equal(altQuote?.mutating, true)
+  assert.deepEqual(altQuote.paths, ['out.txt'])
+
+  // 既有跨行 / 注释后正则口径不回归
+  const crossLine = code(`const re = /"/;\nfs.writeFileSync('x.txt', d)`)
+  assert.equal(crossLine?.mutating, true)
+  assert.deepEqual(crossLine.paths, ['x.txt'])
+
+  // 字符类里的 / 不收尾；转义的 \\/ 不提前收尾
+  const classSlash = code(`const cleaned = v.replace(/[/]/g, ''); fs.writeFileSync('y.txt', cleaned)`)
+  assert.equal(classSlash?.mutating, true)
+  assert.deepEqual(classSlash.paths, ['y.txt'])
+
+  // 除法 / 后缀自增 / 属性名关键字都不是正则起点：真实代码不被吞
+  const division = code(`const half = total / 2; fs.writeFileSync('z.txt', s)`)
+  assert.equal(division?.mutating, true)
+  assert.deepEqual(division.paths, ['z.txt'])
+  const postfix = code(`const n = i++ / 2; fs.writeFileSync('p.txt', s)`)
+  assert.equal(postfix?.mutating, true)
+  assert.deepEqual(postfix.paths, ['p.txt'])
+  const propKeyword = code(`const n = obj.delete / 2; fs.writeFileSync('q.txt', s)`)
+  assert.equal(propKeyword?.mutating, true)
+  assert.deepEqual(propKeyword.paths, ['q.txt'])
+
+  // 关键字后仍是正则起点（return /re/）
+  const keyword = code(`function f(v) { return /'/g.test(v) || fs.writeFileSync('k.txt', v) }`)
+  assert.equal(keyword?.mutating, true)
+  assert.deepEqual(keyword.paths, ['k.txt'])
+
+  // 同行找不到收尾 /（正则不能跨行）按除法放行，不吞后续真实代码
+  const valve = code(`const r = {} / 's'; fs.writeFileSync('u.txt', s)`)
+  assert.equal(valve?.mutating, true)
+  assert.deepEqual(valve.paths, ['u.txt'])
+
+  // 除法右操作数是正则字面量 / 正则收尾后再除法 / 模板串之后的正则：都不吞真实写调用
+  const divByRegex = code(`const r = total / /sep/.exec(s).length; fs.writeFileSync('v.txt', r)`)
+  assert.equal(divByRegex?.mutating, true)
+  assert.deepEqual(divByRegex.paths, ['v.txt'])
+  const regexCloseDiv = code(`const ok = /x/.test(v) / 2; fs.writeFileSync('w.txt', ok)`)
+  assert.equal(regexCloseDiv?.mutating, true)
+  assert.deepEqual(regexCloseDiv.paths, ['w.txt'])
+  const templateThenRegex = code('const t = `${a}`.replace(/"/g, ""); fs.writeFileSync("t.txt", t)')
+  assert.equal(templateThenRegex?.mutating, true)
+  assert.deepEqual(templateThenRegex.paths, ['t.txt'])
+})
+
+test('M3：git commit/add/push/tag 按变更计，add/rm/mv 抽位置参数路径', () => {
+  const shell = (command) => classifyMutation('ops_bash', { command })
+  for (const [name, command, expected] of [
+    ['commit', 'git commit -m "x"', []],
+    ['add dot', 'git add .', []],
+    ['add paths', 'git add src/a.js src/b.js', ['src/a.js', 'src/b.js']],
+    ['add after --', 'git add -- src/c.js', ['src/c.js']],
+    ['push', 'git push origin main', []],
+    ['tag', 'git tag v1', []],
+    ['rm 路径', 'git rm notes/a.txt', ['notes/a.txt']],
+    ['mv 路径', 'git mv a.js b.js', ['a.js', 'b.js']],
+    ['全局 -C 后 add', 'git -C /g/repo add src/d.js', ['src/d.js']],
+    ['add -A 与路径混排', 'git add -A src/e.js', ['src/e.js']],
+  ]) {
+    const result = shell(command)
+    assert.equal(result?.mutating, true, name)
+    assert.equal(result.reason, 'shell-write', name)
+    assert.deepEqual(result.paths, expected, name)
+  }
+
+  // 既有写子命令与只读子命令口径不回归
+  assert.equal(shell('git checkout -b feat')?.mutating, true)
+  assert.equal(shell('git apply p.patch')?.mutating, true)
+  assert.equal(shell('git status --short'), null)
+  assert.equal(shell('git log -1'), null)
+  assert.equal(shell('git diff HEAD~1'), null)
+})
+
+test('M19：open 写模式补带 + 的读写模式，fs.writeSync 计变更，sed -i 多文件全收', () => {
+  const code = (body) => classifyMutation('run_code', { code: body })
+  const shell = (command) => classifyMutation('ops_bash', { command })
+
+  // ① open 模式族：w/a/x 之外，带 + 的读写模式也算；纯读模式不算
+  for (const [name, body, expected] of [
+    ['python r+', "open('a.txt', 'r+').write('x')", ['a.txt']],
+    ['python a', "open('a.txt', 'a')", ['a.txt']],
+    ['python w+', "open('a.txt', 'w+')", ['a.txt']],
+    ['python r+b', "open('a.txt', 'r+b')", ['a.txt']],
+    ['python x', "open('a.txt', 'x')", ['a.txt']],
+    ['python mode= 关键字 r+', "open('m.txt', mode='r+')", ['m.txt']],
+    ['python rb 不算', "open('a.txt', 'rb')", null],
+    ['fs open r 不算（既有口径）', "fs.open('x.txt', 'r')", null],
+    ['fs open w 算（既有口径）', "fs.open('x.txt', 'w')", ['x.txt']],
+  ]) {
+    const result = code(body)
+    if (expected === null) assert.equal(result, null, name)
+    else {
+      assert.equal(result?.mutating, true, name)
+      assert.deepEqual(result.paths, expected, name)
+    }
+  }
+
+  // ② fs.writeSync 裸调用（fd 写，路径静态不可解析 → 未知路径折算）；
+  //    openSync(r+) 与 writeSync 同现时路径取 open 的目标
+  const writeSync = code("fs.writeSync(3, Buffer.from('x'))")
+  assert.equal(writeSync?.mutating, true)
+  assert.deepEqual(writeSync.paths, [])
+  const openThenWrite = code(`const fd = fs.openSync('x.txt', 'r+'); fs.writeSync(fd, 'data')`)
+  assert.equal(openThenWrite?.mutating, true)
+  assert.deepEqual(openThenWrite.paths, ['x.txt'])
+
+  // ③ sed -i / perl -i 收集全部文件参数；-e/-f 的值是脚本
+  assert.deepEqual(shell("sed -i 's/a/b/' f1.txt f2.txt").paths, ['f1.txt', 'f2.txt'])
+  assert.deepEqual(shell(`sed -i.bak 's/a/b/' a.md b.md`).paths, ['a.md', 'b.md'])
+  assert.deepEqual(shell(`sed -iE 's/a/b/' f5 f6`).paths, ['f5', 'f6'])
+  assert.deepEqual(shell(`sed -e 's/a/b/' -i c.txt d.txt`).paths, ['c.txt', 'd.txt'])
+  assert.deepEqual(shell(`perl -pi -e 's/a/b/' e1.txt e2.txt`).paths, ['e1.txt', 'e2.txt'])
+  assert.deepEqual(shell(`sed -i '1d' only.txt`).paths, ['only.txt'])
+  // 既有口径不回归：单文件、无 -i、perl 非 -i
+  assert.deepEqual(shell(`sed -i 's/a/b/' file.txt`).paths, ['file.txt'])
+  assert.equal(shell(`sed 's/a/b/' f.txt`), null)
+  assert.equal(shell(`perl -pe 's/a/b/' f.txt`), null)
+  assert.equal(shell(`perl -Ci -e 'print' f.txt`), null)
+  // 无文件参数（stdin）不写盘
+  assert.equal(shell(`sed -i 's/a/b/'`), null)
+})
+
+test('M16：进程替换 >>(…) 目标按变更计（unknown path 折算）', () => {
+  const shell = (command) => classifyMutation('ops_bash', { command })
+  for (const command of ['cmd > >(logger)', 'cmd >> >(tee out.log)', 'npm test 2> >(tee err.log)']) {
+    const result = shell(command)
+    assert.equal(result?.mutating, true, command)
+    assert.equal(result.reason, 'shell-write', command)
+    assert.deepEqual(result.paths, [], command)
+  }
+  // 既有口径不回归：fd 复制与读侧进替换不是写盘；普通重定向照常取路径
+  assert.equal(shell('cmd 2>&1'), null)
+  assert.equal(shell('cmd 1>&2'), null)
+  assert.equal(shell('cmd < <(gen)'), null)
+  assert.deepEqual(shell('echo hi > out.txt').paths, ['out.txt'])
+})
+
+test('M6：self mode 派活名单补 send_message / team_task_update 与任务板写同族', () => {
+  for (const name of [
+    'send_message', 'team_task_update', 'team_task_claim', 'team_task_complete',
+    'team_task_reopen', 'team_task_reassign', 'team_task_edit', 'team_task_delete',
+    'team_task_set_dependencies', 'team_task_create',
+  ]) {
+    assert.equal(isSelfModeDispatchTool(name), true, name)
+    assert.equal(isSelfModeDispatchTool(' ' + name.toUpperCase() + ' '), true, name)
+  }
+  // 只读类不拦（同 agent_teams_status 口径）
+  for (const name of ['team_task_get', 'team_task_list', 'agent_teams_status', 'list_agents']) {
+    assert.equal(isSelfModeDispatchTool(name), false, name)
+  }
+  // 既有名单口径不回归
+  for (const name of ['subagent', 'subagent_fork', 'subagent_omp', 'ralph', 'spawn_teammate', 'agent_teams_send_message']) {
+    assert.equal(isSelfModeDispatchTool(name), true, name)
+  }
+
+  // run_code 载荷里的派活调用与直调共用同一份名单
+  assert.deepEqual(
+    payloadDispatchTools('run_code', { code: 'await tools.send_message({ agent: "a", message: "continue" })' }),
+    ['send_message'],
+  )
+  assert.deepEqual(
+    payloadDispatchTools('run_code', { code: 'await tools.team_task_update({ task_id: "t", owner: "m2" })' }),
+    ['team_task_update'],
+  )
+  assert.deepEqual(
+    payloadDispatchTools('run_code', { code: `tools['team_task_create']({ subject: 'x' })` }),
+    ['team_task_create'],
+  )
+  // 字符串里提到派活名不算；非代码工具没有载荷派活
+  assert.deepEqual(payloadDispatchTools('run_code', { code: 'const s = "tools.send_message({})"' }), [])
+  assert.deepEqual(payloadDispatchTools('shell', { command: 'send_message' }), [])
+
+  // 直调分类口径不变：send_message 仍落 other（计数与拦截由 self mode 门禁负责）
+  assert.equal(classifySelfExec('send_message', { agent: 'x', message: 'hi' }).classification, 'other')
 })

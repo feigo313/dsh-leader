@@ -4,7 +4,7 @@
 
 给 DeepSeek Harness 的根会话主代理注入一份「Leader 合同」：主代理只做大管家（统筹 / 切片 / 派活 / 验收），实现类工作交给子代理；子代理与嵌套会话不注入，避免套娃。
 
-注入之外还提供两条可观测通道（事件记账、调用级派活审计）和一套插件详情页设置面（四张卡：子代理引导、输入栏开关显示、门禁强度、子代理归档），外加本地 HTTP API 与运行期配置层。**出厂默认关闭**：`enabled` 默认 `false`，需在会话内点输入栏机器人按钮或执行 `/leader on` 才开启；关闭期间不注入合同，门禁不判定——会话改处于 self 模式（见「行为」的开关一条）。零运行时依赖，只用 Node 内置模块；ESM，需要 Node.js 22 或更新。
+注入之外还提供两条可观测通道（事件记账、调用级派活审计）和一套插件详情页设置面（四张卡：子代理引导、输入栏开关显示、门禁强度、子代理归档），外加本地 HTTP API 与运行期配置层。**出厂默认关闭**：`enabled` 默认 `false`，需在会话内点输入栏机器人按钮或执行 `/leader on` 才开启；关闭期间不注入合同，门禁不判定——会话改处于 self 模式（见「行为」的开关一条）。委派原则一句话：**ON＝本会话可以多 agent 并发；OFF＝只让主 leader 自己跑。** 零运行时依赖，只用 Node 内置模块；ESM，需要 Node.js 22 或更新。
 
 变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -24,7 +24,7 @@
 
 ## 通道（三条）
 
-三条通道都受会话开关控制（见「行为」的开关一条）：会话关闭时，不注入合同、生命周期记账静默、门禁不运行——会话改处于 self 模式（见「行为」的开关一条）。
+三条通道都受会话开关控制（见「行为」的开关一条）：会话关闭时，不注入合同、审计行与自动归档静默、门禁不运行——会话改处于 self 模式（见「行为」的开关一条）。有一件事在任何状态都运行：子代理生命周期记账（run 台账、`activeCount`、派活豁免窗口）无论开关与否照记，真实派活挣来的豁免不会因关闭期丢失。
 
 | # | 通道 | 做什么 | 不做什么 |
 | --- | --- | --- | --- |
@@ -37,10 +37,10 @@
 ## 行为
 
 - **注入**：只对根会话返回合同文本；`origin=subagent`、`delegationDepth>0`、有 `parentSession(Id)` 的会话一律返回空串。合同尾部还会带运行期动态行：团队可用性提示，以及 0.5.1 起的 Never idle 提醒——本会话活跃子代理为 0 且最近一次 `subagent/end` 在 10 分钟宽限窗内时追加一行（「All lanes have ended; re-examine the remaining work for dispatchable slices (§1b) before closing the turn.」）。它随 prompt 拼装自然落在子代理回报唤醒的那一轮，零 timer、零消息注入，状态不满足自动消失。
-- **开关**：出厂默认关闭——`lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 都是 `false`，新装不注入、不拦任何调用。在会话内点输入栏机器人按钮或执行 `/leader on` 开启，`/leader off` 关闭。取得 session id 且会话状态可写时开关是会话级；拿不到 id 时退回**运行期全局开关**（不写 cordis 配置，重启恢复），状态里 `sessionScoped:false`。任何关闭的会话（包括从未按过按钮的新会话）都处于 **self 模式**（`selfMode`，默认 `enforce`）：合同换成一行指令「Leader mode is OFF for this session: do the work yourself…」，`enforce` 下对派活调用（三个 subagent 工具、团队派活工具、ralph，以及代码载荷里的字面派活调用）做调用级软拒，拒绝理由指回开关；`advisory` 只注入不拦，`silent` 恢复旧的完全静默。按钮就是委派总闸：只有 ON 才放行派活。关闭期间自动路径全部静默——生命周期记账、subagent/session 审计、自动归档、启动清扫、会话关闭归档都不做；派活与自我执行门禁不运行，仅保留上述 self 模式派活检查。显式命令（`/leader close`、`/leader close --idle`、`/leader reset`）不受此限。
+- **开关**：出厂默认关闭——`lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 都是 `false`，新装不注入、不拦任何调用。在会话内点输入栏机器人按钮或执行 `/leader on` 开启，`/leader off` 关闭。有 session id 时开关是会话级；会话状态写失败现在显式报错、开关不生效——不再静默回落**运行期全局开关**。回落全局开关（不写 cordis 配置，重启恢复，状态里 `sessionScoped:false`）只发生在根本没有会话级通道时（拿不到 session id，或会话存储不可用）。任何关闭的会话（包括从未按过按钮的新会话）都处于 **self 模式**（`selfMode`，默认 `enforce`）：合同换成一行指令「Leader mode is OFF for this session: do the work yourself…」，`enforce` 下对委派类调用做调用级软拒，拒绝理由指回开关——三个 subagent 工具（`subagent` / `subagent_fork` / `subagent_omp`）、团队派活工具（`agent_teams_*` 派活族、`spawn_teammate`）、`ralph`、`send_message`（直调或代码载荷内）、`team_task_update` 与团队任务板写同族（`team_task_create` / `claim` / `complete` / `reopen` / `reassign` / `edit` / `delete` / `set_dependencies`），以及代码载荷里的字面派活调用；只读的任务板调用（`team_task_get` / `team_task_list`）不拦；`advisory` 只注入不拦，`silent` 恢复旧的完全静默。按钮就是委派总闸：**ON＝可以多 agent 并发；OFF＝只让主 leader 自己跑。** 关闭期间总闸收窄为两件事：不注入合同、上述委派调用软拒。子代理生命周期记账在任何状态照记——run 台账、`activeCount`、派活豁免窗口与 `runs.json` 落盘都继续，真实派活挣来的豁免能跨关闭期存活（此前 OFF 期的 start 连台账都不建，重新开启后豁免丢失）。关闭期保持静默的是：`subagent/*` 审计行、自动归档、启动清扫、会话关闭归档。派活与自我执行门禁不运行，仅保留上述 self 模式派活检查。显式命令（`/leader close`、`/leader close --idle`、`/leader reset`）不受此限。
 - **官方团队开关提示**：从输入栏机器人按钮开启会话时，若官方「启用智能体团队协作」开关为关，按钮上方弹出可关闭提示，请用户打开官方开关以获取完整权限。插件只读该开关（`isEnabled`），永不写入。
-- **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不解析。单条派活正文上限 20000 字符（`MAX_PROMPT_CHARS`）：超长会在解析 `[ROUTE]` 头之前被拒，原因码 `prompt-too-long`，错误文案写明实际字符数；请拆成多条派活——改 `[ROUTE]` 头不会让它通过。
-- **模型 / effort 对账**：`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
+- **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不做派活门禁本身——不要求头、不判切片冲突、不登记 scope——但存在合法 `[ROUTE]` 头时会继续为下面的模型 / effort 对账解析它（`routeModelCheck` 非 `off` 时）；两个开关独立生效（见「模型 / effort 对账」）。单条派活正文上限 20000 字符（`MAX_PROMPT_CHARS`）：超长会在解析 `[ROUTE]` 头之前被拒，原因码 `prompt-too-long`，错误文案写明实际字符数；请拆成多条派活——改 `[ROUTE]` 头不会让它通过。
+- **模型 / effort 对账**：独立于 `routeGate`——`routeGate=off` 时照样生效（`enforce` 下不一致仍拒，审计行记 `dispatch` 事件、`gate:'off'`）。`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
 - **切片登记**：会话级 scope 表；同一产物路径只允许一个 owner（按声明判定）。公共文件（README / package.json / index.js / 锁文件）默认单 owner。`enforce` 下后到的冲突调用被整次拒绝，已派出的不撤销。
 - **生命周期**：`subagent/end` 记 runId / 子会话 id / 父会话 id / stopReason / 耗时；`activeCount` 按父会话分别计数。默认**自动归档**：完成的子代理在 `reuseWindowMinutes` 后归档，窗口内仍可复用，窗口外清出名单（`archiveOnComplete=true`，计时器 `unref`，进程可退出）。自动归档调 `archiveSession(childId, {stopActivity:false})`，不让宿主背着用户停活动；`/leader close <agent>` 传 `stopActivity:true`（活跃 / 未知会话错误分开提示）。每个自动计时器捕获自己这一代的 run，只清同代记录：同一 child id 期间起了新 run 时，在途归档不动新记录与计时器（如实报 `superseded`）。另三个归档时机：`session/disposed`（会话关闭）归档该会话已跟踪的直接子代理；`teamArchiveOnRetire=true` 时团队退役立即归档。DSH 0.3.0 里 teammate 就是可继续的 subagent 条目，所以父根会话处于团队模式时，`subagent/end` 即归档该子会话（`team-retire` 审计行带 `source: 'subagent-end'`）；团队模式先读官方 `isEnabled`，读不到回退缓存的 `team/mode` 会话事件。旧宿主 / 第三方 agent-teams 插件的 `agent_teams_remove_member` 观察者保留：参数 / 结果 / `team/member` 映射解析到 session id 才归档，解析不到记 `degraded` 跳过。团队退役归档是尽力而为：失败只记 `degraded`，普通自动归档计时器留作重试（已归档后到点空转）。
 - **fail-open**：任何异常只记录不抛；`apply` 自身失败也不会让宿主加载失败。
@@ -52,9 +52,9 @@
 - **作用范围与豁免**：只对根会话、合同已开启时生效。豁免只认真实派活：宿主 `subagent/start` 的 `parentSessionId` 匹配本会话时，子代理活跃期间豁免，最后一个 `subagent/end` 之后再给 10 分钟宽限。放行一次 `[ROUTE]` 派活调用不再授予豁免——空转派活不是免费绕过。
 - **档位**：两条独立线——`selfExecCheck`（`off` / `audit` / `enforce`，默认 `enforce`）只管变更类调用；`selfExecReadRun`（`off` / `audit` / `enforce`，默认 `enforce`）只管 run 动作。
 - **读免费**：只读工具（`read`、`read_files`、`grep`、`glob`、`ops_read_*`、`ops_stat`、`list_*`）不计数、不清零、不拦。
-- **变更类记账**：写工具、带 `file_path` / `path` 或 `write` 参数的调用、shell 里的明显写盘命令（重定向、`tee`、`sed -i`、`dd of=`、git 写子命令、PowerShell 写 cmdlet），以及 `run_code` / `code` / `python` 里调用 fs 写盘 API 的代码（`fs.writeFile`、`writeFileSync`、`appendFile`、`rename`、`copyFile`、`unlink`、`mkdir`、`createWriteStream`、Python `open(..., 'w')`、`write_text`、`shutil.copy`、`os.remove`）。按「不同路径」在会话内累计，同一文件反复改只算 1 条；嵌套 `edits[]` 与补丁正文（`+++` 文件头、`*** Update File:`、`diff --git`）按每个文件计，Windows 路径折叠大小写；解析不出路径的变更类调用按「一次调用 = 一条未知路径」折算。
+- **变更类记账**：写工具、带 `file_path` / `path` 或 `write` 参数的调用、shell 里的明显写盘命令（重定向、`tee`、`sed -i`、`dd of=`、git 写子命令、PowerShell 写 cmdlet），以及 `run_code` / `code` / `python` 里调用 fs 写盘 API 的代码（`fs.writeFile`、`writeFileSync`、`appendFile`、`rename`、`copyFile`、`unlink`、`mkdir`、`createWriteStream`、Python `open(..., 'w')`、`write_text`、`shutil.copy`、`os.remove`）。按「不同路径」在会话内累计，同一文件反复改只算 1 条；嵌套 `edits[]` 与补丁正文（`+++` 文件头、`*** Update File:`、`diff --git`）按每个文件计，Windows 路径折叠大小写。检测覆盖常见别名形态：解构或别名引入的 fs 写（`const { writeFileSync } = require('fs')`、`import { writeFile } from 'fs'`、对象/方法别名再绑定）与字面调用同计；正则字面量不再吞掉同行的真实写调用；`git commit` / `add` / `push` / `tag` 计为 shell 写；进程替换重定向（`> >(…)`）按未知路径折算；`sed -i` 收集全部文件参数；Python 读写打开模式（`r+` 等）接写盘同样计入。解析不出路径的变更类调用按「一次调用 = 一条未知路径」折算。
 - **run 记账**：`shell` / `pwsh` / `ops_bash` / `terminal_send` / 既非 mutation 也非派活的 `run_code` 各计 1 次，落在 `selfExecRunWindowMinutes`（默认 10 分钟）滑动窗口里。没有命令白名单：`npm test` 与 `git status` 一样计数。被拒调用不计数，窗口过期自愈。
-- **代码载荷派活（v2.2）**：`run_code` / `code` / `python` / `node` 载荷里实际调用派活工具——`tools.subagent(...)`、`tools.subagent_fork(...)`、`tools.subagent_omp(...)`、`tools.agent_teams_*` 派活族、`tools.spawn_teammate`（legacy 官方团队名）、`tools.team_task_create`、`tools.ralph`——时整次调用归类 `dispatch`：不计数、不拦、不占 run 窗口。载荷同时写盘仍按 `mutation` 计；只出现在字符串或注释里的名字不算。该分类不授予豁免——只有真实的 `subagent/start` 才授予。
+- **代码载荷派活（v2.2）**：`run_code` / `code` / `python` / `node` 载荷里实际调用派活工具——`tools.subagent(...)`、`tools.subagent_fork(...)`、`tools.subagent_omp(...)`、`tools.agent_teams_*` 派活族、`tools.spawn_teammate`（legacy 官方团队名）、`tools.team_task_create`、`tools.team_task_update`、`team_task_*` 写同族（`claim` / `complete` / `reopen` / `reassign` / `edit` / `delete` / `set_dependencies`）、`tools.send_message`、`tools.ralph`——时整次调用归类 `dispatch`：不计数、不拦、不占 run 窗口。载荷同时写盘仍按 `mutation` 计；只出现在字符串或注释里的名字不算。该分类不授予豁免——只有真实的 `subagent/start` 才授予。
 - **触线**：第 2 条不同变更路径，或窗口内第 3 次 run 动作（`selfExecRunThreshold`，默认 3）。
 - **结果**：`audit` 往 `audit.jsonl` 记一条 `self-execution` 事件后放行；`enforce` 拒绝这一次调用——被拒的调用不算已执行，工具仍可见、参数不改，重试仍会被拒。派活本身不受这条检测影响，不会把会话卡死。被拒后不要重试同一调用、等窗口过期或 reset 门禁：仍需工具就立即真实派活；若通过 `run_code` 派活，代码必须实际执行字面派活调用，不能只提到它。
 - **关闭方式**：设置页的「门禁强度」卡会把 `selfExecCheck` 与 `selfExecReadRun` 连同两个派活门禁键一起改，没有单独的控件；只改其中一个键时，直接写运行期配置层 `$DSH_HOME/dsh-leader/config.json` 的 `{"selfExecCheck":"off"}` 或 `{"selfExecReadRun":"off"}`，删掉该键回到默认档；`/leader reset` 清空本会话计数与豁免状态。
@@ -107,20 +107,20 @@
 | `enabled` | `false` | 合同总开关（会话级覆盖见上）。出厂默认关闭，开启是会话级动作 |
 | `order` | `8000` | section 顺序 |
 | `routeGate` | `audit` | `off` / `audit` / `enforce`：只校验 prompt 头存在与切片冲突 |
-| `routeModelCheck` | `audit` | `off` / `audit` / `enforce`：核对 `[ROUTE]` 的 `model=` / `effort=` 声明与实际派发参数 |
+| `routeModelCheck` | `audit` | `off` / `audit` / `enforce`：核对 `[ROUTE]` 的 `model=` / `effort=` 声明与实际派发参数；独立于 `routeGate`（`routeGate=off` 期间照样生效） |
 | `selfExecCheck` | `enforce` | `off` / `audit` / `enforce`：主代理派活前自己的变更类调用（第 2 个不同路径在 enforce 下直接拒） |
 | `selfExecReadRun` | `enforce` | `off` / `audit` / `enforce`：滑动窗口内的 run 动作（第 `selfExecRunThreshold` 次被拒）；只读工具免费 |
-| `selfExecRunThreshold` | `3` | 正整数：窗口内第几次 run 动作触线 |
-| `selfExecRunWindowMinutes` | `10` | 正数：run 滑动窗口的分钟数 |
+| `selfExecRunThreshold` | `3` | 正整数，护栏区间 1–10000（越界回落默认；何时告警见下方护栏说明）：窗口内第几次 run 动作触线 |
+| `selfExecRunWindowMinutes` | `10` | 正数，护栏区间 1–10080（越界回落默认；何时告警见下方护栏说明）：run 滑动窗口的分钟数 |
 | `archiveOnComplete` | `true` | 完成后按复用窗口自动归档，传 `stopActivity:false`（可逆） |
 | `reuseWindowMinutes` | `15` | 仅 `archiveOnComplete=true` 时生效 |
 | `showInputToggle` | `true` | 是否渲染输入栏机器人按钮（仅 UI 可见性，不控制插件启停）。点击该按钮是开启会话的主入口：它通过 `POST /api/session` 切换会话级编排，插件出厂关闭 |
 | `selfMode` | `enforce` | 关闭的会话进入什么模式：`silent`（旧的完全静默）、`advisory`（只注入 self 指令，不拦）、`enforce`（注入 + 对派活工具做调用级软拒） |
 | `teamArchiveOnRetire` | `false` | 团队退役后归档：0.3.0 上是团队模式根会话（`isEnabled` 或缓存的 `team/mode` 事件）下结束的子代理，另保留旧 `agent_teams_remove_member` 观察者；id 解析不到则跳过 |
 | `teamNotice` | `auto` | `auto` / `off`：对官方团队开关的只读探测。宿主开关关闭或读不到时，`auto` 在合同后追加一行提醒；`off` 不探测、不追加。插件永不写官方开关 |
-| `auditLogMaxMB` | `5` | `audit.jsonl` 轮转上限（当前 + 2 份归档） |
+| `auditLogMaxMB` | `5` | `audit.jsonl` 轮转上限（当前 + 2 份归档；护栏区间 0.1–1024 MB，越界回落默认；何时告警见下方护栏说明） |
 
-非法值由 `normalizeConfig` 回落默认；未知键保留不报错。
+非法值由 `normalizeConfig` 回落默认；护栏收住极端值——`selfExecRunThreshold` 收在 1–10000、`selfExecRunWindowMinutes` 收在 1–10080、`auditLogMaxMB` 收在 0.1–1024。两条回落路径不同：`normalizeConfig` 直接判非法的值——类型不对、非有限数、`selfExecRunThreshold` 的非整数、以及一切 ≤ 0——静默回落，无告警；类型合法但越出这些护栏区间的值（如 `10001`、`1e21`、`0.05`、`20000`）回落默认并产生可见告警（同消息去重）。未知键保留不报错。
 
 **运行期配置层**：`$DSH_HOME/dsh-leader/config.json` 优先于 cordis 配置，再优先于出厂默认；按 mtime+size 热读，原子写（tmp+rename）。删掉该文件即回到 cordis 配置。
 
@@ -134,9 +134,9 @@
 
         {"enabled":false,"source":"default","lines":0,"selfMode":false,"order":8000,"isRoot":true,"sessionScoped":true,"activeCount":0}
 
-  `source` 为 `override`（会话级覆盖或运行期全局覆盖）或 `default`（配置值）。插件关闭时不注入合同文本，而处于 self 模式：`selfMode` 为 `true`、`lines` 为 `1`（一行 self 指令）；`selfMode: silent` 时例外，仍为 `false` / `0`。
+  `source` 为 `override`（任一门控键被覆盖：会话级覆盖或运行期全局覆盖）或 `default`（配置值）；门控键为 `enabled`、`routeGate`、`routeModelCheck`、`selfMode`、`selfExecCheck`、`selfExecReadRun`、`dispatchCapMode` 七个——只改 `auditLogMaxMB` 这类非门控键不会把 `source` 翻成 `override`。插件关闭时不注入合同文本，而处于 self 模式：`selfMode` 为 `true`、`lines` 为 `1`（一行 self 指令，现按来源分档：从未按过按钮的会话读「Self 模式：未启用（自执行模式生效）」，显式关过的读「Self 模式：显式关闭（自执行模式生效）」）；`selfMode: silent` 时例外，仍为 `false` / `0`。
 - `show`：打印当前生效的合同文本。
-- `on` / `off`：会话级优先，退化时写运行期全局开关。
+- `on` / `off`：会话级优先；会话状态写失败时显式报错、开关不生效（不静默回落运行期全局开关，见「行为」的开关一条）；只在没有会话级通道时才退化写全局开关。
 - `close <agent>`：接受子代理 session id 或 `runId`，调 `workspaceRegistry.archiveSession`（`stopActivity:true`）。归档是界面管理，不回收磁盘，可 `unarchive` 恢复。
 - `reset`：清本会话覆盖与切片登记；无 session id 时回到配置默认。`reset --scopes` 只清切片登记（开关与会话状态保持不动）。
 
@@ -151,9 +151,9 @@
 
 ## 审计与状态文件
 
-- `$DSH_HOME/dsh-leader/audit.jsonl`：append-only JSONL，按 `auditLogMaxMB` 轮转（当前 + 2 份归档）。事件：`dispatch`、`route-gate`、`slice-conflict`、`subagent-start`、`subagent-end`、`session-disposed`、`team-retire`、`team-unavailable`、`archive`、`degraded`、`self-execution`。追加失败独立计数，经 `GET /state` 的 `auditCounts.auditWriteFailures` 暴露。
-- `$DSH_HOME/dsh-leader/session-state.json`：会话级开关（原子写）。
-- `$DSH_HOME/dsh-leader/runs.json`：已跟踪子代理台账，供启动时空闲扫描使用；每个带 session id 的已跟踪 run 都会写入（不再固定截断行数）。
+- `$DSH_HOME/dsh-leader/audit.jsonl`：append-only JSONL，按 `auditLogMaxMB` 轮转（当前 + 2 份归档）。轮转前重读归档目录并跳过（而非覆盖）其它写者的归档链，多写者不再互相丢记录；受阻或失败的轮转计入 `auditWriteFailures`。事件：`dispatch`、`route-gate`、`slice-conflict`、`subagent-start`、`subagent-end`、`session-disposed`、`team-retire`、`team-unavailable`、`archive`、`degraded`、`self-execution`。追加失败独立计数，经 `GET /state` 的 `auditCounts.auditWriteFailures` 暴露。
+- `$DSH_HOME/dsh-leader/session-state.json`：会话级开关（原子写；瞬时错误 `EACCES` / `EPERM` / `EBUSY` 短重试；与 `Object.prototype` 冲突的键在写入层拒绝）。
+- `$DSH_HOME/dsh-leader/runs.json`：已跟踪子代理台账，供启动时空闲扫描使用；每个带 session id 的已跟踪 run 都会写入（不再固定截断行数）。写入原子并与文件既有内容合并，多实例不再互相清掉对方的台账；已归档 / 清理的 run 不会被下次写回并复活。
 
 ## 边界
 

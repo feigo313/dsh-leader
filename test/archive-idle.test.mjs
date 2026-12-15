@@ -463,3 +463,27 @@ test('E6 delayed auto archive success must not prune a new run started in flight
   assert.deepEqual(persisted.runs, [])
 })
 
+
+test('M18：runs.json 多实例同起点互不吞（union）；归档清行不被合并回并', async (t) => {
+  const home = tempHome(t)
+  mkdirSync(join(home, 'dsh-leader'), { recursive: true })
+  const callsA = []
+  const rtA = makeRuntime(t, clockAt(), { reuseWindowMinutes: 15 })
+  rtA.setWorkspaceRegistry(fakeRegistry(callsA))
+  const rtB = makeRuntime(t, clockAt(), { reuseWindowMinutes: 15 })
+  rtB.setWorkspaceRegistry(fakeRegistry([]))
+
+  // 同起点的两个实例各自记账、各自落盘：后写者必须合并先写者的行
+  rtA.onSubagentStart({ runId: 'ra1', id: 'child-a', parentSessionId: 'root-a' })
+  rtB.onSubagentStart({ runId: 'rb1', id: 'child-b', parentSessionId: 'root-b' })
+  const runsFile = join(home, 'dsh-leader', 'runs.json')
+  const disk1 = JSON.parse(readFileSync(runsFile, 'utf8'))
+  assert.deepEqual(disk1.runs.map((row) => row.id).sort(), ['child-a', 'child-b'],
+    '多实例互不吞（修复前 last-writer-wins 只剩 child-b）')
+
+  // 归档 A 的 child-a：文件行同步清掉，B 的行保留且不因「合并」被回并复活
+  const archived = await rtA.archiveChild('child-a', 'command')
+  assert.equal(archived.ok, true)
+  const disk2 = JSON.parse(readFileSync(runsFile, 'utf8'))
+  assert.deepEqual(disk2.runs.map((row) => row.id), ['child-b'], '归档清行后不被回并')
+})

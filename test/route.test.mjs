@@ -177,12 +177,36 @@ test('切片编号重复 / 坏切片头都要报错', () => {
   assert.ok(r.errors.some((e) => e.includes('坏切片头')), r.errors.join(' / '))
 })
 
-test('字段重复声明与坏字段段', () => {
-  const r = parseDispatchHeader('[ROUTE] 形态=subagent｜理由=a｜理由=b｜写入范围=src/｜验收=ok｜孤段')
+test('字段重复声明与坏字段段：头部残段（无 = 且无上一字段）报坏字段段，重复键照报', () => {
+  const r = parseDispatchHeader('[ROUTE] 孤段｜形态=subagent｜理由=a｜理由=b｜写入范围=src/｜验收=ok')
   assert.equal(r.reason, PARSE_REASON.INVALID_DECLARATION)
   assert.equal(r.ok, false)
   assert.ok(r.errors.some((e) => e.includes('重复声明')), r.errors.join(' / '))
   assert.ok(r.errors.some((e) => e.includes('坏字段段')), r.errors.join(' / '))
+})
+
+test('M4 新语义：尾部无 = 段并入上一字段值，不再报坏字段段', () => {
+  const r = parseDispatchHeader('[ROUTE] 形态=subagent｜理由=a｜理由=b｜写入范围=src/｜验收=ok｜孤段')
+  assert.equal(r.ok, false) // 仍因「理由」重复声明失败
+  assert.ok(r.errors.some((e) => e.includes('重复声明')), r.errors.join(' / '))
+  assert.ok(!r.errors.some((e) => e.includes('坏字段段')), r.errors.join(' / '))
+  assert.equal(r.route.acceptance, 'ok｜孤段')
+})
+
+test('M4：理由值含全角裸 ｜ 按续接并入，值完整保留（audit 报告原例）', () => {
+  const r = parseDispatchHeader('[ROUTE] 形态=subagent｜理由=生成 JSON｜含竖线｜写入范围=lib/route.js｜验收=npm test 全绿')
+  assert.equal(r.ok, true, r.errors.join(' / '))
+  assert.deepEqual(r.errors, [])
+  assert.equal(r.route.reason, '生成 JSON｜含竖线')
+  assert.equal(r.route.writeScope, 'lib/route.js')
+  assert.equal(r.route.acceptance, 'npm test 全绿')
+})
+
+test('M5：空格前缀的字段形子串按自由文本放行（中文别名同样收窄）', () => {
+  const r = parseDispatchHeader('[ROUTE] 形态=subagent｜理由=参考 形态=teams 的写法｜写入范围=src/｜验收=ok')
+  assert.equal(r.ok, true, r.errors.join(' / '))
+  assert.deepEqual(r.errors, [])
+  assert.equal(r.route.reason, '参考 形态=teams 的写法')
 })
 
 test('可选 model/effort：缺失为 null，provider/model 与纯 model 都接受', () => {

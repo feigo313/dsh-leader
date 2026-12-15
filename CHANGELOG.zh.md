@@ -4,6 +4,32 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## Unreleased
+
+### 变更
+
+- **两个派活门禁开关相互独立。** `routeModelCheck` 不再随 `routeGate=off` 连带关闭：派活门禁本身关闭期间，合法 `[ROUTE]` 头仍会解析并与实际派发参数对账，`enforce` 下不一致照拒（审计行：`dispatch` 事件带 `gate:'off'`、`denied:true`，计入 `deniesByGate['model-check']`）。`routeGate=off` 时无头派活照旧放行——没有声明就无从对账。此前 `off` 把两道门禁当一道一起短路。
+- **OFF 总闸收窄，生命周期记账在任何状态照记。** 子代理记账——run 台账、`activeCount`、派活豁免窗口与 `runs.json` 落盘——不再受会话开关控制：真实派活挣来的豁免能跨关闭期存活（此前 OFF 期的 `subagent/start` 连台账都不建，重新开启后豁免丢失，下一个文件写可能被误拒）。总闸仍然管住的：合同注入、委派软拒、`subagent/*` 审计行与自动归档。
+- **委派软拒名单补齐。** self 模式（`enforce`）现在同样拦 `send_message`（直调与 `run_code` 载荷内）、`team_task_update` 与团队任务板写同族（`team_task_create` / `claim` / `complete` / `reopen` / `reassign` / `edit` / `delete` / `set_dependencies`）；只读的 `team_task_get` / `team_task_list` 不拦。此前 OFF 会话可以从这些通道继续驱动存活子代理，而 `agent_teams_send_message` 反而被拦——自相矛盾消除。委派原则一句话：ON＝可以多 agent 并发；OFF＝只让主 leader 自己跑。
+- **`/leader on|off` 写失败显式上报，不再静默回落。** 写失败（`EACCES` / `EPERM` / `EBUSY` 短重试后仍失败）返回明信号（含存储层 lastError），开关不生效——不再静默点亮运行期全局覆盖、波及其它会话。回落全局开关只发生在根本没有会话级通道时（拿不到 session id，或会话存储不可用）。
+- **`/leader status` 文案与 `source` 口径修正。** self 模式行区分从未按过按钮的会话（「Self 模式：未启用（自执行模式生效）」）与显式关过的会话（「Self 模式：显式关闭（自执行模式生效）」）——此前两者都读成显式关闭。`source` 仅在门控键（`enabled`、`routeGate`、`routeModelCheck`、`selfMode`、`selfExecCheck`、`selfExecReadRun`、`dispatchCapMode`）被覆盖时报 `override`；只改 `auditLogMaxMB` 不再把它翻成 `override`。JSON 行形状不变。
+
+### 修复
+
+- **写检测盲区补齐（自我执行门禁）。** 解构或别名引入的 fs 写（`const { writeFileSync } = require('fs')`、`import { writeFile } from 'fs'`、`fs.promises` 别名、对象/方法别名再绑定）与字面调用同计；正则字面量不再吞掉同行的真实写调用（`v.replace(/"/g, '')` 接真实写盘可检出）；`git commit` / `add` / `push` / `tag` 计为 shell 写（`add` / `rm` / `mv` 抽取 pathspec，其余按一条未知路径折算）；Python 读写 `open` 模式（`r+` 等）、`fs.writeSync` 与 `fs.openSync` + 写关联计入变更类；进程替换重定向（`> >(tee …)`）按未知路径折算；`sed -i` / `perl -i` 收集全部文件参数。
+- **`[ROUTE]` 值恢复自由文本。** 值含裸 `|` 不再解析失败：分隔符本体保留，不以已知字段名开头的段并回上一字段的值；字段后的 `key=value` 形残段并入该值，不再被静默当未知字段收下。值内空格前缀的字段形子串（` output=`、` form=`、` scope=`）不再按坏分隔符误拒；逗号/分号/顿号连接字段（`,reason=` / `；理由=` / `、形态=`）照旧拒绝。裸 `|` 下 `write-scope` 登记不丢（审计台账保留 `dispatch.scopes`）。
+- **审计轮转不再因双写者竞态丢记录。** 轮转前重读归档目录并跳过（而非覆盖）其它写者的归档链，带接管窗口识别已死写者的链；受阻与失败轮转计入 `auditWriteFailures`（经 `GET /state` 可见）。单写者「current + 2 份归档」不变量恢复成立。
+- **切片占位符只认整值。** `write-scope=todo` 仍是占位符，但 `todo/sub` 按真实 scope 登记且与 `todo` 的冲突可见；尾随括注（`todo（只读）`）匹配前照旧剥离。
+- **会话状态并发写安全且如实上报。** 瞬时写错误（`EACCES` / `EPERM` / `EBUSY`）短退避重试（≤3 次）；非瞬时失败返回 `false` 并带存储层明信号，不再抛错。`set('__proto__', …)` 在 set 层拒绝并返回 `false`，`POST /session` 如实回 `ok:false` 而非谎报成功；手编状态文件里的 `__proto__` own 键落进无原型表，原型零污染。
+- **UNC 路径与绝对根在 scope 归一后保留。** `\\srv\share\x` 不再等价于 `srv/share/x`；盘符根（`g:/`）与相对目录保持区分。
+- **`DSH_LEADER_MODELS` 兜底剥离成对引号。** `"openai/gpt-5"` 不再把引号带进模型 id；YAML 主路径不变。
+- **`runs.json` 跨实例合并。** 每次写前重读文件并并收从未见过的行，多挂载实例不再在重启时互吞对方的已跟踪 run；已归档 / 清理的 run 不会在下次写时复活；无 id/runId 的残行不回并。
+- **`normalizeConfig` 护栏。** 三个阈值键收在 `selfExecRunThreshold` 1–10000、`selfExecRunWindowMinutes` 1–10080、`auditLogMaxMB` 0.1–1024：类型合法但越界的值（如 `10001`、`1e21`、`0.05`、`20000`）回落默认并产生可见告警（同消息去重，走 config 告警回调，与 degrade 同通道）；≤ 0 与其它类型非法的值维持 `normalizeConfig` 既有静默回落；`PATCH /config` 同区间拒绝。
+
+### 测试
+
+- 全量：422 通过 / 0 失败（修复前基线 384）。新增覆盖：`[ROUTE]` 解析（裸 `|`、字段形子串）、自我执行检测（fs 别名、正则字面量、git 写子命令、`sed -i`、进程替换、写模式 `open`）、审计轮转竞态、会话状态并发与原型键、切片占位符、配置护栏、leader 门禁（M9/M11/M22/M23）、委派拒名单与 runs 持久化。
+
 ## 0.5.9 (2026-12-14)
 
 ### 变更

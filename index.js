@@ -220,7 +220,10 @@ const SCOPE_TTL_MAX_MINUTES = 10
 const MAX_PENDING_SCOPE_CLAIMS = 100
 
 /**
- * 拒绝分账的固定分类键（0.3.0 / D1，docs/STATS.md）：与 audit.jsonl 事件名一一对应。
+ * 拒绝分账的固定分类键（0.3.0 / D1，docs/STATS.md）：与 noteDeny(gate) 的调用键
+ * 一一对应（M25，2026-12-15 改准：与 audit.jsonl 事件名并不一一对应——route-gate /
+ * slice-conflict / self-execution 的拒绝行用同名事件，model-check 的拒绝行记
+ * event:'dispatch'（denied:true，gate 字段为当时的 routeGate 值））。
  * /state.stats.deniesByGate 恒给全四键（含 0），UI 不必判缺键。
  */
 export const DENY_GATES = Object.freeze([
@@ -536,6 +539,11 @@ export function createLeaderRuntime(options = {}) {
     archivedCount: 0,
     runs: new Map(),
     completedRuns: new Map(),
+    // M18：跨写已见行集合（id / runId）——loadPersistedRuns 读过的行与本实例
+    // persistRuns 写过的行都记入；persistRuns 合并既有文件时跳过已见行，
+    // 行被归档/清理移出内存后文件行同步消失，「归档清行」契约保持。
+    persistedSeenIds: new Set(),
+    persistedSeenRunIds: new Set(),
     // F2：按 childId 记已归档集合与待执行的自动归档 timer，三条归档路径共用。
     // B1：派活成功的登记凭据，等 subagent/start 绑定 run、subagent/end 释放 owner。
     scopeClaims: [],
@@ -727,14 +735,6 @@ export function createLeaderRuntime(options = {}) {
   }
 
   /** 是否有非空的 UI 配置补丁层（状态来源展示用）。 */
-  function configOverridden() {
-    try {
-      return runtimeConfig.overridden() === true
-    } catch {
-      return false
-    }
-  }
-
   function hasSessionOverride(sessionId) {
     if (!sessionStoreOk || !sessionId) return false
     try {
@@ -745,12 +745,53 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
+  /** M22：该会话是否被显式写过关闭状态（会话存储里有条目且 enabled=false）。 */
+  function sessionExplicitlyOff(sessionId) {
+    if (!sessionStoreOk || !sessionId) return false
+    try {
+      return sessionStore.list().some((entry) => entry.sessionId === sessionId && entry.enabled === false)
+    } catch (error) {
+      degrade('session-state-list', error, { session: sessionId })
+      return false
+    }
+  }
+
+  /**
+   * M23（2026-12-15）：status.source 的 config 层判定按「门控键是否被覆盖」——
+   * 覆盖层只写非门控键（order / auditLogMaxMB / 归档窗口等）时不算 override
+   * （README：source 指「开关被会话 / 全局覆盖」）。runtime-config 只给
+   * overridden() 布尔、没有键级查询，这里直接读它的覆盖层文件判键交集；
+   * 读不到 / 坏 JSON 一律按未覆盖处理（不猜）。
+   */
+  const GATING_CONFIG_KEYS = Object.freeze([
+    'enabled',
+    'routeGate',
+    'routeModelCheck',
+    'selfMode',
+    'selfExecCheck',
+    'selfExecReadRun',
+    'dispatchCapMode',
+  ])
+
+  function configGatesOverridden() {
+    try {
+      const file = runtimeConfig.filePath
+      if (typeof file !== 'string' || file.length === 0) return false
+      const parsed = JSON.parse(readFileSync(file, 'utf8'))
+      const layer = isPlainObject(parsed?.config) ? parsed.config : (isPlainObject(parsed) ? parsed : null)
+      if (!layer) return false
+      return GATING_CONFIG_KEYS.some((key) => Object.prototype.hasOwnProperty.call(layer, key))
+    } catch {
+      return false
+    }
+  }
+
   function statusOf(sessionId, isRoot) {
     if (isRoot === true && sessionId) rememberRootSessionId(sessionId)
     const enabled = effectiveEnabled(sessionId)
     const selfMode = selfModeActive(sessionId)
     const config = cfg()
-    const source = hasSessionOverride(sessionId) || state.globalTouched || configOverridden()
+    const source = hasSessionOverride(sessionId) || state.globalTouched || configGatesOverridden()
       ? 'override'
       : 'default'
     const text = isRoot === true
@@ -962,13 +1003,25 @@ export function createLeaderRuntime(options = {}) {
     state.globalTouched = true
   }
 
-  /** 会话级写优先；拿不到 session id 或写失败时退回全局运行期开关。 */
+  /**
+   * 会话级写优先；写失败显式上报（M9，2026-12-15）：不再静默回落全局 override——
+   * 那会把单会话的开关意图放大成全局，波及其它会话。只有「根本没有会话级通道」
+   * （缺 session id / 会话状态存储初始化失败）才退回全局运行期开关。
+   */
   function applyEnabled(enabled, sessionId) {
     if (sessionId && sessionStoreOk) {
       try {
         if (sessionStore.set(sessionId, enabled)) return { scoped: true }
+        // set 明确返回 false：写入未落盘（危险键被拒 / 重试后仍失败）。取存储层的
+        // 失败明信号（lastError，M9 约定接口）如实上报，不静默回落全局。
+        const storeError = typeof sessionStore.lastError === 'function' ? sessionStore.lastError() : null
+        const detail = storeError && typeof storeError.message === 'string' && storeError.message.length > 0
+          ? storeError.message
+          : '该 session id 被存储层拒绝'
+        return { scoped: false, error: '会话状态写入失败：' + detail }
       } catch (error) {
         degrade('session-state-write', error, { session: sessionId })
+        return { scoped: false, error: '会话状态写入失败：' + renderError(error) }
       }
     }
     setGlobal(enabled)
@@ -988,7 +1041,12 @@ export function createLeaderRuntime(options = {}) {
     return [
       'Leader 合同状态',
       '  开关：' + (json.enabled ? '开' : '关') + '（来源：' + json.source + '）',
-      '  Self 模式：' + (json.selfMode ? '开（显式关闭，主代理自执行）' : '关'),
+      // M22（2026-12-15）：文案按来源分档——任何 OFF 会话都进 self 模式（0.5.9
+      // 「OFF＝真关」），但只有显式写过关闭状态的才叫「显式关闭」；config/出厂
+      // OFF 的会话是「未启用」。JSON 行不变，只修人读文案。
+      '  Self 模式：' + (json.selfMode
+        ? (sessionExplicitlyOff(sessionId) ? '显式关闭（自执行模式生效）' : '未启用（自执行模式生效）')
+        : '关'),
       '  会话：' + (json.isRoot ? '根会话' : '非根会话（不注入）')
         + '；sessionScoped=' + json.sessionScoped,
       '  注入文本：' + json.lines + ' 行；order=' + json.order,
@@ -1216,7 +1274,12 @@ export function createLeaderRuntime(options = {}) {
     return join(dshHome(), 'dsh-leader', 'runs.json')
   }
 
-  /** best-effort 落盘：只写带 session id 的记录；失败只 degraded，不抛。 */
+  /**
+   * best-effort 落盘：只写带 session id 的记录；失败只 degraded，不抛。
+   * M18（2026-12-15）：写前合并既有台账（按 id / runId union，内存版本优先）——
+   * 多挂载 / 多实例下不再 last-writer-wins 吞掉他实例落盘的行；temp+rename
+   * 原子替换保持不变。
+   */
   function persistRuns() {
     try {
       const rows = []
@@ -1230,6 +1293,36 @@ export function createLeaderRuntime(options = {}) {
           parentSessionId: run.parentSessionId ?? null,
           lastActiveAt: Number.isFinite(lastActiveAt) ? lastActiveAt : clock(),
         })
+        // M18：本实例写出的行记为已见——他轮文件里的同名行不再并入；行被归档 /
+        // 清理移出内存后，文件行也随之消失（「归档清行」契约保持）。
+        state.persistedSeenIds.add(id)
+        if (typeof run.runId === 'string' && run.runId.length > 0) {
+          state.persistedSeenRunIds.add(run.runId)
+        }
+      }
+      // 他实例（或上一进程）落盘、本实例从未见过（loadPersistedRuns 之后新出现的）
+      // 行原样并入；命中已见 id / runId 的行一律以内存为准，避免旧数据盖新账。
+      try {
+        const parsed = JSON.parse(readFileSync(runsFilePath(), 'utf8'))
+        const existing = Array.isArray(parsed?.runs) ? parsed.runs : []
+        for (const row of existing) {
+          if (!isPlainObject(row)) continue
+          const id = asString(row.id)
+          const runId = asString(row.runId)
+          if (!id && !runId) continue
+          if (id && state.persistedSeenIds.has(id)) continue
+          if (runId && state.persistedSeenRunIds.has(runId)) continue
+          rows.push({
+            id: id || null,
+            runId: runId || null,
+            parentSessionId: asString(row.parentSessionId) || null,
+            lastActiveAt: Number.isFinite(row.lastActiveAt) ? row.lastActiveAt : null,
+          })
+          if (id) state.persistedSeenIds.add(id)
+          if (runId) state.persistedSeenRunIds.add(runId)
+        }
+      } catch {
+        // 无台账 / 坏 JSON：按纯内存内容写
       }
       const file = runsFilePath()
       mkdirSync(dirname(file), { recursive: true })
@@ -1251,6 +1344,9 @@ export function createLeaderRuntime(options = {}) {
         if (!isPlainObject(row)) continue
         const id = asString(row.id)
         const lastActiveAt = Number.isFinite(row.lastActiveAt) ? row.lastActiveAt : null
+        // M18：本轮读到的行记为已见，persistRuns 不再重复并入。
+        if (id) state.persistedSeenIds.add(id)
+        if (asString(row.runId)) state.persistedSeenRunIds.add(asString(row.runId))
         const key = 'persisted:' + (id ?? 'unknown:' + index)
         if (state.runs.has(key)) continue
         state.runs.set(key, {
@@ -1389,13 +1485,14 @@ export function createLeaderRuntime(options = {}) {
       if (!isPlainObject(info)) return
       const childSessionId = asString(info.id)
       const parentSessionId = asString(info.parentSessionId)
-      // 自动路径总闸（审计 F4）：OFF 时不记账、不写审计、不落盘；显式命令不受影响。
-      if (!autoPathEnabled(parentSessionId)) return
       let runId = asString(info.runId)
       if (runId) {
         const existing = state.runs.get(runId) ?? state.completedRuns.get(runId)
         if (existing) {
           const duplicate = existing.id === childSessionId && existing.parentSessionId === parentSessionId
+          // OFF 期重复 start：豁免已在前一次 start 记过（M12 台账照记），不重复记、
+          // 不写审计行，直接退出。
+          if (!autoPathEnabled(parentSessionId)) return
           record({
             event: 'subagent-start',
             runId,
@@ -1427,6 +1524,10 @@ export function createLeaderRuntime(options = {}) {
           if (run.persisted && run.id === childSessionId) state.runs.delete(key)
         }
       }
+      // M12（2026-12-15）：生命周期记账（派活豁免 + run 台账 + 活跃计数 + 落盘）
+      // 移出 enabled 总闸——任何状态照记（台账真实性；OFF 期 start 记下的豁免在
+      // 重 ON 后仍有效，end 侧才能按 run token 闭环解除）。总闸收窄后只管审计行
+      // 与自动归档，注入与派活软拒在 preExecute 侧。
       // 只有真实 start 建立派活豁免；按 run 独立 token 避免相同 childId 串到其他 parent/run。
       try {
         selfExec.beginDispatch(parentSessionId, { id: dispatchKey, runId })
@@ -1450,6 +1551,9 @@ export function createLeaderRuntime(options = {}) {
       bindScopeClaim(run)
       state.activeCount += 1
       changeParentActiveCount(parentSessionId, 1)
+      persistRuns()
+      // F4 总闸（收窄后）：OFF 期到此为止——不写审计行；显式命令不受影响。
+      if (!autoPathEnabled(parentSessionId)) return
       record({
         event: 'subagent-start',
         runId,
@@ -1457,7 +1561,6 @@ export function createLeaderRuntime(options = {}) {
         parentSessionId,
         provider: run.provider,
       })
-      persistRuns()
     } catch (error) {
       degrade('subagent-start', error)
     }
@@ -1471,10 +1574,14 @@ export function createLeaderRuntime(options = {}) {
       const run = resolution.run
       // B1：结束（含 abnormal / 被中断）即释放本次派活登记的 owner；幂等、不动别的 owner。
       if (run) releaseScopeClaim(run)
-      // 自动路径总闸（审计 F4）：OFF 不写审计、不挂自动归档 timer。
-      // 开关切换前已开始的 run 仍要收账，否则 activeCount 会一直挂着。
+      // 自动路径总闸（审计 F4，M12 2026-12-15 收窄）：OFF 不写审计、不挂自动归档
+      // timer；run 台账与豁免解除照收——releaseDisabledRun 内含 endDispatch 与
+      // 活跃计数回落，OFF 期 start 落盘的行在 end 后同样照落盘（台账真实性）。
       if (!autoPathEnabled(run?.parentSessionId ?? asString(info.parentSessionId))) {
-        if (run) releaseDisabledRun(run, stopReason)
+        if (run) {
+          releaseDisabledRun(run, stopReason)
+          persistRuns()
+        }
         return
       }
       if (!run) {
@@ -2137,6 +2244,38 @@ export function createLeaderRuntime(options = {}) {
       const liveCfg = cfg()
       const gate = liveCfg.routeGate
       if (gate === 'off') {
+        // M11（2026-12-15，Boss 拍板：改成独立）：routeGate=off 只关 route-gate 本身
+        // （不校验 [ROUTE] 头、不拒无头派活、不登记 scope）；routeModelCheck 是独立
+        // 开关，仍按自身 audit/enforce 生效——有合法头时照常对账，enforce 违规照拒。
+        // 无头派活没有声明可对账，不判违规（model-check 的职责是对账声明与参数）。
+        const args = isPlainObject(exec?.arguments) ? exec.arguments : {}
+        const parsed = parseDispatchHeader(args.prompt)
+        const modelCheck = liveCfg.routeModelCheck
+        if (parsed.ok && modelCheck !== 'off') {
+          if (modelCheck === 'enforce') await ensureEffortCatalog()
+          const reconciliation = reconcileRouteModel(parsed.route, args)
+          const effortCheck = checkEffortDeclaration(parsed.route, args, liveCfg)
+          const effortIssues = Array.isArray(effortCheck?.issues) ? effortCheck.issues : []
+          const modelMismatches = Array.isArray(reconciliation?.mismatches) ? reconciliation.mismatches : []
+          if (modelCheck === 'enforce' && (modelMismatches.length > 0 || effortIssues.length > 0)) {
+            noteDeny('model-check')
+            record({
+              event: 'dispatch',
+              gate: 'off',
+              tool,
+              session: sessionId,
+              turn: state.dispatchCount + 1,
+              ok: false,
+              denied: true,
+              form: parsed.route?.form ?? null,
+              sliceCount: parsed.slices.length,
+              scopes: declarationScopes(collectDeclarations(parsed, state.dispatchCount + 1)),
+              ...(reconciliation ?? {}),
+              ...(effortIssues.length > 0 ? { effortDeclaration: effortCheck.payload } : {}),
+            })
+            return { kind: 'deny', reason: routeModelDenyReason(reconciliation, effortCheck) }
+          }
+        }
         noteDispatchAttempt(sessionId)
         return await passThrough()
       }
@@ -2299,6 +2438,12 @@ export function createLeaderRuntime(options = {}) {
         case 'off': {
           const enabled = verb === 'on'
           const applied = applyEnabled(enabled, sessionId)
+          // M9（2026-12-15）：会话状态写入失败必须显式报错，绝不静默回落全局
+          // override（那会点亮其它会话）。失败时开关不生效，提示用户重试。
+          if (applied.error) {
+            return failure('Leader 合同' + (enabled ? '开启' : '关闭') + '失败：' + applied.error
+              + '。开关未生效——不回落全局开关，请重试或用 /leader status 查看现状。')
+          }
           const source = applied.scoped ? '会话级' : '全局运行期'
           return success('Leader 合同已' + (enabled ? '开启' : '关闭') + '（' + source + '）。'
             + (applied.scoped ? '' : ' 未取得 session id 或会话状态不可写，已退回全局开关。'))

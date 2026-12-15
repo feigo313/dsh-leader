@@ -307,3 +307,51 @@ test('0.5.1 回归：词法越界的两点段归一为空，登记时拒绝', ()
   assert.equal(bad.conflicts[0].kind, 'invalid-scope')
   assert.deepEqual(reg.snapshot().sessions, [], '越界声明不得留下半登记')
 })
+test('M8 占位符整值精确匹配：todo（整值）仍占位，todo/sub 不再被黑名单吞掉', () => {
+  assert.equal(isPlaceholderScope('todo'), true)
+  assert.equal(isPlaceholderScope('TODO'), true) // 大小写不敏感
+  assert.equal(isPlaceholderScope('todo（只读）'), true) // 尾随括注剥掉后整值命中，语义不变
+  assert.equal(isPlaceholderScope('-'), true)
+  assert.equal(isPlaceholderScope('n/a'), true)
+  // 带路径分隔符的值一律按真实 scope 处理
+  assert.equal(isPlaceholderScope('todo/sub'), false)
+  assert.equal(isPlaceholderScope('none/sub'), false)
+  assert.equal(normalizeScope('todo/sub'), 'todo/sub')
+  assert.equal(normalizeScope('TODO/SUB'), 'todo/sub')
+})
+
+test('M8 todo/sub 冲突可见：第二 owner 登记同路径必须报冲突；整值 todo 仍按占位符跳过', () => {
+  const registry = createScopeRegistry({ now: () => 1_000 })
+  const first = registry.tryRegister({ owner: 'w1', scopes: 'todo/sub', sessionId: 's' })
+  assert.equal(first.ok, true)
+  assert.deepEqual(first.scopes, ['todo/sub'])
+  const second = registry.tryRegister({ owner: 'w2', scopes: 'todo/sub', sessionId: 's' })
+  assert.equal(second.ok, false)
+  assert.ok(second.conflicts.some((row) => row.kind === 'scope-overlap'))
+  const third = registry.tryRegister({ owner: 'w3', scopes: 'todo', sessionId: 's' })
+  assert.equal(third.ok, true)
+  assert.deepEqual(third.scopes, [])
+  assert.ok(third.skipped >= 1)
+})
+
+test('M15 normalizeScope 保留 UNC 前缀与绝对根，不再与相对路径假等价', () => {
+  assert.equal(normalizeScope('\\\\srv\\share\\x'), '//srv/share/x')
+  assert.equal(normalizeScope('srv/share/x'), 'srv/share/x')
+  assert.notEqual(normalizeScope('\\\\srv\\share\\x'), normalizeScope('srv/share/x'))
+  assert.equal(overlaps('\\\\srv\\share\\x', 'srv/share/x'), false)
+  // 同一 UNC 共享内仍正常相交
+  assert.equal(overlaps('\\\\srv\\share\\x', '\\\\srv\\share'), true)
+  // 绝对根同理
+  assert.equal(normalizeScope('/src/a'), '/src/a')
+  assert.equal(overlaps('/src/a', 'src/a'), false)
+  assert.equal(overlaps('/src/a', '/src'), true)
+  // 盘符根：g:/ 罩得住 g:/x，罩不住同名相对目录
+  assert.equal(normalizeScope('G:/'), 'g:')
+  assert.equal(overlaps('G:/', 'G:/x'), true)
+  assert.equal(overlaps('G:/', 'g'), false)
+  // 根形态与越界语义不变
+  assert.equal(normalizeScope('/'), '.')
+  assert.equal(normalizeScope('*'), '.')
+  assert.equal(normalizeScope('..'), '')
+  assert.equal(normalizeScope('a/../b'), 'b')
+})
