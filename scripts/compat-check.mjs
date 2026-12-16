@@ -102,6 +102,8 @@ const PROBES = [
   { id: 'slot plugins.detail.section', pkg: '@deepseek-ai/dsh-client-ui-plugin-manager', needle: 'plugins.detail.section' },
   { id: 'slot conversation.input.left', pkg: '@deepseek-ai/dsh-cordis-client-runner', needle: 'conversation.input.left' },
   { id: 'service subagentModelSelection', pkg: '@deepseek-ai/dsh-tool-subagent', needle: 'subagentModelSelection' },
+  { id: 'subagent settlement wake (idle=queue / running=steer)', pkg: '@deepseek-ai/dsh-subagent', needle: "parent.status === 'idle' ? 'queue' : 'steer'" },
+  { id: 'wait_agent inbox semantics', pkg: '@deepseek-ai/dsh-tool-subagent-control', needle: 'agent/inbox/inserted' },
 ]
 
 const API_NOTES = [

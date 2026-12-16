@@ -4,6 +4,20 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.6.2 - 2026-12-16
+
+### 变更
+
+- **Leader 合同不再等子代理。** 双语版（`protocol.default.md`、`protocol.zh.md`）重写 §0 / §1b：派活之后用一句话说明状态并结束本回合、交还控制权；只要还有可立即派出的独立切片就继续派（有容量空转仍是违约），但绝不调用 `wait_agent`（或任何其它阻塞等待）去等子代理、等 agent 消息、等用户回复，也不得靠反复 `list_agents` / `wait_agent` 轮询子代理。宿主本来就会在子代理结算时主动唤醒空闲主代理（`queue`＋唤醒），主代理仍在运行时则以 `steer` 送达结算通知；阻塞等待什么也换不来，只会拖住已排队的用户消息。运行期 Never idle 提醒不变，仍在全部 lane 收工后的唤醒回合触发。
+
+### 兼容性
+
+- **DeepSeek Harness 0.3.0 rc.2 / rc.3 兼容收尾。** 此前没有 rc.1 → rc.2 的兼容追加说明，本次把 rc.2 与 rc.3 一起补齐。rc.3 升级说明（`v0.3.0-rc.2` 段）只涉及 Chat 预设工具集、Computer Use 默认开关/技能与旧 CUA 构建输出，不触及 dsh-leader 依赖面。在完整的 rc.3 npm 依赖树（388 个 `@deepseek-ai` 包）上跑静态 `compat-check`：全部探针通过（1 项 NOTE：`subagentModelSelection` 现代 API 在、legacy 不在），并新增两条探针：子代理结算唤醒（空闲→`queue`、运行中→`steer`）与 `wait_agent` 收件箱语义。本机随附的桌面运行时仍显示 0.3.0-rc.2；dsh-leader 0.6.1 已在其上实测（星芒开关、过场、触发音、明亮模式团队气泡）。详见 `docs/COMPAT-0.2.3-ALPHA.md`。
+
+### 测试
+
+- 全量 428 通过（原 427）：新增双语合同断言，要求「禁止等待」新措辞并禁止旧的「Dispatching is not the end of your turn」/「切不开时才等」条款。
+
 ## 0.6.1 - 2026-12-16
 
 ### 新增

@@ -4,6 +4,20 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.6.2 - 2026-12-16
+
+### Changed
+
+- **Leader contract no longer waits for subagents.** Both language versions (`protocol.default.md`, `protocol.zh.md`) §0/§1b were rewritten: after dispatching, the leader ends its turn and hands control back with a one-line status; while a dispatchable independent slice exists it keeps dispatching (capacity idling is still a violation), but it must not call `wait_agent` (or any other blocking wait) to wait for subagents, agent messages, or user replies, and must not poll with repeated `list_agents` / `wait_agent` calls. The host already wakes an idle parent when a subagent settles (`queue` + wake) and delivers settlement notices as `steer` input while the parent is running; blocking waits added nothing and held up queued user messages. The runtime never-idle reminder is unchanged and still fires on the wake turn when all lanes have ended.
+
+### Compatibility
+
+- **DeepSeek Harness 0.3.0 rc.2 / rc.3 close-out.** No rc.1 → rc.2 compatibility addendum existed before; this release closes both rc.2 and rc.3. The rc.3 upgrade notes (`v0.3.0-rc.2` section) cover only the Chat preset tool set, Computer Use defaults/skill offering and old CUA build output — no dsh-leader surfaces. Static `compat-check` on the full rc.3 npm dependency tree (388 `@deepseek-ai` packages) passes every probe (1 NOTE: `subagentModelSelection` modern API present, legacy absent), with two new probes for this release: subagent settlement wake (`idle` → `queue`, running → `steer`) and `wait_agent` inbox semantics. On this machine the bundled desktop runtime still reports 0.3.0-rc.2; dsh-leader 0.6.1 was live-exercised there (star toggle, overlays, trigger sounds, light-mode teamwork bubble). See `docs/COMPAT-0.2.3-ALPHA.md`.
+
+### Tests
+
+- 428 passing (was 427): new bilingual protocol assertions require the no-wait wording and forbid the old "Dispatching is not the end of your turn" / "Only wait when…" clauses.
+
 ## 0.6.1 - 2026-12-16
 
 ### Added

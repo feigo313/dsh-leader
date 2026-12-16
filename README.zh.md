@@ -17,7 +17,7 @@
 - **`[ROUTE]` 头**：每次派活的 prompt 第一行是 `[ROUTE]` 头。字段名中文或英文均可——`form`/`reason`/`write-scope`/`output`/`acceptance` 对应 `形态`/`理由`/`写入范围`/`产出`/`验收`——门禁先归一别名再按字面解析，值可自由书写；`model=` 与 `effort=` 可选。
 - **切片**：并行只切互不相交的片。同一产物路径只允许一个 owner；公共文件（README、package.json、入口文件、锁文件）单点处理；每片自带验收。
 - **验收分离**：写代码的不给自己签字。宿主没有 verifier 角色，验收就是一个普通平级 worker 子代理，要求它实际执行验收命令后返回 pass/fail（对交付物只读；三件套「结论/命令/输出」是合同约定，插件不验其真伪）；leader 也可亲自核对 diff、数字与回滚路径。
-- **不许干等**：子代理回报后立刻整合，并重新看剩余工作还有没有能并行切的片；有容量还空转算违约。
+- **有活可派就别闲着，但绝不等子代理**：子代理回报后立刻整合，并重新审视剩余工作里还有没有能并行切的片；有合法切片可派却让容量空转算违约。当前确实没有可派切片时，leader 必须用一句话说明状态并结束本回合、交还控制权，不得调用 `wait_agent`（或反复 `list_agents`）干等——子代理结算时宿主会主动唤醒空闲主代理；主代理仍在运行时，结算通知以插话输入送达，阻塞等待只会拖住已排队的用户消息。
 - **反绕过**：明确不许「先直接做完再总结」。
 
 合同文本是外置的：`$DSH_HOME/dsh-leader/protocol.md`（用户覆盖）优先于包内 `protocol.default.md`（出厂兜底）。两份都按 mtime+size 热读，改完下一轮生效，不用重启。出厂文本默认英文（同义内容下英文 token 比中文约省 24%），中文版另存 `protocol.zh.md`；两份都可整份替换到覆盖路径。
@@ -87,7 +87,7 @@
 
 ## 宿主兼容性
 
-`dsh-leader` 0.5.7 在 `engines.dsh` 声明 DeepSeek Harness 宿主范围：`>=0.2.2-rc.5 <0.3.0 || >=0.2.3-0 <0.2.4-0 || >=0.3.0-rc.1 <0.4.0`（范围里的预发布分支是承重的：按 node-semver 规则，只写 `<0.3.0` 会连 `0.3.0-rc.1` 和全部 `0.2.3-alpha.x` 一起拒掉）。插件只依赖稳定宿主契约（`systemPrompt.section`、`tools/pre-execute`、`subagent/start|end`、`session/disposed`、`commands`、`webServer`、`llm`、`$DSH_HOME`），对 0.2.3-alpha.4 的静态核验无硬 break（见 `docs/COMPAT-0.2.3-ALPHA.md`）。0.3.0 线的升级指南 breaking 仅一条（移除 `@deepseek-ai/dsh-client-ui-rewind`），本插件从未引用它。0.3.0-rc.1 桌面宿主实测（asar 内 `@deepseek-ai/dsh` 0.3.0-rc.1，2026-12-13）：插件正常加载，`GET /dsh-leader/api/state` 与 `GET /dsh-leader/api/models` 返回 200；派活门禁在 0.3.0 宿主上尚未开合同实测。宿主自 v0.2.1-alpha.3 之后的版本起先按 `engines.dsh` 判兼容（见宿主升级指南），范围外安装会以 `incompatible-version` 拒绝。
+`dsh-leader` 在 `engines.dsh` 声明 DeepSeek Harness 宿主范围：`>=0.2.2-rc.5 <0.3.0 || >=0.2.3-0 <0.2.4-0 || >=0.3.0-rc.1 <0.4.0`（范围里的预发布分支是承重的：按 node-semver 规则，只写 `<0.3.0` 会连 `0.3.0-rc.1` 和全部 `0.2.3-alpha.x` 一起拒掉）。插件只依赖稳定宿主契约（`systemPrompt.section`、`tools/pre-execute`、`subagent/start|end`、`session/disposed`、`commands`、`webServer`、`llm`、`$DSH_HOME`，以及子代理结算唤醒：空闲＝`queue`、运行中＝`steer`），对 0.2.3-alpha.4 的静态核验无硬 break（见 `docs/COMPAT-0.2.3-ALPHA.md`）。0.3.0 线的 breaking 仅一条（移除 `@deepseek-ai/dsh-client-ui-rewind`），本插件从未引用它。0.3.0-rc.2 → rc.3 升级说明只涉及 Chat 预设工具集、Computer Use 默认开关/技能与旧 CUA 构建输出，均不触及本插件依赖面。在 0.3.0-rc.3 的 npm 依赖树（388 个 `@deepseek-ai` 包）上跑静态 `compat-check`：全部探针 OK、1 项 NOTE（`subagentModelSelection` 现代 API 在、legacy 不在）。实机宿主：本机随附桌面运行时显示为 0.3.0-rc.2（2026-12-16）；dsh-leader 0.6.1 已在上面实装实测（星芒开关、全窗口过场、触发音、明亮模式团队气泡）。派活门禁在 0.3.0 宿主上尚未开合同实测。宿主自 v0.2.1-alpha.3 之后的版本起先按 `engines.dsh` 判兼容（见宿主升级指南），范围外安装会以 `incompatible-version` 拒绝。
 
 插件自身仍要求 Node.js 22 或更新；宿主可能要求更新的 Node（0.2.3-alpha.4 要求 `^24.22.3 || >=26.13.1`）。
 

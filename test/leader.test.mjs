@@ -82,6 +82,25 @@ test('两种协议都规定自执行拒绝后的恢复与 v2.2 派活语义', as
   assert.match(chinese, /实际调用可识别的字面派活工具时，整次调用归类为 `dispatch`，不归为 `run`/)
 })
 
+test('两种协议都禁止 wait_agent 干等，并要求无可派切片时交还回合（0.6.2）', async () => {
+  const [english, chinese] = await Promise.all([
+    readFile(new URL('../protocol.default.md', import.meta.url), 'utf8'),
+    readFile(new URL('../protocol.zh.md', import.meta.url), 'utf8'),
+  ])
+  assert.match(english, /After dispatching, end the turn and hand control back with a one-line status/)
+  assert.match(english, /If no slice can be dispatched right now, end the turn and hand control back/)
+  assert.match(english, /Never call wait_agent \(or any other blocking wait\) to wait for subagents, agent messages, or user replies\./)
+  assert.match(english, /The host wakes an idle parent when a subagent settles; while you are still running, settlement notices arrive as steering input\./)
+  assert.match(english, /Do not poll subagents with repeated list_agents or wait_agent calls\./)
+  assert.doesNotMatch(english, /Dispatching is not the end of your turn|Only wait when the remaining work genuinely cannot be split/)
+  assert.match(chinese, /派活之后，用一句话说明状态并结束本回合、交还控制权/)
+  assert.match(chinese, /如果当前确实没有可立即派出的切片：结束本回合、交还控制权/)
+  assert.match(chinese, /绝不调用 wait_agent（或任何其它阻塞等待）去等子代理、等 agent 消息、等用户回复。/)
+  assert.match(chinese, /宿主会自动唤醒空闲的主代理；主代理还在运行时，结算通知会以插话输入送达。/)
+  assert.match(chinese, /不得靠反复调用 list_agents 或 wait_agent 轮询子代理状态。/)
+  assert.doesNotMatch(chinese, /派出去不等于这一轮结束|只有剩余工作确实切不开时才等/)
+})
+
 test('加载期 ctx 服务未就绪（属性访问抛）不会让运行期初始化失败', async () => {
   const { createLeaderRuntime } = await import('../index.js')
   const ctx = {}
