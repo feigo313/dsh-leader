@@ -1,7 +1,7 @@
 # dsh-leader 项目上下文
 
-> 快照：2026-12-14（+08）· `main` @ `a722fd0` · v0.5.9
-> 来源：CHANGELOG 0.5.3–0.5.9、git/gh/npm 现场查询、宿主 asar 解包核对、`$DSH_HOME/dsh-leader` 运行态。
+> 快照：2026-12-16（+08）· `main` @ `b51156e` · v0.6.0
+> 来源：CHANGELOG 0.5.3–0.6.0、git/gh/npm 现场查询、宿主 asar 解包核对、`$DSH_HOME/dsh-leader` 运行态。
 > 读法：`AGENTS.md` 是操作规则；本文件是接手前的现状与易错点；逐版历史看 `CHANGELOG.md`。不要把本文件当对外文案。
 
 ## 1. 它是什么
@@ -14,11 +14,11 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 | 端 | 状态 |
 | --- | --- |
-| 仓库 | `package.json` 0.5.9；HEAD `a722fd0`；`origin/main` 同；annotated tag `v0.5.9` |
-| GitHub Release | `v0.5.9 - OFF means truly off`，2026-12-14 14:26 +08，带 `dsh-leader-0.5.9.tgz` |
-| npm | 官方源 `latest = 0.5.9`（本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
-| 市场条目 | `docs/market-entry.yml` 已按 0.5.9 口径更新；PR **#22936 OPEN**，前一版 #22916 已关闭 |
-| 测试 | `npm test` = **372/372**；无 lint / typecheck / build |
+| 仓库 | `package.json` 0.6.0；HEAD `b51156e`；`origin/main` 同；annotated tag `v0.6.0` |
+| GitHub Release | `dsh-leader 0.6.0 - audit-hardening gates`，2026-12-16，带 `dsh-leader-0.6.0.tgz` |
+| npm | 官方源 `latest = 0.6.0`（本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
+| 市场条目 | `docs/market-entry.yml` 已按 0.6.0 口径更新；PR **#23555 OPEN**；#22936（0.5.9）已合并，#22916/#22743 已关，#22721 已合并 |
+| 测试 | `npm test` = **422/422**；无 lint / typecheck / build |
 
 发布链：改版本 → 双语 CHANGELOG/README + market-entry → 重钉 `package.json.readme` → commit → annotated tag → `npm publish` → push → GitHub Release → 市场 PR。每一步出站都要 Boss 明确授权。
 
@@ -31,6 +31,7 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 - **0.5.7**：修正范围；合并 `compat/0.2.3-alpha`（`models-source` 回退 `allowedRoutes()`/`defaultRoute()`；`scripts/compat-check.mjs`；6 个迁移测试；`docs/COMPAT-0.2.3-ALPHA.md` 带 0.3.0-rc.1 附录）。
 - **0.5.8**：legacy `spawn_teammate` 重新进入派活载荷与 self mode deny 口径；0.3.0 团队退员归档改走 `subagent/end`（团队模式下），团队模式优先读官方 `isEnabled`、回退 `team/mode` 事件缓存；旧的 `agent_teams_remove_member` 观察者保留给旧宿主/第三方。测试 370。
 - **0.5.9**：OFF＝真关。`selfModeActive` 不再要求“显式关闭过”，任何 OFF 会话都生效；按钮 ON/OFF 成为绝对启用/禁用。输入栏图标保持原单机器人头（多头方案在 18px 下不可辨，Boss 拍板放弃）。测试 372。
+- **0.6.0**：A/B 对抗审计确认的 22 条 bug 全部修复——写检测覆盖（解构/别名 fs 写、正则击穿遮罩、git 写子命令、Python r+/fs.writeSync/sed -i、进替换）、[ROUTE] 自由文本不再误拒、OFF 派活名单补 send_message 与任务板写族、审计轮转竞态、会话状态并发写/原型键、model-check 独立于 routeGate=off、生命周期记账移出总闸、runs.json 原子合并、配置护栏（1–10000 / 1–10080 / 0.1–1024）。文档双语写明委派原则：ON＝可多 agent 并发，OFF＝只让主 leader 自己跑。测试 422。已在活宿主 0.3.0-rc.1 冒烟（OFF 软拒/M6 拒/HTTP 401/422）。
 
 ## 4. 宿主兼容口径（最容易说错）
 
@@ -78,14 +79,14 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 ## 7. 待办与风险
 
-1. **市场 PR**：#22936（0.5.9）OPEN；#22916（0.5.8/0.5.9 混合，已关）、#22743（0.5.7，已关）、#22721（0.5.6，已合并）。只读巡检；关闭/合并/回复前问 Boss。
+1. **市场 PR**：#23555（0.6.0）OPEN；#22936（0.5.9）已合并；#22916（0.5.8/0.5.9 混合，已关）、#22743（0.5.7，已关）、#22721（0.5.6，已合并）。只读巡检；关闭/合并/回复前问 Boss。
 2. **`degraded` 累计约 1,990**：值得一次性分类（团队退员无法解析 session id、webServer 未就绪、归档失败等），不要当成“插件坏了”。
 3. **0.3.0 适配的未活测面**：客户端 UI 渲染、合同注入后的真实回合、派活门禁端到端。两处软缺口已在 0.5.8/0.5.9 修掉，但“修掉缺口”不等于“全功能验证”。
 4. **本机 override / config 漂移**：见 §6；合同或默认值变更时要同步。
 5. **未跟踪文档处置**：过期交接、0.4.4 基线竞品/产品介绍、分享卡 HTML；决定“刷新提交 / 归档 / 删除”，不要原样提交。
 6. **`compat-check` 的默认根**：`scripts/compat-check.mjs` 默认探 `G:\dsh-harness`，该 checkout 可能不是当前宿主版本；用 `--dsh <path>` 指向真实 DSH 树，或 `DSH_COMPAT_ROOT`。
 7. **npm 上的 DSH 版本线**：`latest/next/alpha` 会变，现场查，不要引用旧快照；0.3.0 正式版发布后要重新核对 breaking feed 与 live smoke。
-8. **0.6.0 发版 todo（Boss 2026-12-16 定版）**：下一次发版版本号＝0.6.0，不是 0.5.10——M11（model-check 独立）与 M12（生命周期记账移出总闸）属行为变化，走 minor bump。起点＝本地 commit `054e8f2`（2026-12-16，22 条审计修复 + 双语文档同步，测试 422/422；CHANGELOG 已有 `Unreleased` 段待改名 0.6.0）。发版链照 §2/§8 执行，每个出站步骤（tag/publish/push/Release/市场 PR）仍需 Boss 逐项授权。
+8. **0.6.0 发版 todo**：已完成（2026-12-16 三端发版：`054e8f2` 修复 + `b51156e` bump + tag `v0.6.0` + npm latest 0.6.0 + GitHub Release + 市场 PR #23555；发版前完成活宿主冒烟 5/5）。下一次发版起点＝CHANGELOG 新 `Unreleased` 段。
 
 ## 8. 验证与纪律
 
