@@ -1,7 +1,7 @@
 # dsh-leader 项目上下文
 
-> 快照：2026-12-16（+08）· `main` @ `d86cb10` · v0.6.2 已全量发布（仓库 / npm / GitHub Release；市场 PR #23694 待合并；旧 #23555/#23637 已关）
-> 来源：CHANGELOG 0.5.3–0.6.2、git/gh/npm 现场查询、宿主 asar 解包核对、npm 宿主依赖树实装、`$DSH_HOME/dsh-leader` 运行态。
+> 快照：2026-12-16 晚（+08）· `main` @ v0.6.2 发布线（发版提交 `d86cb10`，日志提交随后）· v0.6.2 已全量发布（仓库 / npm / GitHub Release；市场 PR #23694 待合并；旧 #23555/#23637 已关）
+> 来源：CHANGELOG 0.5.3–0.6.2、git/gh/npm 现场查询、宿主 asar 解包核对、npm 宿主依赖树实装、`$DSH_HOME/dsh-leader` 运行态、Boss 2026-12-16 全局规则（Watt Toolkit 网络自愈）。
 > 读法：`AGENTS.md` 是操作规则；本文件是接手前的现状与易错点；逐版历史看 `CHANGELOG.md`。不要把本文件当对外文案。
 
 ## 1. 它是什么
@@ -14,9 +14,9 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 | 端 | 状态 |
 | --- | --- |
-| 仓库 | `package.json` 0.6.2；HEAD `d86cb10`；`origin/main` 同（另有一条 CONTEXT 发布日志提交）；annotated tag `v0.6.2`（远端 tag 对象 `e10cd19` → commit `d86cb10`） |
+| 仓库 | `package.json` 0.6.2；发版提交 `d86cb10`（后续另有 CONTEXT 发布日志提交，`origin/main` 已含）；annotated tag `v0.6.2`（远端 tag 对象 `e10cd19` → commit `d86cb10`，本地同名 tag） |
 | GitHub Release | `dsh-leader 0.6.2 - leader contract no-wait and DSH 0.3.0 rc.2/rc.3 compatibility`，2026-12-16，带 `dsh-leader-0.6.2.tgz` |
-| npm | 官方源 `latest = 0.6.2`（2026-12-16 发布，`gitHead = d86cb10`；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
+| npm | 官方源 `latest = 0.6.2`（2026-12-16 18:25:57 发布，`gitHead = d86cb10`，tarball 18:30:58 起 200、包内 version 0.6.2 且双语新合同已核对；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
 | 市场条目 | `docs/market-entry.yml` 已按 0.6.2 口径更新；PR **#23694 OPEN / MERGEABLE**（CI pending；分支文件与本地逐字节一致）；旧 #23555（0.6.0）与 #23637（0.6.1）已 CLOSED，只留最新；#22936（0.5.9）已合并，#22916/#22743 已关，#22721（0.5.6）已合并 |
 | 测试 | `npm test` = **428/428**；无 lint / typecheck / build |
 
@@ -72,7 +72,7 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 ## 6. 本机运行态与已知漂移
 
-- 桌面 profile `~/.dsh/profiles/desktop/package.json`：`dsh-leader = link:G:/dsh-leader`，`dsh.profile.bundles` 含 `dsh-leader`。宿主 asar 0.3.0-rc.1。2026-12-16 已在本机宿主实装 0.6.1，Boss 验收通过（实机测过按钮、鎏金/月银过场、皇冠/颂钵音效、团队气泡及明亮模式令牌修正）。
+- 桌面 profile `~/.dsh/profiles/desktop/package.json`：`dsh-leader = link:G:/dsh-leader`，`dsh.profile.bundles` 含 `dsh-leader`。宿主 asar 实为 0.3.0-rc.2（2026-12-16 复核；npm 已发 0.3.0-rc.3 但本机未装/未运行）。2026-12-16 已在本机宿主实装 0.6.1，Boss 验收通过（实机测过按钮、鎏金/月银过场、皇冠/颂钵音效、团队气泡及明亮模式令牌修正）；0.6.2 的合同变更已热同步到 override（下一轮生效）。
 - 0.6.1 交互预览稿 `docs/overlay-burst-preview.html`、`docs/icon-concepts-preview.html` 等为设计留档（未跟踪），不在 npm 包与发布提交内。
 - `$DSH_HOME/dsh-leader/protocol.md`：**2026-12-16 17:53 已同步为 0.6.2 新版英文合同 + 用户追加的 4b Waves and per-wave acceptance 段（11,122 B）**；旧版备份在 `protocol.md.bak-pre-0.6.2-20261216`。override 压过包内 `protocol.default.md`，**每次改包内合同后必须手工同步 override**，否则实际生效的是旧文本；热读（下一轮生效）。
 - `$DSH_HOME/dsh-leader/config.json`：仍有已退役键 `parallelFirst` / `concurrencyLimit` / `dispatchModel` / `dispatchEffort`。`normalizeConfig` 保留未知键、不报错；这些不是运行时 truth。
@@ -80,7 +80,9 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 - `compat/0.2.3-alpha` 已合并；worktree `G:/dsh-leader-compat-worktree`（`ad53c60`）可清理。
 - 未跟踪文件不是产品文件：`audit.json`、`.release-tmp/`、`.context/`、`docs/HANDOFF-2026-12-02.md`（0.5.2 时点，已过期）、`docs/COMPETITORS-REDO.md` / `docs/PRODUCT-INTRODUCTION.md`（基线 0.4.4）、`docs/share-card-*.html`、`docs/download-trend.html`、`docs/dsh-structured-download-trend.html`、`docs/.impl-0.5.3-notes.md`、`docs/AUDIT-0.5.7-DSH-0.3.0-RC1.md`、`docs/icon-preview*.svg|html`。不要 `git add -A`。
 - `AGENTS.md` 在工作区有一处未提交修改（新增「项目现状」段，指向本文件）；不属于任何一次发布提交，是否提交由 Boss 定。
-- 本机 GitHub 通道：Watt Toolkit 反向代理走 `127.0.0.1:443` 自带 CA；MSYS `curl` 不信任（需 `-k`），`git` / `gh` 信任链正常。
+- 本机 GitHub 通道：Watt Toolkit 反向代理走 `127.0.0.1:443` 自带 CA；MSYS `curl` 不信任（需 `-k`）。实测 `git`（push / ls-remote）与 `gh api` 正常；但 `curl.exe` 直连 github.com 仍报 schannel `CRYPT_E_NO_REVOCATION_CHECK`，不能拿它当“网络是否通”的判据，用 `git ls-remote origin refs/heads/main` 或 `gh api` 判断。
+- **Watt Toolkit 网络自愈（Boss 2026-12-16 定，全局规则）**：push / fetch 遇网络或 TLS 失败时，不询问 Boss、不干等——自行用 DSH 官方电脑操作能力（CUA）打开并启动 Watt Toolkit 代理（开始菜单应用名 `Watt Toolkit`，进程 `Steam++` / `Steam++.Accelerator`），然后重试。已写入 `~/.agents/rules.md` 的 Hard rules 与全局记忆（importance=critical，receipt committed）。
+- **0.6.2 发版运维经验**：① `npm publish` 回执 “being processed” 后 packument（`/dsh-leader` 的 dist-tags）可能先变 latest，但 tarball CDN 会滞后数分钟返回 404（0.6.2：packument 18:26 可见，tarball 18:30:58 才 200；0.6.1 约 2 分钟）——以 tarball 200 且包内 version/新合同内容核对通过为发布完成；② `git push origin main` 与 `git push origin v0.6.2` 曾因 Watt 前的 schannel/TLS 抖动失败（main 后重试成功）；远端 annotated tag 可用 `gh api repos/<owner>/<repo>/git/tags`（POST 创建 tag 对象）＋`git/refs`（POST ref）兜底创建——0.6.2 即如此建：tag 对象 `e10cd19` → commit `d86cb10`（本地 `git tag -a v0.6.2` 先已建好）。
 - 全局 pre-push 钩子要求 30 分钟内的 consent token（`~/.zcode/push-consent`）；Boss 明确授权 push 后再写，别自行推断授权。
 - **2026-12-16 push 竞态事故（已闭环）**：lead 补推 CONTEXT 时与 Boss 并行提交相撞，把 Boss 10:45 提交、10:52 即 revert 的动画 feature（`f93a226`）带上公开远端；已 `force-with-lease` 清回 `6baa032`，feature 对保存在本地分支 `backup/morph-pair-34bdabb`（未推送）。隐私扫描＝零新增泄漏（`f93a226` 纯产品内容；npm 随包文件无用户名/路径/密钥，`cordis.patch.yml` 亲验）。教训已入热记忆：push 前同调用列 `@{u}..HEAD` 外发清单并确认无并行写者。GitHub 对已消失提交可能保留悬挂引用，因内容无隐私而接受。
 
@@ -95,7 +97,7 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 7. **npm 上的 DSH 版本线**：`latest/next/alpha` 会变，现场查，不要引用旧快照；0.3.0 正式版发布后要重新核对 breaking feed 与 live smoke。
 8. **0.6.0 发版 todo**：已完成（2026-12-16 三端发版：`054e8f2` 修复 + `b51156e` bump + tag `v0.6.0` + npm latest 0.6.0 + GitHub Release + 市场 PR #23555；发版前完成活宿主冒烟 5/5）。
 9. **0.6.1 发版 todo**：已完成（2026-12-16：commit `3ca4680` + annotated tag `v0.6.1` 已推 origin；npm 官方源 latest 0.6.1（`gitHead = 3ca4680`）；GitHub Release v0.6.1 带 `dsh-leader-0.6.1.tgz`；市场 PR #23637 OPEN/MERGEABLE 等合并；测试 427/427；本机宿主实测 Boss 验收通过）。下一次发版起点＝新的 CHANGELOG 段。
-10. **0.6.2 发版 todo**：已完成（2026-12-16 晚全量发布：commit `d86cb10` + annotated tag `v0.6.2`（git 直连 TLS 抖动，远端 tag 经 gh API 创建，tag 对象 `e10cd19`）；npm 官方源 latest 0.6.2（`gitHead = d86cb10`）；GitHub Release v0.6.2 带 `dsh-leader-0.6.2.tgz`；测试 428/428；rc.2 & rc.3 静态 compat-check PASS；本机 override 已同步）。dsh-harness 旧 checkout 不需动；宿主 `wait_agent` 对 `nextTurn` 的盲区可另行提 DSH 上游 issue（未提）。
+10. **0.6.2 发版 todo**：已完成（2026-12-16 晚全量发布：commit `d86cb10` + annotated tag `v0.6.2`（git 直连 TLS 抖动，远端 tag 经 gh API 创建，tag 对象 `e10cd19`）；npm 官方源 latest 0.6.2（`gitHead = d86cb10`，tarball 200 已核）；GitHub Release v0.6.2 带 `dsh-leader-0.6.2.tgz`；市场 PR #23694 已提（旧 #23555/#23637 已 CLOSED）；测试 428/428；rc.2 & rc.3 静态 compat-check PASS；本机 override 已同步）。dsh-harness 旧 checkout 不需动；宿主 `wait_agent` 对 `nextTurn` 的盲区可另行提 DSH 上游 issue（未提）。
 11. **市场 PR**：只保留最新的 #23694（0.6.2）OPEN / MERGEABLE（CI pending，条目分支文件=docs/market-entry.yml）；#23555（0.6.0）与 #23637（0.6.1）均已 CLOSED。只读巡检；关闭/合并/回复前问 Boss。
 
 ## 8. 验证与纪律
