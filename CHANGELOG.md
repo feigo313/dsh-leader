@@ -4,7 +4,7 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
-## Unreleased
+## 0.6.0 - 2026-12-16
 
 ### Changed
 

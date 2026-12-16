@@ -4,7 +4,7 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
-## Unreleased
+## 0.6.0 - 2026-12-16
 
 ### 变更
 
