@@ -120,17 +120,28 @@ window.__ModuleLoader__.load({
       /* Card 4 — input-bar button visibility (UI only, never plugin on/off). */
       "ui.title": m("输入栏开关显示", "Input-bar Toggle Visibility"),
       "ui.desc": m(
-        "只控制输入栏机器人按钮是否显示，不影响插件启停；点击那个按钮仍是会话级插件开关。",
-        "Only controls whether the robot button in the input bar is shown; it does not affect plugin on/off — clicking that button still toggles the plugin for the session."),
+        "只控制输入栏星芒按钮是否显示，不影响插件启停；点击那个按钮仍是会话级插件开关。",
+        "Only controls whether the star toggle in the input bar is shown; it does not affect plugin on/off — clicking that button still toggles the plugin for the session."),
       "ui.toggle": m("显示输入栏开关", "Show input-bar toggle"),
 
       /* Composer hint — the plugin never writes the official switch, so turning
          the plugin ON while it is off has to be reported to the user instead. */
       "teamHint.title": m("团队协作未开启", "Teamwork is off"),
       "teamHint.body": m(
-        "开启官方『启用智能体团队协作』\n可获得完整权限。",
+        "开启官方「启用智能体团队协作」，获得完整权限。",
         "Turn on the official “Enable agent teamwork” switch for full permissions."),
       "teamHintClose": m("关闭提示", "Dismiss"),
+
+      /* Input-bar star toggle — short, plain copy; explanation lives in the overlay. */
+      "toggle.onTitle": m("多智能体模式：开 · 点击关闭", "Multi-agent mode: on · click to turn off"),
+      "toggle.offTitle": m("主智能体模式 · 点击开启多智能体", "Lead-agent mode · click to turn on multi-agent"),
+      "overlay.on.title": m("多智能体模式", "Multi-agent mode"),
+      "overlay.on.sub": m("主智能体统筹 · 子智能体并行", "The lead orchestrates · Subagents run in parallel"),
+      "overlay.off.title": m("主智能体模式", "Lead-agent mode"),
+      "overlay.off.sub": m("仅主智能体运行 · 不派发子智能体", "Only the lead agent runs · no subagents"),
+      "overlay.note": m(
+        "还需开启官方「智能体团队协作」，才能获得完整权限",
+        "Also enable the official “Agent teamwork” switch for full permissions"),
     }
 
     const isZh = (snapshot) => {
@@ -232,15 +243,15 @@ window.__ModuleLoader__.load({
       inputToggle: { position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", width: 28, height: 28, padding: 0, border: "none", background: "none", color: C.faint, fontFamily: "inherit", lineHeight: 1, cursor: "pointer" },
       inputToggleOn: { position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", width: 28, height: 28, padding: 0, border: "none", borderRadius: 7, background: C.accentWash, color: C.accent, fontFamily: "inherit", lineHeight: 1, cursor: "pointer" },
       toggleWrap: { position: "relative", display: "inline-flex", flex: "0 0 auto" },
-      teamHint: { position: "absolute", left: "50%", transform: "translateX(-50%)", bottom: "calc(100% + 10px)", zIndex: 20, display: "flex", flexDirection: "column", alignItems: "stretch", gap: 6, boxSizing: "border-box", width: "max-content", maxWidth: "min(264px, 70vw)", padding: "10px 12px", border: "1px solid " + C.border, borderRadius: 10, background: "var(--dsw-alias-bg-base, #FFFFFF)", boxShadow: "0 8px 24px rgba(0,0,0,0.14)", color: C.text, fontSize: 12, lineHeight: 1.55, textAlign: "left", whiteSpace: "normal" },
-      teamHintCaret: { position: "absolute", left: "50%", bottom: -5, width: 10, height: 10, marginLeft: -5, boxSizing: "border-box", background: "var(--dsw-alias-bg-base, #FFFFFF)", borderRight: "1px solid " + C.border, borderBottom: "1px solid " + C.border, transform: "rotate(45deg)", pointerEvents: "none" },
-      teamHintText: { display: "flex", flexDirection: "column", gap: 4, width: "100%", minWidth: 0 },
+      teamHint: { position: "absolute", left: "50%", transform: "translateX(-50%)", bottom: "calc(100% + 12px)", zIndex: 20, display: "flex", alignItems: "flex-start", gap: 8, boxSizing: "border-box", width: "max-content", maxWidth: "min(268px, 70vw)", padding: "9px 10px 9px 11px", border: "1px solid " + C.border, borderRadius: 11, background: "var(--dsw-alias-bg-base, #FFFFFF)", boxShadow: "0 10px 26px rgba(0,0,0,0.16)", color: C.text, fontSize: 12, lineHeight: 1.55, textAlign: "left", whiteSpace: "normal" },
+      teamHintCaret: { position: "absolute", left: "50%", bottom: -5, width: 9, height: 9, marginLeft: -4.5, boxSizing: "border-box", background: "var(--dsw-alias-bg-base, #FFFFFF)", borderRight: "1px solid " + C.border, borderBottom: "1px solid " + C.border, transform: "rotate(45deg)", pointerEvents: "none" },
+      teamHintText: { display: "flex", flexDirection: "column", gap: 2, width: "100%", minWidth: 0 },
       teamHintTitleRow: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 },
-      teamHintMark: { width: 6, height: 6, borderRadius: "50%", background: C.accent, flex: "0 0 auto" },
-      teamHintTitle: { fontSize: 12.5, fontWeight: 600, lineHeight: 1.4, color: C.text },
-      teamHintBody: { paddingLeft: 12, fontSize: 12, lineHeight: 1.6, color: C.sub, whiteSpace: "pre-line" },
-      teamHintClose: { flex: "0 0 auto", marginLeft: "auto", width: 20, height: 20, padding: 0, border: "none", borderRadius: 4, background: "transparent", color: C.sub, fontFamily: "inherit", fontSize: 15, lineHeight: "20px", cursor: "pointer" },
-      teamDot: { position: "absolute", top: 1, right: 1, width: 7, height: 7, borderRadius: "50%", background: "#E0A030", boxShadow: "0 0 0 1.5px var(--dsw-alias-bg-base, #FFFFFF)", pointerEvents: "none" },
+      teamHintMark: { width: 6, height: 6, borderRadius: "50%", background: "var(--dsw-alias-state-warn-primary, #E08A2D)", flex: "0 0 auto" },
+      teamHintTitle: { fontSize: 12, fontWeight: 600, lineHeight: 1.4, color: "var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, #B45309))" },
+      teamHintBody: { paddingLeft: 12, fontSize: 12, lineHeight: 1.55, color: C.sub, whiteSpace: "pre-line" },
+      teamHintClose: { flex: "0 0 auto", marginLeft: "auto", width: 18, height: 18, padding: 0, border: "none", borderRadius: 5, background: "transparent", color: C.sub, fontFamily: "inherit", fontSize: 14, lineHeight: "18px", cursor: "pointer" },
+      teamDot: { position: "absolute", top: 1, right: 1, width: 7, height: 7, borderRadius: "50%", background: "var(--dsw-alias-state-warn-primary, #E08A2D)", boxShadow: "0 0 0 1.5px var(--dsw-alias-bg-base, #FFFFFF)", pointerEvents: "none" },
       secondary: { display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", height: 24, padding: "0 10px", flex: "0 0 auto", border: "1px solid " + C.border, borderRadius: 6, background: "transparent", color: C.text, fontFamily: "inherit", fontSize: 12, lineHeight: "20px", cursor: "pointer", whiteSpace: "nowrap" },
     }
     S.cardAlert = Object.assign({}, S.error, { margin: "8px 0 0" })
@@ -287,6 +298,298 @@ window.__ModuleLoader__.load({
        prop from ui-session. State comes from /session; a failed read hides the
        button and a failed write rolls the optimistic state back, so composer
        input never breaks because this switch broke. */
+    /* ===== Input-bar star toggle: overlay burst + two trigger sounds =====
+       Self-contained on purpose: every painted attribute is inline on the
+       element, the overlay carries its own <style> and is removed with it, and
+       all DOM/Audio calls are guarded so a missing API can never break the
+       toggle. Sound always plays with the overlay (no extra setting). */
+    const OVERLAY_CSS = `
+.dlb{position:fixed;inset:0;z-index:60;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;font-family:"Segoe UI",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;animation:dlbRoot var(--dlb-dur,2.2s) ease both}
+@keyframes dlbRoot{0%{opacity:0}8%{opacity:1}80%{opacity:1}100%{opacity:0}}
+.dlb-veil{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 44%,rgba(42,29,11,.80) 0%,rgba(19,13,6,.90) 52%,rgba(9,6,3,.96) 100%)}
+.dlb-glow{position:absolute;width:820px;height:820px;border-radius:50%;background:radial-gradient(circle,rgba(255,196,84,.36) 0%,rgba(255,170,40,.13) 34%,transparent 66%);animation:dlbGlow 1.8s ease-out both}
+@keyframes dlbGlow{0%{opacity:0;transform:scale(.3)}25%{opacity:1}100%{opacity:.65;transform:scale(1.08)}}
+.dlb-rings{position:absolute;inset:0;display:grid;place-items:center;transform:translateY(-52px)}
+.dlb-ring{grid-area:1/1;width:210px;height:210px;border-radius:50%;border:2px solid rgba(255,211,106,.62);animation:dlbRing 1.15s cubic-bezier(.16,.9,.3,1) both}
+.dlb-ring:nth-child(2){animation-delay:.12s;border-color:rgba(255,211,106,.42)}
+.dlb-ring:nth-child(3){animation-delay:.24s;border-color:rgba(255,211,106,.26)}
+@keyframes dlbRing{0%{opacity:.85;transform:scale(.12)}100%{opacity:0;transform:scale(4.2)}}
+.dlb-sparks{position:absolute;inset:0;display:grid;place-items:center;transform:translateY(-52px);pointer-events:none}
+.dlb-sp{grid-area:1/1;width:2.5px;height:26px;border-radius:2px;background:linear-gradient(180deg,rgba(255,236,170,.98),rgba(255,180,40,0));rotate:var(--a);transform-origin:50% 50%;animation:dlbSpark .95s ease-out both;animation-delay:calc(var(--i) * 14ms)}
+@keyframes dlbSpark{0%{opacity:0;transform:translateY(-30px) scaleY(.3)}18%{opacity:1}100%{opacity:0;transform:translateY(-240px) scaleY(1.15)}}
+.dlb-stage{position:relative;display:flex;flex-direction:column;align-items:center}
+.dlb-svg{width:230px;height:230px;display:block;margin-bottom:-8px;overflow:visible}
+.dlb-main{transform-box:fill-box;transform-origin:center;animation:dlbMain .72s cubic-bezier(.16,1.5,.3,1) both,dlbTwinkle .8s ease-in-out .72s 1}
+@keyframes dlbMain{0%{opacity:0;transform:scale(.12) rotate(-110deg)}55%{opacity:1;transform:scale(1.12) rotate(8deg)}75%{transform:scale(.96) rotate(-3deg)}100%{transform:scale(1) rotate(0)}}
+@keyframes dlbTwinkle{0%,100%{opacity:1}50%{opacity:.82}}
+.dlb-wl{transform-box:fill-box;transform-origin:center;opacity:0;animation:dlbWingL .68s cubic-bezier(.3,1.5,.5,1) .16s both}
+.dlb-wr{transform-box:fill-box;transform-origin:center;opacity:0;animation:dlbWingR .68s cubic-bezier(.3,1.5,.5,1) .22s both}
+@keyframes dlbWingL{0%{opacity:0;transform:translate(36px,-28px) scale(.12) rotate(-90deg)}55%{opacity:1}100%{opacity:1;transform:translate(0,0) scale(1) rotate(0)}}
+@keyframes dlbWingR{0%{opacity:0;transform:translate(-36px,-28px) scale(.12) rotate(90deg)}55%{opacity:1}100%{opacity:1;transform:translate(0,0) scale(1) rotate(0)}}
+.dlb-title{font-size:clamp(34px,5vw,54px);font-weight:800;letter-spacing:.14em;padding-left:.14em;background:linear-gradient(180deg,#fff8e2 0%,#ffd978 52%,#e2a334 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:#ffe9b0;text-align:center;white-space:nowrap;filter:drop-shadow(0 0 24px rgba(255,190,70,.48));animation:dlbTitle .56s cubic-bezier(.16,1.4,.3,1) .34s both}
+.dlb-title.en{letter-spacing:.06em;padding-left:.06em;font-size:clamp(32px,4.4vw,50px)}
+@keyframes dlbTitle{0%{opacity:0;transform:scale(1.55) translateY(14px);filter:blur(10px) drop-shadow(0 0 24px rgba(255,190,70,.48))}55%{opacity:1;transform:scale(.96) translateY(0);filter:blur(0) drop-shadow(0 0 24px rgba(255,190,70,.48))}78%{transform:scale(1.025)}100%{opacity:1;transform:scale(1);filter:blur(0) drop-shadow(0 0 24px rgba(255,190,70,.48))}}
+.dlb-sub{margin-top:6px;font-size:14px;letter-spacing:.16em;color:#e6cfa2;white-space:nowrap;text-align:center;animation:dlbSub .5s ease .6s both}
+.dlb-note{margin-top:12px;padding:5px 14px;border:1px solid rgba(255,138,61,.55);border-radius:999px;background:rgba(255,138,61,.13);font-size:12.5px;letter-spacing:.03em;color:#ffbe8c;text-align:center;animation:dlbSub .5s ease .8s both}
+@keyframes dlbSub{0%{opacity:0;transform:translateY(10px)}100%{opacity:1;transform:translateY(0)}}
+@media (prefers-reduced-motion:reduce){
+  .dlb{animation:dlbRootR 1.1s ease both}
+  @keyframes dlbRootR{0%{opacity:0}15%{opacity:1}80%{opacity:1}100%{opacity:0}}
+  .dlb-main,.dlb-wl,.dlb-wr,.dlb-ring,.dlb-sp,.dlb-title,.dlb-sub,.dlb-note,.dlb-glow{animation:none!important}
+  .dlb-ring,.dlb-sp{display:none}
+  .dlb-wl,.dlb-wr{opacity:1;transform:none}
+  .dlb-title,.dlb-sub,.dlb-note{opacity:1}
+}
+.dlo{position:fixed;inset:0;z-index:60;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;font-family:"Segoe UI",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;animation:dloRoot 1.5s ease both}
+@keyframes dloRoot{0%{opacity:0}10%{opacity:1}75%{opacity:1}100%{opacity:0}}
+.dlo-veil{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 44%,rgba(16,22,36,.64) 0%,rgba(7,10,17,.84) 55%,rgba(4,5,9,.92) 100%)}
+.dlo-ring{position:absolute;left:50%;top:46%;width:220px;height:220px;margin:-110px 0 0 -110px;border:2px solid rgba(214,226,248,.55);border-radius:50%;animation:dloRing 1.1s cubic-bezier(.3,.7,.3,1) both}
+@keyframes dloRing{0%{opacity:.8;transform:scale(2.2)}100%{opacity:0;transform:scale(.08)}}
+.dlo-stage{position:relative;display:flex;flex-direction:column;align-items:center}
+.dlo-svg{width:170px;height:170px;display:block;margin-bottom:-2px;overflow:visible}
+.dlo-main{transform-box:fill-box;transform-origin:center;animation:dloStar 1.3s cubic-bezier(.4,0,.2,1) both}
+@keyframes dloStar{0%{opacity:0;transform:scale(1.25) rotate(40deg)}18%{opacity:1}70%{opacity:1;transform:scale(.62) rotate(-10deg)}100%{opacity:0;transform:scale(.12) rotate(-40deg)}}
+.dlo-title{font-size:clamp(30px,4.2vw,46px);font-weight:800;letter-spacing:.14em;padding-left:.14em;color:#e9eef9;text-align:center;white-space:nowrap;filter:drop-shadow(0 0 18px rgba(206,220,248,.3));animation:dloText 1.15s ease both}
+.dlo-title.en{letter-spacing:.06em;padding-left:.06em;font-size:clamp(28px,3.8vw,42px)}
+@keyframes dloText{0%{opacity:0;transform:translateY(10px)}22%{opacity:1;transform:translateY(0)}68%{opacity:1}100%{opacity:0}}
+.dlo-sub{margin-top:6px;font-size:14px;letter-spacing:.14em;color:#aeb9cf;text-align:center;animation:dloText 1.15s ease .08s both}
+@media (prefers-reduced-motion:reduce){
+  .dlo{animation:dloRootR 1.2s ease both}
+  @keyframes dloRootR{0%{opacity:0}15%{opacity:1}80%{opacity:1}100%{opacity:0}}
+  .dlo-main,.dlo-ring,.dlo-title,.dlo-sub{animation:none!important}
+  .dlo-ring{display:none}
+  .dlo-main,.dlo-title,.dlo-sub{opacity:1}
+}`
+
+    let overlayRoot = null
+    let overlayStyle = null
+    let overlayTimer = 0
+    let audioCtx = null
+
+    function prefersReducedMotion() {
+      try {
+        return !!(window && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+      } catch { return false }
+    }
+
+    function stopLeaderOverlay() {
+      if (overlayTimer) { try { clearTimeout(overlayTimer) } catch {} overlayTimer = 0 }
+      try { if (overlayRoot && overlayRoot.parentNode) overlayRoot.parentNode.removeChild(overlayRoot) } catch {}
+      try { if (overlayStyle && overlayStyle.parentNode) overlayStyle.parentNode.removeChild(overlayStyle) } catch {}
+      overlayRoot = null
+      overlayStyle = null
+    }
+
+    function playLeaderOverlay(kind, copy) {
+      try {
+        if (typeof document === "undefined" || !document || !document.body || typeof document.body.appendChild !== "function" || typeof document.createElement !== "function") return
+        stopLeaderOverlay()
+        const reduced = prefersReducedMotion()
+        overlayStyle = document.createElement("style")
+        overlayStyle.setAttribute("data-dsh-leader-burst", kind)
+        overlayStyle.textContent = OVERLAY_CSS
+        if (document.head && typeof document.head.appendChild === "function") document.head.appendChild(overlayStyle)
+        overlayRoot = document.createElement("div")
+        overlayRoot.className = kind === "on" ? "dlb" : "dlo"
+        overlayRoot.setAttribute("role", "presentation")
+        overlayRoot.setAttribute("aria-hidden", "true")
+        overlayRoot.setAttribute("data-dsh-leader-burst-root", kind)
+        if (kind === "on") {
+          if (reduced && overlayRoot.style && typeof overlayRoot.style.setProperty === "function") overlayRoot.style.setProperty("--dlb-dur", "1.1s")
+          let sparks = ""
+          for (let i = 0; i < 16; i++) sparks += '<i class="dlb-sp" style="--a:' + (i * 22.5) + 'deg;--i:' + i + '"></i>'
+          overlayRoot.innerHTML =
+            '<div class="dlb-veil"></div>' +
+            '<div class="dlb-glow"></div>' +
+            '<div class="dlb-rings"><span class="dlb-ring"></span><span class="dlb-ring"></span><span class="dlb-ring"></span></div>' +
+            '<div class="dlb-sparks">' + sparks + '</div>' +
+            '<div class="dlb-stage">' +
+              '<svg class="dlb-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">' +
+                '<defs><linearGradient id="dlbGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6d8"/><stop offset=".55" stop-color="#ffd36a"/><stop offset="1" stop-color="#c98a1b"/></linearGradient></defs>' +
+                '<g class="dlb-main"><path d="M60 8 Q67.5 48.6 100 58 Q67.5 67.4 60 108 Q52.5 67.4 20 58 Q52.5 48.6 60 8 Z" fill="url(#dlbGrad)"/></g>' +
+                '<g transform="translate(24 86)"><g class="dlb-wl"><path d="M0 -17 Q2.4 -3.2 13.5 0 Q2.4 3.2 0 17 Q-2.4 3.2 -13.5 0 Q-2.4 -3.2 0 -17 Z" fill="#f2c869"/></g></g>' +
+                '<g transform="translate(96 86)"><g class="dlb-wr"><path d="M0 -17 Q2.4 -3.2 13.5 0 Q2.4 3.2 0 17 Q-2.4 3.2 -13.5 0 Q-2.4 -3.2 0 -17 Z" fill="#f2c869"/></g></g>' +
+              '</svg>' +
+              '<div class="dlb-title' + (/[\u4e00-\u9fff]/.test(String(copy.title || "")) ? "" : " en") + '">' + copy.title + '</div>' +
+              '<div class="dlb-sub">' + copy.sub + '</div>' +
+              (copy.note ? '<div class="dlb-note">' + copy.note + '</div>' : '') +
+            '</div>'
+          document.body.appendChild(overlayRoot)
+          overlayTimer = setTimeout(stopLeaderOverlay, reduced ? 1150 : 2250)
+        } else {
+          overlayRoot.innerHTML =
+            '<div class="dlo-veil"></div><span class="dlo-ring"></span>' +
+            '<div class="dlo-stage">' +
+              '<svg class="dlo-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">' +
+                '<defs><linearGradient id="dloGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".6" stop-color="#dbe6ff"/><stop offset="1" stop-color="#9fb3d9"/></linearGradient></defs>' +
+                '<g class="dlo-main"><path d="M60 8 Q67.5 48.6 100 58 Q67.5 67.4 60 108 Q52.5 67.4 20 58 Q52.5 48.6 60 8 Z" fill="url(#dloGrad)"/></g>' +
+              '</svg>' +
+              '<div class="dlo-title' + (/[\u4e00-\u9fff]/.test(String(copy.title || "")) ? "" : " en") + '">' + copy.title + '</div>' +
+              '<div class="dlo-sub">' + copy.sub + '</div>' +
+            '</div>'
+          document.body.appendChild(overlayRoot)
+          overlayTimer = setTimeout(stopLeaderOverlay, reduced ? 1250 : 1550)
+        }
+      } catch { stopLeaderOverlay() }
+    }
+
+    /* ---- sound: ON = crown chime (gamelan metalophone × celesta), OFF = single singing-bowl strike ---- */
+    function primeAudio() {
+      try {
+        const AC = window && (window.AudioContext || window.webkitAudioContext)
+        if (!AC) return
+        if (!audioCtx) audioCtx = new AC()
+        if (audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+          try { const pending = audioCtx.resume(); if (pending && typeof pending.catch === "function") pending.catch(() => {}) } catch {}
+        }
+      } catch { audioCtx = null }
+    }
+    function makeNoise(ctx, seconds) {
+      const len = Math.floor(ctx.sampleRate * seconds)
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate)
+      const data = buf.getChannelData(0)
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * 0.6
+      return buf
+    }
+    function makeReverb(ctx, seconds) {
+      try {
+        const len = Math.floor(ctx.sampleRate * seconds)
+        const buf = ctx.createBuffer(2, len, ctx.sampleRate)
+        for (let ch = 0; ch < 2; ch++) {
+          const data = buf.getChannelData(ch)
+          for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6)
+        }
+        const conv = ctx.createConvolver()
+        conv.buffer = buf
+        return conv
+      } catch { return null }
+    }
+    function mallet(ctx, bus, t0, peak) {
+      try {
+        const src = ctx.createBufferSource(); src.buffer = makeNoise(ctx, 0.16)
+        const flt = ctx.createBiquadFilter(); flt.type = "lowpass"
+        flt.frequency.setValueAtTime(660, t0); flt.frequency.exponentialRampToValueAtTime(180, t0 + 0.14)
+        const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t0)
+        g.gain.exponentialRampToValueAtTime(peak, t0 + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16)
+        src.connect(flt); flt.connect(g); g.connect(bus); src.start(t0); src.stop(t0 + 0.2)
+      } catch {}
+    }
+    function airSweep(ctx, bus, t0, dur, peak, fFrom, fTo) {
+      try {
+        const src = ctx.createBufferSource(); src.buffer = makeNoise(ctx, dur + 0.1)
+        const flt = ctx.createBiquadFilter(); flt.type = "bandpass"; flt.Q.value = 0.8
+        flt.frequency.setValueAtTime(fFrom, t0); flt.frequency.exponentialRampToValueAtTime(fTo, t0 + dur)
+        const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t0)
+        g.gain.exponentialRampToValueAtTime(peak, t0 + dur * 0.35); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur)
+        src.connect(flt); flt.connect(g); g.connect(bus); src.start(t0); src.stop(t0 + dur + 0.05)
+      } catch {}
+    }
+    function crownChime(ctx, bus, root, t0, peak, decay, bright, centsFrom) {
+      const partials = [
+        [1.0, 1.0, 1.0, 1.4, 0.7], [0.5, 0.16, 1.02, 1.1, 0.5], [2.0, 0.36, 0.7, 2.1, 0.6],
+        [2.76, 0.14, 0.46, 3.1, 0.5], [3.0, 0.18, 0.52, 2.6, 0.55], [4.0, 0.11, 0.4, 3.0, 0.48],
+        [5.4, 0.075, 0.32, 3.8, 0.44], [6.0, 0.04, 0.24, 4.2, 0.4], [8.0, 0.026, 0.19, 4.8, 0.35],
+      ]
+      const bf = Math.min(1.5, 0.45 + (bright || 0.8) * 0.7)
+      for (let i = 0; i < partials.length; i++) {
+        const ratio = partials[i][0]
+        const amp = peak * partials[i][1] * (i === 0 ? 1 : bf)
+        const d = decay * partials[i][2]
+        const atk = i === 0 ? 0.006 : Math.max(0.004, 0.006 / (1 + i * 0.25))
+        for (let q = 0; q < 2; q++) {
+          const o = ctx.createOscillator(), g = ctx.createGain()
+          o.type = "sine"
+          const f = root * ratio + (q === 1 ? partials[i][3] : 0)
+          if (centsFrom) {
+            o.frequency.setValueAtTime(f * Math.pow(2, centsFrom / 1200), t0)
+            o.frequency.exponentialRampToValueAtTime(f, t0 + 0.12)
+          } else o.frequency.value = f
+          const a2 = (q === 1 ? partials[i][4] : 1) * amp
+          g.gain.setValueAtTime(0.0001, t0)
+          g.gain.exponentialRampToValueAtTime(Math.max(a2, 0.0002), t0 + atk)
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + atk + d)
+          o.connect(g); g.connect(bus); o.start(t0); o.stop(t0 + atk + d + 0.05)
+        }
+      }
+    }
+    function bowlStrike(ctx, bus, root, t0, peak, decay, bright, centsFrom) {
+      const partials = [
+        [0.5, 0.46, 1.05, 1.1, 0.55], [1.0, 1.0, 1.0, 1.7, 0.72], [2.74, 0.34, 0.72, 2.4, 0.6],
+        [5.2, 0.17, 0.48, 2.9, 0.5], [8.3, 0.07, 0.3, 3.3, 0.42], [12.4, 0.03, 0.2, 3.8, 0.4],
+      ]
+      const bf = Math.min(1.5, 0.5 + (bright || 0.8) * 0.65)
+      for (let i = 0; i < partials.length; i++) {
+        const ratio = partials[i][0]
+        const amp = peak * partials[i][1] * (i === 0 ? 0.9 : bf)
+        const d = decay * partials[i][2]
+        const atk = i === 0 ? 0.026 : Math.max(0.008, 0.02 / (1 + i * 0.35))
+        for (let q = 0; q < 2; q++) {
+          const o = ctx.createOscillator(), g = ctx.createGain()
+          o.type = "sine"
+          const f = root * ratio + (q === 1 ? partials[i][3] : 0)
+          if (centsFrom) {
+            o.frequency.setValueAtTime(f * Math.pow(2, centsFrom / 1200), t0)
+            o.frequency.exponentialRampToValueAtTime(f, t0 + 0.15)
+          } else o.frequency.value = f
+          const a2 = (q === 1 ? partials[i][4] : 1) * amp
+          g.gain.setValueAtTime(0.0001, t0)
+          g.gain.exponentialRampToValueAtTime(Math.max(a2, 0.0002), t0 + atk)
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + atk + d)
+          o.connect(g); g.connect(bus); o.start(t0); o.stop(t0 + atk + d + 0.05)
+        }
+      }
+    }
+    function playToggleSound(kind) {
+      if (!audioCtx) primeAudio()
+      const ctx = audioCtx
+      if (!ctx) return
+      if (ctx.state === "suspended" && typeof ctx.resume === "function") { try { const pending = ctx.resume(); if (pending && typeof pending.catch === "function") pending.catch(() => {}) } catch {} }
+      try {
+        const t0 = ctx.currentTime + 0.02
+        const master = ctx.createGain(); master.gain.value = 0.95
+        master.gain.setValueAtTime(0.95, t0 + (kind === "on" ? 0.82 : 0.70))
+        master.gain.exponentialRampToValueAtTime(0.0001, t0 + (kind === "on" ? 0.97 : 0.88))
+        const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = kind === "on" ? 5200 : 3000; lp.Q.value = 0.45
+        master.connect(lp)
+        const dry = ctx.createGain(); dry.gain.value = 0.84; lp.connect(dry); dry.connect(ctx.destination)
+        try {
+          const rev = makeReverb(ctx, kind === "on" ? 0.72 : 0.52)
+          if (rev) { const wet = ctx.createGain(); wet.gain.value = 0.44; lp.connect(rev); rev.connect(wet); wet.connect(ctx.destination) }
+        } catch {}
+        const bells = ctx.createGain(); bells.gain.value = 1; bells.connect(master)
+        if (kind === "on") {
+          airSweep(ctx, bells, t0, 0.05, 0.026, 3200, 1200)
+          crownChime(ctx, bells, 659.25, t0, 0.24, 0.7, 1.08, -16)
+        } else {
+          mallet(ctx, bells, t0, 0.028)
+          bowlStrike(ctx, bells, 220.0, t0, 0.26, 0.68, 0.72, 18)
+        }
+      } catch {}
+    }
+
+    /* ---- star icon: ON = 将星 with two wing stars, OFF = one star; all inline ---- */
+    const MAIN_STAR_D = "M12 2.6 Q13.05 8.95 19.4 12 Q13.05 15.05 12 21.4 Q10.95 15.05 4.6 12 Q10.95 8.95 12 2.6 Z"
+    const MINI_STAR_D = "M0 -4.8 Q.7 -.9 3.9 0 Q.7 .9 0 4.8 Q-.7 .9 -3.9 0 Q-.7 -.9 0 -4.8 Z"
+    function starWingStyle(enabled, dx, dy, rot, onDelay, offDelay) {
+      return {
+        opacity: enabled ? 1 : 0,
+        transform: enabled ? "translate(0px, 0px) scale(1) rotate(0deg)" : "translate(" + dx + "px, " + dy + "px) scale(.12) rotate(" + rot + "deg)",
+        transition: "opacity .18s ease, transform .55s cubic-bezier(.3,1.55,.5,1)",
+        transitionDelay: enabled ? onDelay : offDelay,
+        transformBox: "fill-box",
+        transformOrigin: "center",
+      }
+    }
+    function starToggleIcon(enabled) {
+      return h("svg", { viewBox: "0 0 24 24", width: 18, height: 18, "aria-hidden": "true", focusable: "false", "data-dsh-leader-toggle-icon": "stars", style: { display: "block", overflow: "visible" } },
+        h("g", { transform: "translate(5.1 16.9)" },
+          h("g", { style: starWingStyle(enabled, 6.9, -8.3, -70, "80ms", "150ms") }, h("path", { d: MINI_STAR_D, fill: "currentColor", opacity: 1 }))),
+        h("g", { transform: "translate(18.9 16.9)" },
+          h("g", { style: starWingStyle(enabled, -6.9, -8.3, 70, "150ms", "100ms") }, h("path", { d: MINI_STAR_D, fill: "currentColor", opacity: 1 }))),
+        h("g", { style: { transform: enabled ? "translateY(-3.4px) scale(.66)" : "none", transition: "transform .5s cubic-bezier(.34,1.55,.5,1)", transformBox: "view-box", transformOrigin: "12px 12px" } },
+          h("path", { d: MAIN_STAR_D, fill: "currentColor", opacity: 1 })))
+    }
+
     function SessionOrchestrationToggle(props) {
       const t = props.t
       const sessionId = props.sessionId
@@ -296,14 +599,17 @@ window.__ModuleLoader__.load({
       const [showToggle, setShowToggle] = useState(true)
       const [teamHint, setTeamHint] = useState(false)
       /* The official teamwork switch is read-only for this plugin. When it is
-         off, the robot carries a persistent amber dot so the state survives a
+         off, the star carries a persistent amber dot so the state survives a
          dismissed hint. */
       const [teamMode, setTeamMode] = useState(null)
-      /* 显式关闭后的 self 模式：标题显示 OFF · self mode，提示模型被收回成自执行。 */
+      /* 显式关闭后的 self 模式：不再出现在可见文案里，data-dsh-leader-self-mode 属性照旧保留。 */
       const [selfMode, setSelfMode] = useState(false)
       const seq = useRef(0)
       const tRef = useRef(t)
       tRef.current = t
+
+      /* Leaving the composer clears any overlay / timer this toggle started. */
+      useEffect(() => () => { stopLeaderOverlay() }, [])
 
       useEffect(() => {
         if (!validSession) return undefined
@@ -390,6 +696,7 @@ window.__ModuleLoader__.load({
         const next = !enabled
         const own = ++seq.current
         setEnabled(next)
+        primeAudio()
         try {
           const body = await requestJson("/session", {
             method: "POST",
@@ -406,12 +713,27 @@ window.__ModuleLoader__.load({
           if (next === true && body.teamMode === false) setTeamHint(true)
           if (next === true && body.teamMode === true) setTeamHint(false)
           if (next === false) setTeamHint(false)
+          /* Overlay + trigger sound only after the server confirmed the switch. */
+          if (next === true && body.enabled === true) {
+            playLeaderOverlay("on", {
+              title: t("overlay.on.title"),
+              sub: t("overlay.on.sub"),
+              note: body.teamMode === false ? t("overlay.note") : "",
+            })
+            playToggleSound("on")
+          } else if (next === false && body.enabled === false) {
+            playLeaderOverlay("off", {
+              title: t("overlay.off.title"),
+              sub: t("overlay.off.sub"),
+            })
+            playToggleSound("off")
+          }
         } catch (error) {
           if (own === seq.current) setEnabled(!next)
         }
       }
 
-      const title = enabled ? "Leader ON" : (selfMode ? "Leader OFF · self mode" : "Leader OFF")
+      const title = enabled ? t("toggle.onTitle") : t("toggle.offTitle")
       const hint = teamHint === true
         ? h("div", {
             style: S.teamHint,
@@ -447,11 +769,7 @@ window.__ModuleLoader__.load({
           style: enabled ? S.inputToggleOn : S.inputToggle,
           onClick: () => { toggle() },
         },
-        h("svg", { viewBox: "0 0 16 16", width: 18, height: 18, "aria-hidden": "true", focusable: "false", "data-dsh-leader-toggle-icon": "robot" },
-          h("path", { d: "M8 1.5v2.2M4.6 3.2 5.6 5", fill: "none", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" }),
-          h("rect", { x: 3.2, y: 5, width: 9.6, height: 7.3, rx: 2.2, fill: "none", stroke: "currentColor", strokeWidth: 1.4 }),
-          h("circle", { cx: 6, cy: 8.6, r: 0.9, fill: "currentColor" }),
-          h("circle", { cx: 10, cy: 8.6, r: 0.9, fill: "currentColor" })),
+        starToggleIcon(enabled),
         enabled === true && teamMode === false
           ? h("span", { style: S.teamDot, "data-dsh-leader-team-dot": "1", "aria-hidden": "true" })
           : null))

@@ -169,15 +169,38 @@ function createRuntime() {
 /* A DOM stub the bundle can really use: the host sheet injection path needs
    head/appendChild/createElement/getElementById. */
 function createDocumentStub() {
+  const makeNode = (tag) => ({
+    tagName: String(tag || "").toUpperCase(),
+    children: [],
+    parentNode: null,
+    attrs: {},
+    style: { setProperty(key, value) { this[key] = value } },
+    setAttribute(key, value) { this.attrs[key] = String(value) },
+    getAttribute(key) { return key in this.attrs ? this.attrs[key] : null },
+    appendChild(child) { child.parentNode = this; this.children.push(child); return child },
+    removeChild(child) {
+      const index = this.children.indexOf(child)
+      if (index >= 0) this.children.splice(index, 1)
+      child.parentNode = null
+      return child
+    },
+  })
   const document = {
     injected: [],
     visibilityState: "visible",
     listeners: new Map(),
-    head: { appendChild: (node) => { document.injected.push(node) } },
-    createElement: () => ({}),
+    body: makeNode("body"),
+    createElement: (tag) => makeNode(tag),
     getElementById: () => null,
     addEventListener: (type, fn) => { document.listeners.set(type, fn) },
     removeEventListener: (type) => { document.listeners.delete(type) },
+  }
+  document.head = makeNode("head")
+  document.head.appendChild = (node) => {
+    node.parentNode = document.head
+    document.head.children.push(node)
+    document.injected.push(node)
+    return node
   }
   return document
 }
@@ -762,7 +785,7 @@ test("卡4：显示输入栏开关默认开，关闭只写 showInputToggle 一�
   const mounted = await mount(t)
   let tree = await mounted.render()
   const card = cardOf(tree, "ui")
-  assert.match(textOf(card), /Only controls whether the robot button in the input bar is shown/)
+  assert.match(textOf(card), /Only controls whether the star toggle in the input bar is shown/)
   assert.match(textOf(card), /clicking that button still toggles the plugin/)
   assert.equal(uiSwitchOf(card).props.checked, true)
   assert.equal(findAll(titleRowOf(card, "ui"), (node) => node.props && node.props["data-dsh-leader-ui"] === "switch").length, 1, "ui switch sits in the title row")
@@ -845,7 +868,7 @@ test("中文 locale：引导卡、门禁、归档、输入栏显示卡全部中�
   assert.match(textOf(oneAttr(archive, "data-dsh-leader-archive-desc", "desc")), /保留 15 分钟/)
   assert.equal(tagTextOf(archive), "开")
   assert.match(textOf(ui), /输入栏开关显示/)
-  assert.match(textOf(oneAttr(ui, "data-dsh-leader-ui", "desc")), /只控制输入栏机器人按钮是否显示，不影响插件启停/)
+  assert.match(textOf(oneAttr(ui, "data-dsh-leader-ui", "desc")), /只控制输入栏星芒按钮是否显示，不影响插件启停/)
   assert.equal(uiSwitchOf(ui).props.checked, true)
   assert.doesNotMatch(textOf(tree), /Subagent Settings|Governance Strength|Gate Strictness|Subagent Archive|Input-bar Toggle Visibility/)
 })
@@ -916,7 +939,7 @@ async function mountInput(t, options = {}) {
 }
 const toggleOf = (tree) => oneAttr(tree, "data-dsh-leader-input", "orchestration")
 
-test("输入栏开关：注册在 conversation.input.left，id/order 正确且带机器人图标", async (t) => {
+test("输入栏开关：注册在 conversation.input.left，id/order 正确且带星芒图标", async (t) => {
   const mounted = await mountInput(t, { sessionId: "s-1", session: { enabled: false, overridden: false } })
   assert.ok(mounted.client.slots["conversation.input.left"], "composer slot is registered")
   assert.equal(mounted.client.metas["conversation.input.left"].id, "dsh-leader-toggle")
@@ -924,7 +947,7 @@ test("输入栏开关：注册在 conversation.input.left，id/order 正确且�
   assert.equal(mounted.client.metas["plugins.detail.section"].id, "dsh-leader", "detail page registration untouched")
   const button = toggleOf(mounted.tree)
   assert.equal(button.type, "button")
-  assert.equal(findAll(button, (node) => node.type === "svg").length, 1, "one inline robot icon")
+  assert.equal(findAll(button, (node) => node.type === "svg").length, 1, "one inline star icon")
   assert.equal(button.props["aria-pressed"], "false")
 })
 
@@ -943,12 +966,20 @@ test("输入栏开关：开态淡蓝圆角底无边框线，关态纯灰图标�
   assert.equal(offButton.props.style.border, "none", "no border on the off state")
   assert.equal(offButton.props.style.background, "none", "off state stays a bare grey icon")
   assert.notEqual(onButton.props.style.background, offButton.props.style.background)
-  const onIcon = oneAttr(onButton, "data-dsh-leader-toggle-icon", "robot")
-  const offIcon = oneAttr(offButton, "data-dsh-leader-toggle-icon", "robot")
+  const onIcon = oneAttr(onButton, "data-dsh-leader-toggle-icon", "stars")
+  const offIcon = oneAttr(offButton, "data-dsh-leader-toggle-icon", "stars")
   assert.equal(onIcon.type, "svg")
   assert.equal(offIcon.type, "svg")
-  assert.equal(findAll(onIcon, (node) => node.props && node.props.stroke === "currentColor").length >= 2, true, "icon inherits the button color")
-  assert.equal(onIcon.children.length, offIcon.children.length, "same robot icon in both states")
+  assert.equal(onIcon.props.viewBox, "0 0 24 24")
+  const pathsOn = findAll(onIcon, (node) => node.type === "path")
+  const pathsOff = findAll(offIcon, (node) => node.type === "path")
+  assert.equal(pathsOn.length, 3, "one main star plus two wing stars")
+  assert.equal(pathsOff.length, 3)
+  assert.ok(pathsOn.every((p) => p.props.fill === "currentColor" && p.props.opacity === 1), "inline fill fallbacks travel with the icon")
+  assert.equal(findAll(onIcon, (n) => n.type === "g" && n.props.style && n.props.style.opacity === 1).length, 2, "both wing groups are visible when on")
+  assert.equal(findAll(offIcon, (n) => n.type === "g" && n.props.style && n.props.style.opacity === 0).length, 2, "both wing groups are hidden when off")
+  assert.equal(findAll(onIcon, (n) => n.type === "g" && n.props.style && String(n.props.style.transform || "").includes("translateY(-3.4px) scale(.66)")).length, 1, "main star shrinks into the commander star when on")
+  assert.equal(findAll(offIcon, (n) => n.type === "g" && n.props.style && n.props.style.transform === "none").length, 1, "off keeps one full-size star")
   for (const value of Object.values(onButton.props.style)) {
     assert.doesNotMatch(String(value), /success|2EA043|46,160,67|green/i, "on state never uses green")
   }
@@ -966,7 +997,7 @@ test("输入栏开关：点击 POST /session 并即时切换状态", async (t) =
   assert.deepEqual(JSON.parse(posts[0].init.body), { sessionId: "s-click", enabled: true })
   assert.equal(mounted.server.configCalls().length, 0, "input button never writes visibility config")
   assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "on")
-  assert.equal(toggleOf(tree).props.title, "Leader ON")
+  assert.equal(toggleOf(tree).props.title, "Multi-agent mode: on · click to turn off")
 })
 
 test("输入栏开关：showInputToggle=false 时按钮不渲染，且不碰会话启停", async (t) => {
@@ -999,46 +1030,47 @@ test("输入栏开关：showInputToggle=true 时照常渲染，点击仍走 POST
   assert.equal(posts[0].url, "/dsh-leader/api/session")
   assert.deepEqual(JSON.parse(posts[0].init.body), { sessionId: "s-visible", enabled: true })
   assert.equal(mounted.server.configCalls().length, 0, "the button never writes visibility config")
-  assert.equal(toggleOf(tree).props.title, "Leader ON")
+  assert.equal(toggleOf(tree).props.title, "Multi-agent mode: on · click to turn off")
 })
 
-test("输入栏开关：机器人图标放大到 18×18，viewBox 仍为 0 0 16 16", async (t) => {
+test("输入栏开关：星芒图标 18×18，viewBox 为 0 0 24 24", async (t) => {
   const mounted = await mountInput(t, { sessionId: "s-icon", session: { enabled: true, overridden: false } })
   const button = toggleOf(mounted.tree)
-  const icon = oneAttr(button, "data-dsh-leader-toggle-icon", "robot")
+  const icon = oneAttr(button, "data-dsh-leader-toggle-icon", "stars")
   assert.ok(icon.props.width >= 18, "icon width >= 18")
   assert.ok(icon.props.height >= 18, "icon height >= 18")
-  assert.equal(icon.props.viewBox, "0 0 16 16")
+  assert.equal(icon.props.viewBox, "0 0 24 24")
   assert.equal(button.props.style.width, 28, "button grew to fit the icon")
   assert.equal(button.props.style.height, 28)
 })
 
 test("输入栏开关：中文 hover 提示随开关切换", async (t) => {
   const mounted = await mountInput(t, { locale: "zh-CN", sessionId: "s-zh-on", session: { enabled: true, overridden: false } })
-  assert.equal(toggleOf(mounted.tree).props.title, "Leader ON")
-  assert.equal(toggleOf(mounted.tree).props["aria-label"], "Leader ON")
+  assert.equal(toggleOf(mounted.tree).props.title, "多智能体模式：开 · 点击关闭")
+  assert.equal(toggleOf(mounted.tree).props["aria-label"], "多智能体模式：开 · 点击关闭")
   mounted.server.enqueueSession({ enabled: false, overridden: true })
   const tree = await mounted.render({ sessionId: "s-zh-off" })
-  assert.equal(toggleOf(tree).props.title, "Leader OFF")
-  assert.equal(toggleOf(tree).props["aria-label"], "Leader OFF")
+  assert.equal(toggleOf(tree).props.title, "主智能体模式 · 点击开启多智能体")
+  assert.equal(toggleOf(tree).props["aria-label"], "主智能体模式 · 点击开启多智能体")
 })
 
 test("输入栏开关：英文 hover 提示随开关切换", async (t) => {
   const mounted = await mountInput(t, { sessionId: "s-en-on", session: { enabled: true, overridden: false } })
-  assert.equal(toggleOf(mounted.tree).props.title, "Leader ON")
+  assert.equal(toggleOf(mounted.tree).props.title, "Multi-agent mode: on · click to turn off")
   mounted.server.enqueueSession({ enabled: false, overridden: true })
   const tree = await mounted.render({ sessionId: "s-en-off" })
-  assert.equal(toggleOf(tree).props.title, "Leader OFF")
+  assert.equal(toggleOf(tree).props.title, "Lead-agent mode · click to turn on multi-agent")
 })
 
-test("输入栏开关：显式关闭的 self 模式在标题与 data 属性上标出", async (t) => {
+test("输入栏开关：显式关闭的 self 模式可见文案与普通关闭一致，data 属性保留", async (t) => {
   const mounted = await mountInput(t, {
     sessionId: "s-self",
     session: { enabled: false, overridden: true, selfMode: true },
   })
   const button = toggleOf(mounted.tree)
-  assert.equal(button.props.title, "Leader OFF · self mode")
-  assert.equal(button.props["aria-label"], "Leader OFF · self mode")
+  assert.equal(button.props.title, "Lead-agent mode · click to turn on multi-agent")
+  assert.equal(button.props["aria-label"], "Lead-agent mode · click to turn on multi-agent")
+  assert.doesNotMatch(button.props.title, /self mode|Leader ON|Leader OFF/)
   assert.equal(button.props["data-dsh-leader-self-mode"], "on")
   assert.equal(button.props["data-dsh-leader-toggle-state"], "off")
 })
@@ -1179,4 +1211,141 @@ test("输入栏开关：ON→OFF 时不弹提示", async (t) => {
   assert.equal(attrCount(tree, "data-dsh-leader-team-hint", "1"), 0,
     "turning the plugin off never asks for the official switch")
   assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "off")
+})
+
+/* —— 输入栏交互重构：全屏过场与双触发音（2026-12-16） —— */
+
+function makeFakeAudio() {
+  const stats = { oscillators: 0, buffers: 0, contexts: 0 }
+  const param = () => ({ value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {} })
+  const node = () => ({ connect() {}, start() {}, stop() {}, type: "", Q: param(), frequency: param(), gain: param(), buffer: null })
+  class FakeAudioContext {
+    constructor() { stats.contexts++; this.currentTime = 0; this.sampleRate = 8000; this.state = "running"; this.destination = {} }
+    createOscillator() { stats.oscillators++; return node() }
+    createGain() { return node() }
+    createBiquadFilter() { return node() }
+    createConvolver() { return node() }
+    createBuffer(channels, length) {
+      const data = Array.from({ length: channels }, () => new Float32Array(length))
+      return { getChannelData: (channel) => data[channel] }
+    }
+    createBufferSource() { stats.buffers++; return node() }
+    resume() { return Promise.resolve() }
+  }
+  return { FakeAudioContext, stats }
+}
+
+test("过场：开启成功后才挂全屏过场与自包含样式，卸载时清干净", async (t) => {
+  const mounted = await mountInput(t, {
+    sessionId: "s-burst",
+    session: { enabled: false, overridden: false },
+    sessionPost: { ok: true, sessionId: "s-burst", enabled: true, overridden: true, teamMode: false },
+  })
+  const doc = globalThis.document
+  assert.equal(doc.body.children.length, 0, "no overlay before a click")
+  await toggleOf(mounted.tree).props.onClick()
+  await flush()
+  assert.equal(doc.body.children.length, 1, "one overlay root on confirmed ON")
+  const root = doc.body.children[0]
+  assert.equal(root.className, "dlb")
+  assert.equal(root.getAttribute("aria-hidden"), "true")
+  assert.equal(root.getAttribute("role"), "presentation")
+  assert.equal(root.getAttribute("data-dsh-leader-burst-root"), "on")
+  assert.match(root.innerHTML, /<div class="dlb-title en">Multi-agent mode<\/div>/, "EN title inside the gold overlay")
+  assert.match(root.innerHTML, /The lead orchestrates · Subagents run in parallel/)
+  assert.match(root.innerHTML, /Also enable the official “Agent teamwork” switch for full permissions/)
+  const burstStyles = doc.injected.filter((node) => node.getAttribute && node.getAttribute("data-dsh-leader-burst") === "on")
+  assert.equal(burstStyles.length, 1, "overlay style carries the same marker")
+  assert.ok(burstStyles[0].textContent.includes(".dlb-title"), "overlay CSS ships with the overlay")
+  assert.ok(burstStyles[0].textContent.includes("prefers-reduced-motion"))
+  const tree = await mounted.render()
+  assert.equal(attrCount(tree, "data-dsh-leader-team-hint", "1"), 1, "team hint still shows when official teamwork is off")
+  mounted.client.runtime.unmount()
+  assert.equal(doc.body.children.length, 0, "unmount removes the overlay root")
+  assert.equal(burstStyles[0].parentNode, null, "unmount removes the overlay style")
+})
+
+test("过场：切换失败回滚时不挂过场也不安排音频节点", async (t) => {
+  const fake = makeFakeAudio()
+  const mounted = await mountInput(t, {
+    sessionId: "s-burst-fail",
+    session: { enabled: false, overridden: false },
+    sessionPost: new Error("network down"),
+    windowExtra: { AudioContext: fake.FakeAudioContext },
+  })
+  await toggleOf(mounted.tree).props.onClick()
+  await flush()
+  assert.equal(globalThis.document.body.children.length, 0)
+  assert.equal(globalThis.document.injected.filter((node) => node.getAttribute && node.getAttribute("data-dsh-leader-burst")).length, 0)
+  assert.equal(fake.stats.oscillators, 0, "failed toggle never schedules sound oscillators")
+  assert.equal(toggleOf(await mounted.render()).props["data-dsh-leader-toggle-state"], "off")
+})
+
+test("过场：关闭成功走银星收束样式，不带团队提醒条", async (t) => {
+  const mounted = await mountInput(t, {
+    sessionId: "s-burst-off",
+    locale: "zh-CN",
+    session: { enabled: true, overridden: false },
+    sessionPost: { ok: true, sessionId: "s-burst-off", enabled: false, overridden: true, teamMode: false },
+  })
+  await toggleOf(mounted.tree).props.onClick()
+  await flush()
+  const doc = globalThis.document
+  assert.equal(doc.body.children.length, 1)
+  const root = doc.body.children[0]
+  assert.equal(root.className, "dlo")
+  assert.equal(root.getAttribute("data-dsh-leader-burst-root"), "off")
+  assert.match(root.innerHTML, /<div class="dlo-title">主智能体模式<\/div>/)
+  assert.match(root.innerHTML, /仅主智能体运行 · 不派发子智能体/)
+  assert.doesNotMatch(root.innerHTML, /dlb-note/)
+  const styles = doc.injected.filter((node) => node.getAttribute && node.getAttribute("data-dsh-leader-burst") === "off")
+  assert.equal(styles.length, 1)
+  const tree = await mounted.render()
+  assert.equal(attrCount(tree, "data-dsh-leader-team-hint", "1"), 0)
+})
+
+test("音效：开启用皇冠轻响 18 振荡器，关闭用颂钵 12 振荡器，各带 1 个噪声源", async (t) => {
+  const fake = makeFakeAudio()
+  const mountedOn = await mountInput(t, {
+    sessionId: "s-sound-on",
+    session: { enabled: false, overridden: false },
+    windowExtra: { AudioContext: fake.FakeAudioContext },
+  })
+  await toggleOf(mountedOn.tree).props.onClick()
+  await flush()
+  assert.equal(fake.stats.oscillators, 18, "crown chime: 9 partials x 2 oscillators")
+  assert.equal(fake.stats.buffers, 1, "one soft mallet tick noise")
+  const mountedOff = await mountInput(t, {
+    sessionId: "s-sound-off",
+    session: { enabled: true, overridden: false },
+    windowExtra: { AudioContext: fake.FakeAudioContext },
+  })
+  await toggleOf(mountedOff.tree).props.onClick()
+  await flush()
+  assert.equal(fake.stats.oscillators, 30, "singing bowl OFF adds 6 partials x 2 oscillators")
+  assert.equal(fake.stats.buffers, 2, "each sound adds one noise source")
+})
+
+test("团队提示气泡：颜色跟随宿主主题令牌，不留写死的暗底暗字", async (t) => {
+  const mounted = await mountInput(t, {
+    sessionId: "s-hint-theme",
+    session: { enabled: false, overridden: false },
+    sessionPost: { ok: true, sessionId: "s-hint-theme", enabled: true, overridden: true, teamMode: false },
+  })
+  await toggleOf(mounted.tree).props.onClick()
+  await flush()
+  const tree = await mounted.render()
+  const hint = oneAttr(tree, "data-dsh-leader-team-hint", "1")
+  const caret = oneAttr(hint, "data-dsh-leader-team-hint-caret", "1")
+  assert.equal(hint.props.style.background, "var(--dsw-alias-bg-base, #FFFFFF)", "bubble background follows the host surface token")
+  assert.equal(hint.props.style.color, "var(--dsw-alias-label-primary, inherit)")
+  assert.equal(caret.props.style.background, "var(--dsw-alias-bg-base, #FFFFFF)", "caret uses the same surface as the bubble")
+  assert.equal(caret.props.style.borderRight, "1px solid var(--dsw-alias-border-l2, rgba(127,127,127,0.35))")
+  const styles = [hint.props.style].concat(findAll(hint, (node) => node.props && node.props.style).map((node) => node.props.style))
+  const flat = JSON.stringify(styles)
+  assert.match(flat, /--dsw-alias-state-warn-label/, "title uses the warn label token")
+  assert.match(flat, /--dsw-alias-state-warn-primary/, "marker uses the warn primary token")
+  assert.doesNotMatch(flat, /#1C1713|#6B4426|#CFC2B2|#FFB07A|#E6E9F0|#8E97A8/, "no hard-coded dark-theme bubble palette remains")
+  const dot = oneAttr(tree, "data-dsh-leader-team-dot", "1")
+  assert.equal(dot.props.style.background, "var(--dsw-alias-state-warn-primary, #E08A2D)")
 })

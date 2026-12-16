@@ -4,6 +4,17 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.6.1 - 2026-12-16
+
+### Added
+
+- **Input-bar star toggle with a full-screen mode overlay and synthesized trigger sounds.** The input-bar control is now a star toggle: OFF shows a single muted star; ON becomes an accent-blue commander star with two wing stars (inline SVG attributes, self-contained transitions). Hover/aria copy is short and plain — "Lead-agent mode · click to turn on multi-agent" / "Multi-agent mode: on · click to turn off" (zh: "主智能体模式 · 点击开启多智能体" / "多智能体模式：开 · 点击关闭"). The old `Leader ON` / `Leader OFF · self mode` wording is gone from visible copy; `data-dsh-leader-self-mode` remains for diagnostics. After the server confirms a switch, the composer plays a self-contained full-window overlay: 2.2 s gold "constellation" for ON ("Multi-agent mode — The lead orchestrates · Subagents run in parallel") and 1.5 s silver "collapse" for OFF ("Lead-agent mode — Only the lead agent runs · no subagents"). The overlay follows the host locale, never blocks input (`pointer-events: none`), is skipped for failed/rolled-back or stale requests, degrades to a static fade under `prefers-reduced-motion`, and is cleaned up on unmount. Each confirmed switch also plays a short Web Audio trigger sound (no bundled audio assets, no extra setting): ON is a single-strike crown chime (gamelan-metal × celesta blend on E5, rich overtones, about 0.99 s); OFF is a single-strike singing-bowl descent (A3, about 0.90 s). Missing audio support degrades silently.
+- **Teamwork hint redesigned.** The dismissible hint is now a compact bubble anchored and centred above the star toggle, using host theme tokens (light surface and dark text in light mode, dark surface in dark mode; warm `state-warn` tokens for the marker and title), with tightened copy: "Teamwork is off — Turn on the official “Enable agent teamwork” switch for full permissions." While ON with official teamwork off, the ON overlay also shows an amber note line; the persistent amber dot clears once the official switch is turned on. The plugin still only reads that switch (`isEnabled`) and never writes it.
+
+### Tests
+
+- 427 passing (was 422): overlay mounts only after a confirmed ON and is removed on unmount; failed toggles schedule neither overlay nor audio nodes; OFF uses the silver overlay; oscillator/noise counts for both trigger sounds; the hint bubble uses host theme tokens instead of a hard-coded dark palette.
+
 ## 0.6.0 - 2026-12-16
 
 ### Changed

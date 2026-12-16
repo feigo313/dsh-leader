@@ -4,7 +4,7 @@
 
 给 DeepSeek Harness 的根会话主代理注入一份「Leader 合同」：主代理只做大管家（统筹 / 切片 / 派活 / 验收），实现类工作交给子代理；子代理与嵌套会话不注入，避免套娃。
 
-注入之外还提供两条可观测通道（事件记账、调用级派活审计）和一套插件详情页设置面（四张卡：子代理引导、输入栏开关显示、门禁强度、子代理归档），外加本地 HTTP API 与运行期配置层。**出厂默认关闭**：`enabled` 默认 `false`，需在会话内点输入栏机器人按钮或执行 `/leader on` 才开启；关闭期间不注入合同，门禁不判定——会话改处于 self 模式（见「行为」的开关一条）。委派原则一句话：**ON＝本会话可以多 agent 并发；OFF＝只让主 leader 自己跑。** 零运行时依赖，只用 Node 内置模块；ESM，需要 Node.js 22 或更新。
+注入之外还提供两条可观测通道（事件记账、调用级派活审计）和一套插件详情页设置面（四张卡：子代理引导、输入栏开关显示、门禁强度、子代理归档），外加本地 HTTP API 与运行期配置层。**出厂默认关闭**：`enabled` 默认 `false`，需在会话内点输入栏星芒按钮或执行 `/leader on` 才开启；关闭期间不注入合同，门禁不判定——会话改处于 self 模式（见「行为」的开关一条）。委派原则一句话：**ON＝本会话可以多 agent 并发；OFF＝只让主 leader 自己跑。** 零运行时依赖，只用 Node 内置模块；ESM，需要 Node.js 22 或更新。
 
 变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -37,8 +37,9 @@
 ## 行为
 
 - **注入**：只对根会话返回合同文本；`origin=subagent`、`delegationDepth>0`、有 `parentSession(Id)` 的会话一律返回空串。合同尾部还会带运行期动态行：团队可用性提示，以及 0.5.1 起的 Never idle 提醒——本会话活跃子代理为 0 且最近一次 `subagent/end` 在 10 分钟宽限窗内时追加一行（「All lanes have ended; re-examine the remaining work for dispatchable slices (§1b) before closing the turn.」）。它随 prompt 拼装自然落在子代理回报唤醒的那一轮，零 timer、零消息注入，状态不满足自动消失。
-- **开关**：出厂默认关闭——`lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 都是 `false`，新装不注入、不拦任何调用。在会话内点输入栏机器人按钮或执行 `/leader on` 开启，`/leader off` 关闭。有 session id 时开关是会话级；会话状态写失败现在显式报错、开关不生效——不再静默回落**运行期全局开关**。回落全局开关（不写 cordis 配置，重启恢复，状态里 `sessionScoped:false`）只发生在根本没有会话级通道时（拿不到 session id，或会话存储不可用）。任何关闭的会话（包括从未按过按钮的新会话）都处于 **self 模式**（`selfMode`，默认 `enforce`）：合同换成一行指令「Leader mode is OFF for this session: do the work yourself…」，`enforce` 下对委派类调用做调用级软拒，拒绝理由指回开关——三个 subagent 工具（`subagent` / `subagent_fork` / `subagent_omp`）、团队派活工具（`agent_teams_*` 派活族、`spawn_teammate`）、`ralph`、`send_message`（直调或代码载荷内）、`team_task_update` 与团队任务板写同族（`team_task_create` / `claim` / `complete` / `reopen` / `reassign` / `edit` / `delete` / `set_dependencies`），以及代码载荷里的字面派活调用；只读的任务板调用（`team_task_get` / `team_task_list`）不拦；`advisory` 只注入不拦，`silent` 恢复旧的完全静默。按钮就是委派总闸：**ON＝可以多 agent 并发；OFF＝只让主 leader 自己跑。** 关闭期间总闸收窄为两件事：不注入合同、上述委派调用软拒。子代理生命周期记账在任何状态照记——run 台账、`activeCount`、派活豁免窗口与 `runs.json` 落盘都继续，真实派活挣来的豁免能跨关闭期存活（此前 OFF 期的 start 连台账都不建，重新开启后豁免丢失）。关闭期保持静默的是：`subagent/*` 审计行、自动归档、启动清扫、会话关闭归档。派活与自我执行门禁不运行，仅保留上述 self 模式派活检查。显式命令（`/leader close`、`/leader close --idle`、`/leader reset`）不受此限。
-- **官方团队开关提示**：从输入栏机器人按钮开启会话时，若官方「启用智能体团队协作」开关为关，按钮上方弹出可关闭提示，请用户打开官方开关以获取完整权限。插件只读该开关（`isEnabled`），永不写入。
+- **开关**：出厂默认关闭——`lib/config.js` 与 `cordis.patch.yml` 里 `enabled` 都是 `false`，新装不注入、不拦任何调用。在会话内点输入栏星芒按钮或执行 `/leader on` 开启，`/leader off` 关闭。有 session id 时开关是会话级；会话状态写失败现在显式报错、开关不生效——不再静默回落**运行期全局开关**。回落全局开关（不写 cordis 配置，重启恢复，状态里 `sessionScoped:false`）只发生在根本没有会话级通道时（拿不到 session id，或会话存储不可用）。任何关闭的会话（包括从未按过按钮的新会话）都处于 **self 模式**（`selfMode`，默认 `enforce`）：合同换成一行指令「Leader mode is OFF for this session: do the work yourself…」，`enforce` 下对委派类调用做调用级软拒，拒绝理由指回开关——三个 subagent 工具（`subagent` / `subagent_fork` / `subagent_omp`）、团队派活工具（`agent_teams_*` 派活族、`spawn_teammate`）、`ralph`、`send_message`（直调或代码载荷内）、`team_task_update` 与团队任务板写同族（`team_task_create` / `claim` / `complete` / `reopen` / `reassign` / `edit` / `delete` / `set_dependencies`），以及代码载荷里的字面派活调用；只读的任务板调用（`team_task_get` / `team_task_list`）不拦；`advisory` 只注入不拦，`silent` 恢复旧的完全静默。按钮就是委派总闸：**ON＝可以多 agent 并发；OFF＝只让主 leader 自己跑。** 关闭期间总闸收窄为两件事：不注入合同、上述委派调用软拒。子代理生命周期记账在任何状态照记——run 台账、`activeCount`、派活豁免窗口与 `runs.json` 落盘都继续，真实派活挣来的豁免能跨关闭期存活（此前 OFF 期的 start 连台账都不建，重新开启后豁免丢失）。关闭期保持静默的是：`subagent/*` 审计行、自动归档、启动清扫、会话关闭归档。派活与自我执行门禁不运行，仅保留上述 self 模式派活检查。显式命令（`/leader close`、`/leader close --idle`、`/leader reset`）不受此限。
+- **官方团队开关提示**：从输入栏星芒按钮开启会话时，若官方「启用智能体团队协作」开关为关，星芒正上方弹出紧凑、随宿主主题自适应的可关闭气泡（开启过场里另有一行琥珀提醒），请用户打开官方开关以获取完整权限；官方开关打开后琥珀点自动消失。插件只读该开关（`isEnabled`），永不写入。
+- **输入栏星芒开关与模式反馈（0.6.1）**：输入栏控件是一个星芒开关——关闭为单颗灰星，开启变为蓝色将星＋两枚副星。悬停与 aria 文案刻意保持短句：「主智能体模式 · 点击开启多智能体」/「多智能体模式：开 · 点击关闭」（英文 Lead-agent mode · click to turn on multi-agent / Multi-agent mode: on · click to turn off）；可见文案不再出现 `Leader ON` / `Leader OFF · self mode`（`data-dsh-leader-self-mode` 保留作诊断）。服务端确认切换后，会在输入栏上方播放自包含的全窗口过场：开启是 2.2 秒鎏金「群星列阵」（「多智能体模式」/「主智能体统筹 · 子智能体并行」），关闭是 1.5 秒月银「收星」（「主智能体模式」/「仅主智能体运行 · 不派发子智能体」）；随宿主语言中英切换、不挡输入（`pointer-events: none`）、失败或过期响应不播、`prefers-reduced-motion` 下退化为静态淡入淡出、组件卸载时清理。每次确认切换还会播放一段短促合成触发音（开启：单音节皇冠轻响，约 0.99 秒；关闭：单音节颂钵下行，约 0.90 秒）——纯 Web Audio 实时合成，不带音频文件、不加设置开关，不支持音频时静默降级。
 - **派活门禁**：仅 `subagent` / `subagent_fork` / `subagent_omp` 三个工具的 `prompt` 参与解析。`routeGate=audit` 缺头只记账并放行；`enforce` 缺头返回 `deny`（reason 指回派活合同）；`off` 不做派活门禁本身——不要求头、不判切片冲突、不登记 scope——但存在合法 `[ROUTE]` 头时会继续为下面的模型 / effort 对账解析它（`routeModelCheck` 非 `off` 时）；两个开关独立生效（见「模型 / effort 对账」）。单条派活正文上限 20000 字符（`MAX_PROMPT_CHARS`）：超长会在解析 `[ROUTE]` 头之前被拒，原因码 `prompt-too-long`，错误文案写明实际字符数；请拆成多条派活——改 `[ROUTE]` 头不会让它通过。
 - **模型 / effort 对账**：独立于 `routeGate`——`routeGate=off` 时照样生效（`enforce` 下不一致仍拒，审计行记 `dispatch` 事件、`gate:'off'`）。`routeModelCheck=off` 不核对；`audit` 把 `[ROUTE]` 声明的 `model=` / `effort=` 与实际派发参数（`provider` / `model` / `reasoning_effort`）的差异记进 `dispatch` 事件后放行；`enforce` 不一致返回 `deny`。未声明的字段不算错；`model` 接受 `provider/model` 与纯 `model`；`effort` 比较忽略大小写。
 - **切片登记**：会话级 scope 表；同一产物路径只允许一个 owner（按声明判定）。公共文件（README / package.json / index.js / 锁文件）默认单 owner。`enforce` 下后到的冲突调用被整次拒绝，已派出的不撤销。
@@ -98,7 +99,7 @@
 
 本地检出（改代码时）：改两处 profile 的 `package.json`——`dependencies` 里加 `"dsh-leader": "link:<检出目录>"`，`dsh.profile.bundles` 里加 `"dsh-leader"`；再用该 profile 的包管理器装好依赖，重载 DSH。
 
-装好后在根会话执行 `/leader status`，或打开设置页的「Leader 合同」，两处都应有响应。插件出厂关闭：先开启（输入栏机器人按钮，或 `/leader on`）再期待合同出现；关闭期间处于 self 模式，默认 enforce 下派活会被软拒。
+装好后在根会话执行 `/leader status`，或打开设置页的「Leader 合同」，两处都应有响应。插件出厂关闭：先开启（输入栏星芒按钮，或 `/leader on`）再期待合同出现；关闭期间处于 self 模式，默认 enforce 下派活会被软拒。
 
 ## 配置（cordis.patch.yml）
 
@@ -114,7 +115,7 @@
 | `selfExecRunWindowMinutes` | `10` | 正数，护栏区间 1–10080（越界回落默认；何时告警见下方护栏说明）：run 滑动窗口的分钟数 |
 | `archiveOnComplete` | `true` | 完成后按复用窗口自动归档，传 `stopActivity:false`（可逆） |
 | `reuseWindowMinutes` | `15` | 仅 `archiveOnComplete=true` 时生效 |
-| `showInputToggle` | `true` | 是否渲染输入栏机器人按钮（仅 UI 可见性，不控制插件启停）。点击该按钮是开启会话的主入口：它通过 `POST /api/session` 切换会话级编排，插件出厂关闭 |
+| `showInputToggle` | `true` | 是否渲染输入栏星芒按钮（仅 UI 可见性，不控制插件启停）。点击该按钮是开启会话的主入口：它通过 `POST /api/session` 切换会话级编排，插件出厂关闭 |
 | `selfMode` | `enforce` | 关闭的会话进入什么模式：`silent`（旧的完全静默）、`advisory`（只注入 self 指令，不拦）、`enforce`（注入 + 对派活工具做调用级软拒） |
 | `teamArchiveOnRetire` | `false` | 团队退役后归档：0.3.0 上是团队模式根会话（`isEnabled` 或缓存的 `team/mode` 事件）下结束的子代理，另保留旧 `agent_teams_remove_member` 观察者；id 解析不到则跳过 |
 | `teamNotice` | `auto` | `auto` / `off`：对官方团队开关的只读探测。宿主开关关闭或读不到时，`auto` 在合同后追加一行提醒；`off` 不探测、不追加。插件永不写官方开关 |
