@@ -1,6 +1,6 @@
 # dsh-leader 项目上下文
 
-> 快照：2026-12-16（+08）· `main` @ `b51156e` · v0.6.0
+> 快照：2026-12-16（+08）· `main` @ `6baa032` · v0.6.0
 > 来源：CHANGELOG 0.5.3–0.6.0、git/gh/npm 现场查询、宿主 asar 解包核对、`$DSH_HOME/dsh-leader` 运行态。
 > 读法：`AGENTS.md` 是操作规则；本文件是接手前的现状与易错点；逐版历史看 `CHANGELOG.md`。不要把本文件当对外文案。
 
@@ -14,7 +14,7 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 | 端 | 状态 |
 | --- | --- |
-| 仓库 | `package.json` 0.6.0；HEAD `b51156e`；`origin/main` 同；annotated tag `v0.6.0` |
+| 仓库 | `package.json` 0.6.0；HEAD `6baa032`；`origin/main` 同；annotated tag `v0.6.0` |
 | GitHub Release | `dsh-leader 0.6.0 - audit-hardening gates`，2026-12-16，带 `dsh-leader-0.6.0.tgz` |
 | npm | 官方源 `latest = 0.6.0`（本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
 | 市场条目 | `docs/market-entry.yml` 已按 0.6.0 口径更新；PR **#23555 OPEN**；#22936（0.5.9）已合并，#22916/#22743 已关，#22721 已合并 |
@@ -76,6 +76,7 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 - `AGENTS.md` 在工作区有一处未提交修改（新增「项目现状」段，指向本文件）；不属于任何一次发布提交，是否提交由 Boss 定。
 - 本机 GitHub 通道：Watt Toolkit 反向代理走 `127.0.0.1:443` 自带 CA；MSYS `curl` 不信任（需 `-k`），`git` / `gh` 信任链正常。
 - 全局 pre-push 钩子要求 30 分钟内的 consent token（`~/.zcode/push-consent`）；Boss 明确授权 push 后再写，别自行推断授权。
+- **2026-12-16 push 竞态事故（已闭环）**：lead 补推 CONTEXT 时与 Boss 并行提交相撞，把 Boss 10:45 提交、10:52 即 revert 的动画 feature（`f93a226`）带上公开远端；已 `force-with-lease` 清回 `6baa032`，feature 对保存在本地分支 `backup/morph-pair-34bdabb`（未推送）。隐私扫描＝零新增泄漏（`f93a226` 纯产品内容；npm 随包文件无用户名/路径/密钥，`cordis.patch.yml` 亲验）。教训已入热记忆：push 前同调用列 `@{u}..HEAD` 外发清单并确认无并行写者。GitHub 对已消失提交可能保留悬挂引用，因内容无隐私而接受。
 
 ## 7. 待办与风险
 
@@ -90,11 +91,11 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 ## 8. 验证与纪律
 
-- 提交前：`npm test`（372/372）。兼容回归：`npm run compat-check`（或 `node scripts/compat-check.mjs --dsh <path>`）。
+- 提交前：`npm test`（422/422）。兼容回归：`npm run compat-check`（或 `node scripts/compat-check.mjs --dsh <path>`）。
 - 文档：英文主版本 + 中文对照，同一次提交；改 README 必须同一提交重钉 `package.json.readme`；默认值/门控改动同步 README 双语、`docs/market-entry.yml`、CHANGELOG 双语。
 - 授权：不 push、不打 tag、不 `npm publish`、不提市场 PR，除非 Boss 明确授权；全局 pre-push 钩子会拒绝没有 consent token 的推送。
 - 提交：只 add 自己的文件；禁止 `git add -A`；未跟踪清单见 §6。
-- 对外口径：0.5.9 是“OFF＝真关已发布，装载/静态兼容/测试已验证”，不是“0.3.0 全功能验证完成”。
+- 对外口径：0.6.0 是“三端已发布（仓库/npm/市场 PR），OFF＝真关，活宿主冒烟 5/5 已过”，仍不是“全功能验证完成”。
 
 ## 9. 代码地图（模块级）
 
