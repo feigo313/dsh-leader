@@ -1,6 +1,6 @@
 # dsh-leader 项目上下文
 
-> 快照：2026-12-16（+08）· `main` @ 0.6.2 本地提交（HEAD 见 git log）· v0.6.2 本地已提交（未推未发）；三端已发布最新仍为 v0.6.1
+> 快照：2026-12-16（+08）· `main` @ `d86cb10` · v0.6.2 已全量发布（仓库 / npm / GitHub Release；市场 PR #23694 待合并；旧 #23555/#23637 已关）
 > 来源：CHANGELOG 0.5.3–0.6.2、git/gh/npm 现场查询、宿主 asar 解包核对、npm 宿主依赖树实装、`$DSH_HOME/dsh-leader` 运行态。
 > 读法：`AGENTS.md` 是操作规则；本文件是接手前的现状与易错点；逐版历史看 `CHANGELOG.md`。不要把本文件当对外文案。
 
@@ -14,15 +14,15 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 | 端 | 状态 |
 | --- | --- |
-| 仓库 | `package.json` 0.6.1；HEAD `3ca4680`；`origin/main` 同；annotated tag `v0.6.1`（对象 `aef0ce4`） |
-| GitHub Release | `dsh-leader 0.6.1 - star toggle, mode overlay and trigger sounds`，2026-12-16，带 `dsh-leader-0.6.1.tgz` |
-| npm | 官方源 `latest = 0.6.1`（2026-12-16 发布，`gitHead = 3ca4680`；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
-| 市场条目 | `docs/market-entry.yml` 已按 0.6.1 口径更新；PR **#23637 OPEN / MERGEABLE**（CI pending；条目的分支文件与本地逐字节一致）；旧 #23555（0.6.0）仍 OPEN；#22936（0.5.9）已合并，#22916/#22743 已关，#22721（0.5.6）已合并 |
-| 测试 | `npm test` = **427/427**；无 lint / typecheck / build |
+| 仓库 | `package.json` 0.6.2；HEAD `d86cb10`；`origin/main` 同（另有一条 CONTEXT 发布日志提交）；annotated tag `v0.6.2`（远端 tag 对象 `e10cd19` → commit `d86cb10`） |
+| GitHub Release | `dsh-leader 0.6.2 - leader contract no-wait and DSH 0.3.0 rc.2/rc.3 compatibility`，2026-12-16，带 `dsh-leader-0.6.2.tgz` |
+| npm | 官方源 `latest = 0.6.2`（2026-12-16 发布，`gitHead = d86cb10`；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
+| 市场条目 | `docs/market-entry.yml` 已按 0.6.2 口径更新；PR **#23694 OPEN / MERGEABLE**（CI pending；分支文件与本地逐字节一致）；旧 #23555（0.6.0）与 #23637（0.6.1）已 CLOSED，只留最新；#22936（0.5.9）已合并，#22916/#22743 已关，#22721（0.5.6）已合并 |
+| 测试 | `npm test` = **428/428**；无 lint / typecheck / build |
 
 发布链：改版本 → 双语 CHANGELOG/README + market-entry → 重钉 `package.json.readme` → commit → annotated tag → `npm publish` → push → GitHub Release → 市场 PR。每一步出站都要 Boss 明确授权。
 
-> 2026-12-16 晚：**0.6.2 已本地提交（未 tag / push / npm publish / 市场 PR）**——合同 §0/§1b 禁 wait_agent 干等 + 0.3.0 rc.2/rc.3 兼容补齐；已发布最新仍是 0.6.1。
+> 2026-12-16 晚：**0.6.2 已全量发布**——tag `v0.6.2`（commit `d86cb10`）已推、npm 官方源 latest 0.6.2、GitHub Release v0.6.2（带 `dsh-leader-0.6.2.tgz`）、市场 PR #23694 已提（旧 #23555/#23637 已关，只留最新）；内容为合同 §0/§1b 禁 wait_agent 干等 + 0.3.0 rc.2/rc.3 兼容补齐。
 
 ## 3. 0.5.3 → 0.5.9 的变化
 
@@ -95,8 +95,8 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 7. **npm 上的 DSH 版本线**：`latest/next/alpha` 会变，现场查，不要引用旧快照；0.3.0 正式版发布后要重新核对 breaking feed 与 live smoke。
 8. **0.6.0 发版 todo**：已完成（2026-12-16 三端发版：`054e8f2` 修复 + `b51156e` bump + tag `v0.6.0` + npm latest 0.6.0 + GitHub Release + 市场 PR #23555；发版前完成活宿主冒烟 5/5）。
 9. **0.6.1 发版 todo**：已完成（2026-12-16：commit `3ca4680` + annotated tag `v0.6.1` 已推 origin；npm 官方源 latest 0.6.1（`gitHead = 3ca4680`）；GitHub Release v0.6.1 带 `dsh-leader-0.6.1.tgz`；市场 PR #23637 OPEN/MERGEABLE 等合并；测试 427/427；本机宿主实测 Boss 验收通过）。下一次发版起点＝新的 CHANGELOG 段。
-10. **0.6.2 待发（本地已提交，未出站）**：合同 §0/§1b 禁 wait_agent 干等 + rc.2/rc.3 兼容补齐；测试 428/428；rc.2 & rc.3 静态 compat-check PASS；本机 override 已同步。尚未 tag `v0.6.2` / push / npm publish / 更新市场 PR；等 Boss 明确授权再走发布链。dsh-harness 旧 checkout 不需动；宿主 `wait_agent` 对 `nextTurn` 的盲区可另行提 DSH 上游 issue（未提）。
-11. **市场 PR**：#23637（0.6.1）仍 OPEN/MERGEABLE；#23555（0.6.0）仍 OPEN；注意 0.6.2 若发布，市场条目文件需再次更新（当前 docs/market-entry.yml 已按 0.6.2 改好、尚未提 PR）。
+10. **0.6.2 发版 todo**：已完成（2026-12-16 晚全量发布：commit `d86cb10` + annotated tag `v0.6.2`（git 直连 TLS 抖动，远端 tag 经 gh API 创建，tag 对象 `e10cd19`）；npm 官方源 latest 0.6.2（`gitHead = d86cb10`）；GitHub Release v0.6.2 带 `dsh-leader-0.6.2.tgz`；测试 428/428；rc.2 & rc.3 静态 compat-check PASS；本机 override 已同步）。dsh-harness 旧 checkout 不需动；宿主 `wait_agent` 对 `nextTurn` 的盲区可另行提 DSH 上游 issue（未提）。
+11. **市场 PR**：只保留最新的 #23694（0.6.2）OPEN / MERGEABLE（CI pending，条目分支文件=docs/market-entry.yml）；#23555（0.6.0）与 #23637（0.6.1）均已 CLOSED。只读巡检；关闭/合并/回复前问 Boss。
 
 ## 8. 验证与纪律
 
@@ -104,7 +104,7 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 - 文档：英文主版本 + 中文对照，同一次提交；改 README 必须同一提交重钉 `package.json.readme`；默认值/门控改动同步 README 双语、`docs/market-entry.yml`、CHANGELOG 双语。
 - 授权：不 push、不打 tag、不 `npm publish`、不提市场 PR，除非 Boss 明确授权；全局 pre-push 钩子会拒绝没有 consent token 的推送。
 - 提交：只 add 自己的文件；禁止 `git add -A`；未跟踪清单见 §6。
-- 对外口径：三端已发布最新是 **0.6.1**（commit `3ca4680` / tag `v0.6.1`、npm latest 0.6.1、GitHub Release v0.6.1；市场 PR #23637 待合并，旧 #23555 仍 OPEN；测试 427/427）。**0.6.2 目前只是本地提交，未推未发**（合同禁 wait_agent + rc.2/rc.3 兼容，测试 428/428，本机 override 已同步）；别对外说 0.6.2 已发布。市场页描述在 PR 合并前仍显示 0.6.0。
+- 对外口径：**0.6.2 已全量发布**——仓库 commit `d86cb10` / tag `v0.6.2`、npm latest 0.6.2（gitHead d86cb10）、GitHub Release v0.6.2（带 tgz）；内容＝leader 合同禁 wait_agent 干等 + DSH 0.3.0 rc.2/rc.3 兼容补齐（rc.3 为静态 17 项探针全过背景下的 18 OK + 1 NOTE，rc.2 有实机实测）；测试 428/428。市场 PR #23694（0.6.2）OPEN/MERGEABLE、CI pending，旧 #23555/#23637 已 CLOSED；市场页描述在 #23694 合并前仍显示 0.6.0。
 
 ## 9. 代码地图（模块级）
 
