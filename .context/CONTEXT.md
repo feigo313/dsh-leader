@@ -1,24 +1,24 @@
 # dsh-leader 项目上下文
 
-> 快照：2026-12-16（+08）· `main` @ `6baa032` · v0.6.0
-> 来源：CHANGELOG 0.5.3–0.6.0、git/gh/npm 现场查询、宿主 asar 解包核对、`$DSH_HOME/dsh-leader` 运行态。
+> 快照：2026-12-16（+08）· `main` @ `3ca4680` · v0.6.1
+> 来源：CHANGELOG 0.5.3–0.6.1、git/gh/npm 现场查询、宿主 asar 解包核对、`$DSH_HOME/dsh-leader` 运行态。
 > 读法：`AGENTS.md` 是操作规则；本文件是接手前的现状与易错点；逐版历史看 `CHANGELOG.md`。不要把本文件当对外文案。
 
 ## 1. 它是什么
 
 DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条通道（合同注入、子代理生命周期记账、`[ROUTE]` 派活门禁/自我执行门禁）、子代理自动归档、插件详情页四张卡和本地 HTTP API。它不是编排器，也不是团队运行时；不做 worktree 隔离、并发控制、上下文压缩或磁盘清理。
 
-出厂 `enabled:false`。自 0.5.9 起 **OFF 是绝对禁用**：任何关闭的会话（包括从未按过按钮的新会话）都进入 self 模式，注入一行自执行指令，并在默认 `enforce` 下对派活类工具做调用级软拒；输入栏机器人按钮就是委派总闸，只有 ON 才放行派活。`selfMode: silent` 可退回旧的完全静默，`advisory` 只注入不拦。
+出厂 `enabled:false`。自 0.5.9 起 **OFF 是绝对禁用**：任何关闭的会话（包括从未按过按钮的新会话）都进入 self 模式，注入一行自执行指令，并在默认 `enforce` 下对派活类工具做调用级软拒；输入栏星芒按钮就是委派总闸，只有 ON 才放行派活。`selfMode: silent` 可退回旧的完全静默，`advisory` 只注入不拦。
 
 ## 2. 发布状态（三端）
 
 | 端 | 状态 |
 | --- | --- |
-| 仓库 | `package.json` 0.6.0；HEAD `6baa032`；`origin/main` 同；annotated tag `v0.6.0` |
-| GitHub Release | `dsh-leader 0.6.0 - audit-hardening gates`，2026-12-16，带 `dsh-leader-0.6.0.tgz` |
-| npm | 官方源 `latest = 0.6.0`（本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
-| 市场条目 | `docs/market-entry.yml` 已按 0.6.0 口径更新；PR **#23555 OPEN**；#22936（0.5.9）已合并，#22916/#22743 已关，#22721 已合并 |
-| 测试 | `npm test` = **422/422**；无 lint / typecheck / build |
+| 仓库 | `package.json` 0.6.1；HEAD `3ca4680`；`origin/main` 同；annotated tag `v0.6.1`（对象 `aef0ce4`） |
+| GitHub Release | `dsh-leader 0.6.1 - star toggle, mode overlay and trigger sounds`，2026-12-16，带 `dsh-leader-0.6.1.tgz` |
+| npm | 官方源 `latest = 0.6.1`（2026-12-16 发布，`gitHead = 3ca4680`；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
+| 市场条目 | `docs/market-entry.yml` 已按 0.6.1 口径更新；PR **#23637 OPEN / MERGEABLE**（CI pending；条目的分支文件与本地逐字节一致）；旧 #23555（0.6.0）仍 OPEN；#22936（0.5.9）已合并，#22916/#22743 已关，#22721（0.5.6）已合并 |
+| 测试 | `npm test` = **427/427**；无 lint / typecheck / build |
 
 发布链：改版本 → 双语 CHANGELOG/README + market-entry → 重钉 `package.json.readme` → commit → annotated tag → `npm publish` → push → GitHub Release → 市场 PR。每一步出站都要 Boss 明确授权。
 
@@ -32,6 +32,7 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 - **0.5.8**：legacy `spawn_teammate` 重新进入派活载荷与 self mode deny 口径；0.3.0 团队退员归档改走 `subagent/end`（团队模式下），团队模式优先读官方 `isEnabled`、回退 `team/mode` 事件缓存；旧的 `agent_teams_remove_member` 观察者保留给旧宿主/第三方。测试 370。
 - **0.5.9**：OFF＝真关。`selfModeActive` 不再要求“显式关闭过”，任何 OFF 会话都生效；按钮 ON/OFF 成为绝对启用/禁用。输入栏图标保持原单机器人头（多头方案在 18px 下不可辨，Boss 拍板放弃）。测试 372。
 - **0.6.0**：A/B 对抗审计确认的 22 条 bug 全部修复——写检测覆盖（解构/别名 fs 写、正则击穿遮罩、git 写子命令、Python r+/fs.writeSync/sed -i、进替换）、[ROUTE] 自由文本不再误拒、OFF 派活名单补 send_message 与任务板写族、审计轮转竞态、会话状态并发写/原型键、model-check 独立于 routeGate=off、生命周期记账移出总闸、runs.json 原子合并、配置护栏（1–10000 / 1–10080 / 0.1–1024）。文档双语写明委派原则：ON＝可多 agent 并发，OFF＝只让主 leader 自己跑。测试 422。已在活宿主 0.3.0-rc.1 冒烟（OFF 软拒/M6 拒/HTTP 401/422）。
+- **0.6.1**：输入栏交互重做（方案 A 星芒开关）：OFF 单颗灰星 ⇄ ON 蓝色将星＋两枚副星（内联 SVG 属性兜底，18px 可辨）；悬停/aria 短句「主智能体模式 · 点击开启多智能体」/「多智能体模式：开 · 点击关闭」（EN `Lead-agent mode · click to turn on multi-agent` / `Multi-agent mode: on · click to turn off`），可见文案不再出现 `Leader ON` / `Leader OFF · self mode`（`data-dsh-leader-self-mode` 诊断属性保留）。服务端确认切换后播放自包含全窗口过场：ON 2.2s 鎏金「群星列阵」/ OFF 1.5s 月银「收星」；并播放短促 Web Audio 触发音（ON 单音节皇冠轻响 E5 约 0.99s / OFF 上一版单音节颂钵 A3 约 0.90s；均 ≤1s、无外部音频文件、无额外设置开关；只在成功后播，不支持音频静默降级）。团队协作提示改为星芒正上方居中的紧凑气泡，颜色全走宿主主题令牌（明亮模式白底深字/暗色模式深琥珀底；标题与圆点用 `state-warn` 令牌；caret 同底色居中指向按钮），官方团队未开时 ON 过场另附琥珀提醒条、琥珀点保留并在官方开关打开后消失；文案收紧为「团队协作未开启 / 开启官方『启用智能体团队协作』，获得完整权限。」。测试 427/427；本机宿主实测由 Boss 验收通过（含明亮模式气泡修正）。
 
 ## 4. 宿主兼容口径（最容易说错）
 
@@ -61,13 +62,14 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 | `teamNotice` | `auto` | 只读探测官方团队开关，关着/读不到时合同尾部加一行；插件从不写官方开关 |
 | `auditLogMaxMB` | `5` | 当前 + 2 份归档 |
 | `order` | `8000` | 注入顺序 |
-| `showInputToggle` | `true` | 只控制输入栏机器人按钮是否渲染，不控制启停 |
+| `showInputToggle` | `true` | 只控制输入栏星芒按钮是否渲染，不控制启停 |
 
 一句话：**两道 audit（派活头、模型对账）+ 两道 enforce（自我执行、连跑）**，外加 OFF 会话的 self 模式软拒。说成“四道全 audit/enforce”都是错的。
 
 ## 6. 本机运行态与已知漂移
 
-- 桌面 profile `~/.dsh/profiles/desktop/package.json`：`dsh-leader = link:G:/dsh-leader`，`dsh.profile.bundles` 含 `dsh-leader`。宿主 asar 0.3.0-rc.1。
+- 桌面 profile `~/.dsh/profiles/desktop/package.json`：`dsh-leader = link:G:/dsh-leader`，`dsh.profile.bundles` 含 `dsh-leader`。宿主 asar 0.3.0-rc.1。2026-12-16 已在本机宿主实装 0.6.1，Boss 验收通过（实机测过按钮、鎏金/月银过场、皇冠/颂钵音效、团队气泡及明亮模式令牌修正）。
+- 0.6.1 交互预览稿 `docs/overlay-burst-preview.html`、`docs/icon-concepts-preview.html` 等为设计留档（未跟踪），不在 npm 包与发布提交内。
 - `$DSH_HOME/dsh-leader/protocol.md`：2026-12-02 12:08，10,772 B / 69 行，是“包内英文合同 + 用户追加的 Waves and per-wave acceptance 段”。它与 `protocol.default.md` 不等（后者 66 行）；**改包内合同后要手工同步 override**，否则实际生效的是旧文本。删 override 前先备份。
 - `$DSH_HOME/dsh-leader/config.json`：仍有已退役键 `parallelFirst` / `concurrencyLimit` / `dispatchModel` / `dispatchEffort`。`normalizeConfig` 保留未知键、不报错；这些不是运行时 truth。
 - `$DSH_HOME/dsh-leader/audit.jsonl`：2026-12-14 约 1.6 MB / 6,812 行；历史累计 `degraded` 约 1,990（含 2026-12-14 的 4 条 `webServer 服务不可用`，属多上下文挂载噪声，HTTP 前缀仍已注册），待一次性 triage。
@@ -80,27 +82,28 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 ## 7. 待办与风险
 
-1. **市场 PR**：#23555（0.6.0）OPEN；#22936（0.5.9）已合并；#22916（0.5.8/0.5.9 混合，已关）、#22743（0.5.7，已关）、#22721（0.5.6，已合并）。只读巡检；关闭/合并/回复前问 Boss。
+1. **市场 PR**：#23637（0.6.1）OPEN / MERGEABLE、CI pending（已把 fork main 快进到上游 main，分支 HEAD `5b62067` 只改 `data/plugins/feigo313__dsh-leader.yml`，与本地 docs/market-entry.yml 逐字节一致）；#23555（0.6.0）仍 OPEN（未合并，去留由 Boss/市场定）；#22936（0.5.9）已合并；#22916（0.5.8/0.5.9 混合，已关）、#22743（0.5.7，已关）、#22721（0.5.6，已合并）。只读巡检；关闭/合并/回复前问 Boss。
 2. **`degraded` 累计约 1,990**：值得一次性分类（团队退员无法解析 session id、webServer 未就绪、归档失败等），不要当成“插件坏了”。
 3. **0.3.0 适配的未活测面**：客户端 UI 渲染、合同注入后的真实回合、派活门禁端到端。两处软缺口已在 0.5.8/0.5.9 修掉，但“修掉缺口”不等于“全功能验证”。
 4. **本机 override / config 漂移**：见 §6；合同或默认值变更时要同步。
 5. **未跟踪文档处置**：过期交接、0.4.4 基线竞品/产品介绍、分享卡 HTML；决定“刷新提交 / 归档 / 删除”，不要原样提交。
 6. **`compat-check` 的默认根**：`scripts/compat-check.mjs` 默认探 `G:\dsh-harness`，该 checkout 可能不是当前宿主版本；用 `--dsh <path>` 指向真实 DSH 树，或 `DSH_COMPAT_ROOT`。
 7. **npm 上的 DSH 版本线**：`latest/next/alpha` 会变，现场查，不要引用旧快照；0.3.0 正式版发布后要重新核对 breaking feed 与 live smoke。
-8. **0.6.0 发版 todo**：已完成（2026-12-16 三端发版：`054e8f2` 修复 + `b51156e` bump + tag `v0.6.0` + npm latest 0.6.0 + GitHub Release + 市场 PR #23555；发版前完成活宿主冒烟 5/5）。下一次发版起点＝CHANGELOG 新 `Unreleased` 段。
+8. **0.6.0 发版 todo**：已完成（2026-12-16 三端发版：`054e8f2` 修复 + `b51156e` bump + tag `v0.6.0` + npm latest 0.6.0 + GitHub Release + 市场 PR #23555；发版前完成活宿主冒烟 5/5）。
+9. **0.6.1 发版 todo**：已完成（2026-12-16：commit `3ca4680` + annotated tag `v0.6.1` 已推 origin；npm 官方源 latest 0.6.1（`gitHead = 3ca4680`）；GitHub Release v0.6.1 带 `dsh-leader-0.6.1.tgz`；市场 PR #23637 OPEN/MERGEABLE 等合并；测试 427/427；本机宿主实测 Boss 验收通过）。下一次发版起点＝新的 CHANGELOG 段。
 
 ## 8. 验证与纪律
 
-- 提交前：`npm test`（422/422）。兼容回归：`npm run compat-check`（或 `node scripts/compat-check.mjs --dsh <path>`）。
+- 提交前：`npm test`（427/427）。兼容回归：`npm run compat-check`（或 `node scripts/compat-check.mjs --dsh <path>`）。
 - 文档：英文主版本 + 中文对照，同一次提交；改 README 必须同一提交重钉 `package.json.readme`；默认值/门控改动同步 README 双语、`docs/market-entry.yml`、CHANGELOG 双语。
 - 授权：不 push、不打 tag、不 `npm publish`、不提市场 PR，除非 Boss 明确授权；全局 pre-push 钩子会拒绝没有 consent token 的推送。
 - 提交：只 add 自己的文件；禁止 `git add -A`；未跟踪清单见 §6。
-- 对外口径：0.6.0 是“三端已发布（仓库/npm/市场 PR），OFF＝真关，活宿主冒烟 5/5 已过”，仍不是“全功能验证完成”。
+- 对外口径：0.6.1 是“仓库（commit 3ca4680 / tag v0.6.1）、npm 官方源 latest 0.6.1、GitHub Release 已发；市场条目 PR #23637 待市场仓合并（旧 0.6.0 PR #23555 仍 OPEN）；本机宿主实测由 Boss 验收通过；测试 427/427”。市场页描述在 #23637 合并前仍显示 0.6.0。
 
 ## 9. 代码地图（模块级）
 
 - `index.js`：插件入口与运行时装配（配置、协议、三通道、归档、`/leader` 命令、`webServer`、切片登记与 run 台账、团队模式缓存）。
-- `client.js`：Web 客户端半；只挂 `plugins.detail.section` 四张卡 + 输入栏机器人按钮 / 提示。按钮图标两态沿用单机器人头。
+- `client.js`：Web 客户端半；只挂 `plugins.detail.section` 四张卡 + 输入栏星芒按钮 / 全屏过场 / 双触发音 / 团队提示。按钮图标：OFF 单颗灰星、ON 蓝色将星＋两枚副星（内联 SVG 属性）；过场与音效只在服务端确认切换后触发，自包含且无额外设置开关。
 - `lib/`：`audit`、`config`、`effort-catalog`、`http-api`、`idle-notice`、`models-source`、`route`、`runtime-config`、`self-exec`、`self-mode`、`session-state`、`slices`、`team-availability`。
 - `test/`：20+ 个测试文件；纯函数、集成、HTTP、客户端渲染、快照、不变量（含 `no-official-write.test.mjs`）。
 - `scripts/compat-check.mjs`：对 DSH 源树探测所有依赖接口，输出 MISSING/OK。
