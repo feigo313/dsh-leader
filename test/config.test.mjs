@@ -22,6 +22,8 @@ test('默认值与工厂默认完全一致', () => {
     teamArchiveOnRetire: false,
     teamNotice: 'auto',
     showInputToggle: true,
+    starTheme: 'collapse',
+    themeNoticeVersion: '',
     selfMode: 'enforce',
     auditLogMaxMB: 5,
   })
@@ -34,6 +36,16 @@ test('selfMode：默认 enforce，枚举归一，非法回落', () => {
   assert.equal(normalizeConfig({ selfMode: ' SILENT ' }).selfMode, 'silent')
   for (const bad of ['bogus', 1, true, null, {}, []]) {
     assert.equal(normalizeConfig({ selfMode: bad }).selfMode, 'enforce', String(bad))
+  }
+})
+
+test('starTheme：默认 collapse，枚举归一，非法回落', () => {
+  assert.equal(normalizeConfig({}).starTheme, 'collapse')
+  assert.equal(normalizeConfig({ starTheme: 'advent' }).starTheme, 'advent')
+  assert.equal(normalizeConfig({ starTheme: ' OVERCLOCK ' }).starTheme, 'overclock')
+  assert.equal(normalizeConfig({ starTheme: ' KING ' }).starTheme, 'king')
+  for (const bad of ['bogus', 1, true, null, {}, []]) {
+    assert.equal(normalizeConfig({ starTheme: bad }).starTheme, 'collapse', String(bad))
   }
 })
 
@@ -66,6 +78,8 @@ test('合法值原样保留（含小数与 0 边界）', () => {
     teamArchiveOnRetire: true,
     teamNotice: 'auto',
     showInputToggle: true,
+    starTheme: 'collapse',
+    themeNoticeVersion: '',
     selfMode: 'enforce',
     auditLogMaxMB: 0.25,
   })

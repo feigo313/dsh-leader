@@ -4,6 +4,25 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.7.0 - 2026-12-21
+
+### Added
+
+- **Redesigned settings page with a four-theme star picker.** The input-bar star card now carries a theme chooser: Collapse (坍缩), Hacker (黑客), Overclock (超频) and Sovereign (君临). Every theme follows the same rule — a minimal monochrome OFF glyph and a richer coloured ON badge — and ships its own full-screen ON/OFF transition and synthesized trigger sounds. Selecting a theme previews its ON icon and sound and writes only `starTheme`; it never changes the plugin's ON/OFF state.
+- **New fourth theme: Sovereign (君临, internal id `king`).** OFF is a single-colour spade pip with no lettering; ON is a crimson-and-gold King of Spades badge with crown, dark sunglasses, curled moustache, a full white beard covering the mouth and a spade sceptre. Its overlay uses a royal plum-gold stage with a crown-shine sweep, and its sounds are royal brass ON/OFF fanfares.
+- **One-time update notice after each plugin version change.** The first time the input bar loads under a new plugin version, a compact bubble appears above the star announcing the new themes. Its button opens the dsh-leader plugin detail page directly through the host navigation service (`openBundle`) and scrolls the theme picker into view; dismissing or following the notice records the seen version in `themeNoticeVersion`, so it stays hidden until the next version change.
+- **New configuration keys.** `starTheme` now also accepts `king` (alongside `collapse`, `advent` and `overclock`), and `themeNoticeVersion` stores the last seen plugin version. `GET /state` now exposes `pluginVersion`, `themeNoticeVersion`, `starTheme` and `showInputToggle`.
+
+### Changed
+
+- **All four themes received original multi-note Web Audio sound design.** Collapse is now an ethereal cosmic voice (reverse stardust breath, D Lydian choir pads, FM glass-bell arpeggio and a deep gravitational drone); Hacker is cyberpunk (glitch data blips, detuned saw/square D-minor riff, bit stutter and a dark chord; the old ChessAngelAudio engine was removed); Overclock is a bright neon-pulse synth (current riser, eight-note E-major square arpeggio, FM sparkle and an overdrive chord); Sovereign uses warm royal brass.
+- **Collapse ON artwork brightened.** The dark core became a luminous accretion vortex with white-hot plasma, gold radial burst spikes, gold and cyan spiral arms around a compact event horizon. Both the vector overlay and the embedded PNG badge were regenerated.
+- **Hacker badge alignment and naming.** The Hacker ON badge was optically re-centred for the 27px input-bar slot and 78px settings preview; the fourth theme's visible name is Sovereign / 君临 (internal id `king`, saved preferences remain compatible).
+
+### Tests
+
+- `npm test` — **441/441** passing. Theme icons, overlays, sound-graph smoke checks, configuration enums, notice behaviour and plugin-navigation jump are covered.
+
 ## 0.6.2 - 2026-12-16
 
 ### Changed

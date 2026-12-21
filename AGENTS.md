@@ -17,6 +17,10 @@
 - 改 `README.md` / `README.zh.md` 后，必须在**同一提交**内用 node 脚本重写 `package.json` 的 `readme` 字段（JSON 正确转义）；否则 npmjs 页仍是旧文。
 - 默认值或门控行为改动，必须同一提交内同步三处：`README.md` + `README.zh.md`、市场条目 `docs/market-entry.yml`、双语 `CHANGELOG.md` + `CHANGELOG.zh.md`。
 
+## 项目现状
+
+- 接手、发版或改门禁前先读 `.context/CONTEXT.md`：当前版本与三端发布状态、0.5.3–0.5.7 变化、宿主兼容口径、本机运行态与已知遗留。该文件随版本更新，本文件只保留长期规则。
+
 ## 工程纪律
 
 - 仓库 `G:\dsh-leader`；只动本项目文件；`npm test` 必须绿。

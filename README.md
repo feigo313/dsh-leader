@@ -62,9 +62,10 @@ The same `pre-execute` hook watches for the main agent doing implementation work
 
 ## Settings page and HTTP API
 
-The settings surface registers under the host's `plugins.detail.section` only (there is no separate `settings.section` page), titled "Leader Contract / Leader 合同", and holds four cards (subagent guide, input-bar toggle visibility, gate strictness, subagent archive). The surface follows the DSH GUI locale.
+The settings surface registers under the host's `plugins.detail.section` only (there is no separate `settings.section` page), titled "Leader Contract / Leader 合同", and holds four cards (subagent guide, input-bar star with theme picker, gate strictness, subagent archive). The surface follows the DSH GUI locale.
 
 - **Subagent guide card (first card on the plugin detail section).** One read-only card explains that subagent recursion depth, concurrency and allowed models are configured in DSH's official Subagent page, with an **Open plugin page** button: it opens the official Subagent page directly when the host's internal navigation is available, falls back to the Plugins panel otherwise, and hides itself when no navigation service is available. The plugin does not own a concurrency slider, a dispatch gate, or a default-model takeover; it only adds a parallel cost/quota reminder.
+- **Input-bar star card (themes and visibility).** Controls whether the star toggle is rendered and holds the theme picker with four choices: Collapse (坍缩), Hacker (黑客), Overclock (超频) and Sovereign (君临). Each theme pairs a minimal monochrome OFF glyph with a richer coloured ON badge, a full-screen ON/OFF transition and original synthesized trigger sounds (Collapse: ethereal cosmic pads, FM glass bells and a deep gravitational drone; Hacker: cyberpunk glitch blips, a detuned saw/square riff and bit stutter; Overclock: bright neon-pulse square arpeggio and overdrive chord; Sovereign: royal brass fanfare). Selecting a theme previews its ON icon and sound and writes only `starTheme`; ON/OFF still means multi-agent vs lead-agent mode. After each plugin version update, a one-time notice bubble appears above the star; its button opens this dsh-leader detail page directly and scrolls the theme picker into view, and dismissing or following it records the seen version in `themeNoticeVersion`.
 - **Gate strictness card.** One knob controls all four gate keys (`routeGate` / `routeModelCheck` / `selfExecCheck` / `selfExecReadRun`), with loose / standard / strict tiers.
 - **Subagent archive card.** Toggles archive-on-complete and sets the reuse window in minutes.
 
@@ -72,7 +73,7 @@ Host routes, loopback only, method allowlist, request body up to 64 KB, JSON err
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/dsh-leader/api/state` | Effective state and counters: `activeCount`, `effortSource`, `globalOverride` and `auditCounts.auditWriteFailures` |
+| GET | `/dsh-leader/api/state` | Effective state and counters: `activeCount`, `effortSource`, `globalOverride`, `auditCounts.auditWriteFailures`, plus UI state (`showInputToggle`, `starTheme`, `pluginVersion`, `themeNoticeVersion`) |
 | GET | `/dsh-leader/api/models` | Official subagent allow-list (`models`, `source`, `enabled`, `selectionDisabled`, `defaultModel`, `note`, `degraded`). Each model carries `efforts` / `declared` (host-declared reasoning efforts; `[]` + `false` when the host declares none) and `effortSource` tells whether that came from the host (`host-llm`), could not be read (`unavailable`) or was not read yet (`pending`) |
 | PATCH | `/dsh-leader/api/config` | Partial config write; returns `{ok, config, errors}` and allows partial success |
 | DELETE | `/dsh-leader/api/config` | Delete config keys from the runtime layer: body `{"keys":[…]}`. Whitelisted keys only; returns `{ok, config, errors, removed}`. Use this — not `PATCH null` — to return a key to the cordis/default value |
@@ -121,6 +122,8 @@ Either way, `/leader status` in a root session and the "Leader 合同" settings 
 | `archiveOnComplete` | `true` | Archive a finished subagent after the reuse window with `stopActivity:false` (reversible) |
 | `reuseWindowMinutes` | `15` | Only applies when `archiveOnComplete=true` |
 | `showInputToggle` | `true` | Whether the input-bar star toggle is rendered (UI visibility only — it does not enable/disable the plugin). Clicking that button is the main way to turn the session on: it toggles per-session orchestration via `POST /api/session`, and the plugin ships off |
+| `starTheme` | `collapse` | Input-bar star theme: `collapse` (Collapse), `advent` (Hacker), `overclock` (Overclock) or `king` (Sovereign). Appearance, transition and sounds only — never changes ON/OFF semantics. `advent` and `king` are internal ids kept for saved preferences |
+| `themeNoticeVersion` | `''` | Last plugin version whose update notice has been seen. When it differs from the running `pluginVersion`, the update notice is shown once; opening or dismissing it writes the current version |
 | `selfMode` | `enforce` | What an off session does: `silent` (old fully-silent behavior), `advisory` (inject the self-mode line, no gate), `enforce` (inject + call-level deny on dispatch tools) |
 | `teamArchiveOnRetire` | `false` | Archive a retired team member: on 0.3.0 a finished subagent of a team-mode root session (`isEnabled` or the cached `team/mode` event), plus the legacy `agent_teams_remove_member` observer; skips when no id resolves |
 | `teamNotice` | `auto` | `auto` / `off`: a read-only probe of the official team switch. When the host switch is off or unreadable, `auto` appends one reminder line to the contract; `off` never probes or appends. The plugin never writes the official switch |

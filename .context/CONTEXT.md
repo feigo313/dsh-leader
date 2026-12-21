@@ -1,7 +1,8 @@
 # dsh-leader 项目上下文
 
-> 快照：2026-12-16 晚（+08）· `main` @ v0.6.2 发布线（发版提交 `d86cb10`，日志提交随后）· v0.6.2 已全量发布（仓库 / npm / GitHub Release；市场 PR #23694 待合并；旧 #23555/#23637 已关）
-> 来源：CHANGELOG 0.5.3–0.6.2、git/gh/npm 现场查询、宿主 asar 解包核对、npm 宿主依赖树实装、`$DSH_HOME/dsh-leader` 运行态、Boss 2026-12-16 全局规则（Watt Toolkit 网络自愈）。
+> 2026-12-21 本地工作树：设置页与四款主题（坍缩 / 黑客 / 超频 / 君临）已实装，package.json 升至 0.7.0；双语 CHANGELOG、README、docs/market-entry.yml 与 package.json.readme 已同步；尚未 commit / push / tag / publish，待 Boss 明确发版授权。`npm test` 441/441。
+> 快照：2026-12-17 晚（+08）· `main` @ v0.6.2 发布线（发版提交 `d86cb10`，日志提交随后）· v0.6.2 已全量发布（仓库 / npm / GitHub Release；市场 PR #23694 待合并；旧 #23555/#23637 已关）· 本机桌面宿主已升 0.3.0-rc.4，兼容复核 PASS、无需补丁；Boss 定暂不发版，下次发版直接兼容到 rc.5
+> 来源：CHANGELOG 0.5.3–0.6.2、git/gh/npm 现场查询、宿主 asar 解包核对、npm 宿主依赖树实装、`$DSH_HOME/dsh-leader` 运行态、Boss 2026-12-16 全局规则（Watt Toolkit 网络自愈）、2026-12-17 宿主 rc.4 现场复核。
 > 读法：`AGENTS.md` 是操作规则；本文件是接手前的现状与易错点；逐版历史看 `CHANGELOG.md`。不要把本文件当对外文案。
 
 ## 1. 它是什么
@@ -42,11 +43,12 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 - 当前 `engines.dsh`：`>=0.2.2-rc.5 <0.3.0 || >=0.2.3-0 <0.2.4-0 || >=0.3.0-rc.1 <0.4.0`。两个 prerelease 分支是承重的，不要简化回 `<0.3.0`。
 - node-semver 陷阱：`0.2.3-alpha.4 < 0.2.3-alpha-0`，所以下界必须是数字 `>=0.2.3-0`，不能写 `>=0.2.3-alpha-0`。
 - 宿主自 v0.2.1-alpha.3 之后的版本线**先执行 `engines.dsh`**，再退回 peer ranges；范围不符会直接拒绝安装，不是“待验证”。
-- **本机宿主现状（2026-12-16 实测）**：`D:\DeepSeek Harness\resources\app.asar` 的 `dsh/package.json` 与 `dsh/node_modules/@deepseek-ai/dsh/package.json` 仍是 **0.3.0-rc.2**，exe FileVersion＝0.3.0-rc.2；npm `@deepseek-ai/dsh` 的 `latest`/`next` 已是 **0.3.0-rc.3**（2026-12-16）。rc.1 的旧结论只作历史。
+- **本机宿主现状（2026-12-17 22:10 复核）**：`D:\DeepSeek Harness\resources\app.asar` 的 `dsh/package.json`、`@deepseek-ai/dsh/package.json` 与 exe FileVersion 均为 **0.3.0-rc.4**（resources mtime 2026-12-17 20:11）；npm `@deepseek-ai/dsh` 的 `latest = 0.3.0-rc.3`、`next = 0.3.0-rc.4`（rc.4 发布于 2026-12-17 12:17 +08）。桌面更新走 develop feed，实际装的是 rc.4 不是 rc.3。rc.1/rc.2 的旧结论只作历史。
 - 0.3.0 的 breaking feed 只有一条：移除 `@deepseek-ai/dsh-client-ui-rewind`。本插件从未引用它。
 - **静态兼容（2026-12-14）**：从 app.asar 解包出 392 个 `@deepseek-ai/*` 包后跑 `node scripts/compat-check.mjs --dsh <解包根>` → **PASS**，17 个探针全 OK；`subagentModelSelection` 为 modern API 有、legacy `current()` 无。
 - **真实宿主装载**：2026-12-14 rc.1 上 API 前缀已注册（401 来自宿主 web 鉴权）；2026-12-16 rc.2 桌面上 0.6.1 前端实装由 Boss 实测通过（星芒开关、鎏金/月银过场、皇冠/颂钵音、明亮模式主题令牌气泡修正）。
 - **0.6.2 兼容收尾（2026-12-16）**：rc.2 与 rc.3 两棵 npm 依赖树（各 663 包 / 388 个 `@deepseek-ai` 包）`node scripts/compat-check.mjs --dsh <tree>` 均 **PASS：18 OK + 1 NOTE**（`subagentModelSelection` modern 在、legacy 不在）；新增探针＝子代理结算唤醒（`parent.status === 'idle' ? 'queue' : 'steer'`）与 wait_agent 收件箱语义（`agent/inbox/inserted`）。rc.3 包的 upgrade-guide `v0.3.0-rc.2` 段 4 项（Chat 预设工具/工作目录上下文、Computer Use 默认开启、默认提供 computer-use 技能、旧 CUA 构建清理）不触及本插件面。两版 `wait_agent` 仍只看 `nextStep`、结算通知空闲→`queue`＋唤醒/运行中→`steer`，故合同禁止干等。rc.3 未在本机作为活桌面宿主运行，仅静态验证；详细证据见 `docs/COMPAT-0.2.3-ALPHA.md` 的 0.3.0-rc.2 / rc.3 Addendum。
+- **rc.4 现场复核（2026-12-17 晚，结论：无需兼容补丁）**：① 从本机运行中的 `app.asar` 解出 **391 个 `@deepseek-ai/*` 包**（其中 381 个 0.3.0-rc.4）→ `compat-check --dsh <解包根>` **PASS：18 OK + 1 NOTE**；② 现装 npm `@deepseek-ai/dsh@0.3.0-rc.3` 整树（369 个 `@deepseek-ai` 包）同样 **PASS：18 OK + 1 NOTE**；③ rc.3 → rc.4 逐文件哈希对比：客户端面只有 CSS Module 哈希/commit 串变化，`dsh-tools`/`dsh-subagent`/`dsh-session`/`dsh-system-prompt`/`dsh-agent-team`/`dsh-workspace`/`dsh-commands`/`dsh-host-webserver`/`dsh-llm`/`dsh-tool-subagent*` 的 JS 代码完全一致（仅 `package.json` 版本号变）；`dsh-tool-bash` 只有 `description` 改可选与展示层调整（工具名/执行面未动），`upgrade-guide` 文件集与 rc.3 完全相同（仍只到 v0.3.0-rc.2，无 rc.3/rc.4 新指南）；④ 活宿主（rc.4）上插件已装载：当前会话 system prompt 有 `SELF_MODE_LINE` 注入，`GET /dsh-leader/api/state` 返回 401（路由已注册、被宿主 web 鉴权挡住），`audit.jsonl` 无新增 `degraded`，`runs.json` 在 22:22 仍有更新；⑤ `npm test` 428/428。本轮未重做客户端 UI 目检与真实子代理派活。
 - **未活测面**：客户端 UI 实际渲染、合同注入后的真实回合、派活门禁拦截。对外只能说“装载、静态兼容、测试已验证”，不要说“0.3.0 全功能验证完成”。
 - `connection.requestRejection` 在 0.2.2-rc.5 / 0.2.3-alpha.4 上不存在（0.2.2-rc.2 起移除）；0.3.0-rc.1 未单独核实。插件对缺失服务 fail-open，不要把它当成当前宿主必然生效的额外防线。
 
@@ -72,7 +74,7 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 ## 6. 本机运行态与已知漂移
 
-- 桌面 profile `~/.dsh/profiles/desktop/package.json`：`dsh-leader = link:G:/dsh-leader`，`dsh.profile.bundles` 含 `dsh-leader`。宿主 asar 实为 0.3.0-rc.2（2026-12-16 复核；npm 已发 0.3.0-rc.3 但本机未装/未运行）。2026-12-16 已在本机宿主实装 0.6.1，Boss 验收通过（实机测过按钮、鎏金/月银过场、皇冠/颂钵音效、团队气泡及明亮模式令牌修正）；0.6.2 的合同变更已热同步到 override（下一轮生效）。
+- 桌面 profile `~/.dsh/profiles/desktop/package.json`：`dsh-leader = link:G:/dsh-leader`，`dsh.profile.bundles` 含 `dsh-leader`。宿主 asar/exe 实为 0.3.0-rc.4（2026-12-17 20:11 更新、22:10 复核；npm latest 仍是 rc.3，desktop 走 develop feed 已到 rc.4）。2026-12-16 已在本机宿主实装 0.6.1，Boss 验收通过（实机测过按钮、鎏金/月银过场、皇冠/颂钵音效、团队气泡及明亮模式令牌修正）；0.6.2 的合同变更已热同步到 override（下一轮生效）。2026-12-17 在 rc.4 上复核 0.6.2 装载与注入正常，无需补丁。
 - 0.6.1 交互预览稿 `docs/overlay-burst-preview.html`、`docs/icon-concepts-preview.html` 等为设计留档（未跟踪），不在 npm 包与发布提交内。
 - `$DSH_HOME/dsh-leader/protocol.md`：**2026-12-16 17:53 已同步为 0.6.2 新版英文合同 + 用户追加的 4b Waves and per-wave acceptance 段（11,122 B）**；旧版备份在 `protocol.md.bak-pre-0.6.2-20261216`。override 压过包内 `protocol.default.md`，**每次改包内合同后必须手工同步 override**，否则实际生效的是旧文本；热读（下一轮生效）。
 - `$DSH_HOME/dsh-leader/config.json`：仍有已退役键 `parallelFirst` / `concurrencyLimit` / `dispatchModel` / `dispatchEffort`。`normalizeConfig` 保留未知键、不报错；这些不是运行时 truth。
@@ -99,6 +101,7 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 9. **0.6.1 发版 todo**：已完成（2026-12-16：commit `3ca4680` + annotated tag `v0.6.1` 已推 origin；npm 官方源 latest 0.6.1（`gitHead = 3ca4680`）；GitHub Release v0.6.1 带 `dsh-leader-0.6.1.tgz`；市场 PR #23637 OPEN/MERGEABLE 等合并；测试 427/427；本机宿主实测 Boss 验收通过）。下一次发版起点＝新的 CHANGELOG 段。
 10. **0.6.2 发版 todo**：已完成（2026-12-16 晚全量发布：commit `d86cb10` + annotated tag `v0.6.2`（git 直连 TLS 抖动，远端 tag 经 gh API 创建，tag 对象 `e10cd19`）；npm 官方源 latest 0.6.2（`gitHead = d86cb10`，tarball 200 已核）；GitHub Release v0.6.2 带 `dsh-leader-0.6.2.tgz`；市场 PR #23694 已提（旧 #23555/#23637 已 CLOSED）；测试 428/428；rc.2 & rc.3 静态 compat-check PASS；本机 override 已同步）。dsh-harness 旧 checkout 不需动；宿主 `wait_agent` 对 `nextTurn` 的盲区可另行提 DSH 上游 issue（未提）。
 11. **市场 PR**：只保留最新的 #23694（0.6.2）OPEN / MERGEABLE（CI pending，条目分支文件=docs/market-entry.yml）；#23555（0.6.0）与 #23637（0.6.1）均已 CLOSED。只读巡检；关闭/合并/回复前问 Boss。
+12. **宿主兼容决策（2026-12-17，Boss 定）**：rc.4 复核无破坏性兼容问题，**暂不发 patch / 不发版**；等下次遇到问题或升级时一起发，**下次发版直接兼容到宿主 0.3.0-rc.5**。发版前先按 rc.5 现场核对实际版本与 compat-check。
 
 ## 8. 验证与纪律
 

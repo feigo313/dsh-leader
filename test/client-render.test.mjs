@@ -398,7 +398,7 @@ const DETAIL_PROPS = { subject: { kind: "item", id: "dsh-leader" } }
 /* One mount + one server per test. render() re-renders with the same props. */
 async function mount(t, options = {}) {
   const server = serveApi(t, options)
-  const client = setupClient(t, { locale: options.locale, pluginNavigation: options.pluginNavigation, navigation: options.navigation })
+  const client = setupClient(t, { locale: options.locale, pluginNavigation: options.pluginNavigation, navigation: options.navigation, windowExtra: options.windowExtra })
   const render = () => client.runtime.render(client.slots["plugins.detail.section"], DETAIL_PROPS)
   const tree = await render()
   return { server, runtime: client.runtime, slots: client.slots, metas: client.metas, injected: client.injected, tree, render }
@@ -785,12 +785,13 @@ test("卡4：显示输入栏开关默认开，关闭只写 showInputToggle 一�
   const mounted = await mount(t)
   let tree = await mounted.render()
   const card = cardOf(tree, "ui")
-  assert.match(textOf(card), /Only controls whether the star toggle in the input bar is shown/)
-  assert.match(textOf(card), /clicking that button still toggles the plugin/)
+  assert.match(textOf(card), /Only controls whether the star in the input bar is shown/)
+  assert.match(textOf(card), /clicking the star still toggles the plugin/)
   assert.equal(uiSwitchOf(card).props.checked, true)
   assert.equal(findAll(titleRowOf(card, "ui"), (node) => node.props && node.props["data-dsh-leader-ui"] === "switch").length, 1, "ui switch sits in the title row")
   assert.equal(attrCount(card, "data-dsh-leader-row", "ui"), 0, "no separate control row in the body")
-  assert.equal(attrCount(card, "data-dsh-leader-rule", "ui"), 0, "no decorative divider under the ui switch")
+  assert.equal(attrCount(card, "data-dsh-leader-rule", "ui"), 1, "divider separates the header from the theme region")
+  assert.equal(findAll(card, (node) => node.props && node.props["data-dsh-leader-theme-card"]).length, 4, "four theme cards")
   assert.equal(statusTagOf(card), undefined, "no decorative tag bar after the switch")
 
   mounted.server.enqueueConfig({ ok: true, config: { showInputToggle: false }, errors: [] })
@@ -840,7 +841,8 @@ test("样式：注入一份 scoped sheet，只用 [data-dsh-leader-settings]，�
   assert.match(style.textContent, /:hover/)
   assert.match(style.textContent, /:focus-visible/)
   assert.match(style.textContent, /\[data-dsh-leader-archive="switch"\]:focus-within \[data-dsh-leader-switch-track="track"\] \{ outline: 2px solid var\(--dsw-focus-ring-color, var\(--dsw-alias-state-business-primary\)\); outline-offset: 2px; \}/, "switch focus uses the host focus-ring token")
-  assert.doesNotMatch(style.textContent, /@media/, "dead status-grid breakpoints are gone")
+  assert.match(style.textContent, /@container \(max-width: 620px\)/, "theme grid collapses by container width")
+  assert.match(style.textContent, /@media \(prefers-reduced-motion: reduce\)/, "reduced-motion disables icon transitions")
   assert.doesNotMatch(style.textContent, /:root/)
 })
 
@@ -867,10 +869,15 @@ test("中文 locale：引导卡、门禁、归档、输入栏显示卡全部中�
   assert.match(textOf(archive), /子代理归档/)
   assert.match(textOf(oneAttr(archive, "data-dsh-leader-archive-desc", "desc")), /保留 15 分钟/)
   assert.equal(tagTextOf(archive), "开")
-  assert.match(textOf(ui), /输入栏开关显示/)
-  assert.match(textOf(oneAttr(ui, "data-dsh-leader-ui", "desc")), /只控制输入栏星芒按钮是否显示，不影响插件启停/)
+  assert.match(textOf(ui), /输入栏星标/)
+  assert.match(textOf(oneAttr(ui, "data-dsh-leader-ui", "desc")), /只控制输入栏星标显不显示，不影响插件启停/)
+  assert.match(textOf(ui), /坍缩/)
+  assert.match(textOf(ui), /黑客/)
+  assert.doesNotMatch(textOf(ui), /圣临|Advent/)
+  assert.match(textOf(ui), /超频/)
+  assert.match(textOf(ui), /使用中/)
   assert.equal(uiSwitchOf(ui).props.checked, true)
-  assert.doesNotMatch(textOf(tree), /Subagent Settings|Governance Strength|Gate Strictness|Subagent Archive|Input-bar Toggle Visibility/)
+  assert.doesNotMatch(textOf(tree), /Subagent Settings|Governance Strength|Gate Strictness|Subagent Archive|Input-bar Toggle Visibility|Input-bar Star/)
 })
 
 test("状态卡信息区已整块移除，门禁强度卡仍展示四键映射", async (t) => {
@@ -930,16 +937,34 @@ test("归档开关：尺寸/配色对齐 DSH 原生 Switch，开态靠旋钮位�
 })
 /* —— 输入栏一键启停（conversation.input.left） —— */
 
+function windowEvents() {
+  const listeners = new Map()
+  return {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set())
+      listeners.get(type).add(fn)
+    },
+    removeEventListener(type, fn) {
+      if (listeners.has(type)) listeners.get(type).delete(fn)
+    },
+    dispatchEvent(event) {
+      for (const fn of listeners.get(event.type) || []) fn(event)
+      return true
+    },
+    count(type) { return listeners.has(type) ? listeners.get(type).size : 0 },
+  }
+}
+
 async function mountInput(t, options = {}) {
   const server = serveApi(t, options)
-  const client = setupClient(t, { locale: options.locale, agentTeams: options.agentTeams, windowExtra: options.windowExtra })
+  const client = setupClient(t, { locale: options.locale, agentTeams: options.agentTeams, windowExtra: options.windowExtra, pluginNavigation: options.pluginNavigation, navigation: options.navigation })
   const props = "sessionId" in options ? { sessionId: options.sessionId } : {}
   const render = (override) => client.runtime.render(client.slots["conversation.input.left"], override || props)
   return { server, client, render, tree: await render() }
 }
 const toggleOf = (tree) => oneAttr(tree, "data-dsh-leader-input", "orchestration")
 
-test("输入栏开关：注册在 conversation.input.left，id/order 正确且带星芒图标", async (t) => {
+test("输入栏开关：注册在 conversation.input.left，id/order 正确且带星标图标", async (t) => {
   const mounted = await mountInput(t, { sessionId: "s-1", session: { enabled: false, overridden: false } })
   assert.ok(mounted.client.slots["conversation.input.left"], "composer slot is registered")
   assert.equal(mounted.client.metas["conversation.input.left"].id, "dsh-leader-toggle")
@@ -947,42 +972,51 @@ test("输入栏开关：注册在 conversation.input.left，id/order 正确且�
   assert.equal(mounted.client.metas["plugins.detail.section"].id, "dsh-leader", "detail page registration untouched")
   const button = toggleOf(mounted.tree)
   assert.equal(button.type, "button")
-  assert.equal(findAll(button, (node) => node.type === "svg").length, 1, "one inline star icon")
+  assert.match(button.props.className, /dsl-star-btn/, "theme-styled star button")
+  assert.equal(button.props["data-dsh-leader-theme"], "collapse", "default theme is collapse")
+  const icon = oneAttr(button, "data-dsh-leader-toggle-icon", "collapse")
+  assert.equal(icon.type, "span")
+  assert.match(icon.props.dangerouslySetInnerHTML.__html, /dsl-ico-off"><svg class="dsl-svg" viewBox="0 0 24 24"/, "OFF renders only the single-colour star glyph")
+  assert.doesNotMatch(icon.props.dangerouslySetInnerHTML.__html, /dsl-ico-on|dsl-on-img|data:image|mask-image|url\(#|nova-btn-clip/, "no ON artwork is mounted while the button is OFF")
   assert.equal(button.props["aria-pressed"], "false")
 })
 
-test("输入栏开关：开态淡蓝圆角底无边框线，关态纯灰图标无背景", async (t) => {
+test("输入栏开关：三套主题按钮由 data 属性驱动，OFF 渲染单色线稿、ON 渲染彩色徽章，状态不同图标必然不同", async (t) => {
   const mounted = await mountInput(t, { sessionId: "s-on", session: { enabled: true, overridden: true } })
   const onButton = toggleOf(mounted.tree)
   mounted.server.enqueueSession({ enabled: false, overridden: false })
   const offButton = toggleOf(await mounted.render({ sessionId: "s-off" }))
   assert.equal(onButton.props["data-dsh-leader-toggle-state"], "on")
   assert.equal(offButton.props["data-dsh-leader-toggle-state"], "off")
-  assert.equal(onButton.props.style.color, "#2F62F0", "on icon uses the theme accent")
-  assert.equal(offButton.props.style.color, "var(--dsw-alias-label-tertiary, rgba(127,127,127,0.8))", "off icon is grey")
-  assert.equal(onButton.props.style.border, "none", "no border line on the on state")
-  assert.equal(onButton.props.style.background, "var(--dsw-alias-bg-accent-subtle, rgba(47,98,240,0.12))", "on state uses a subtle theme-blue wash")
-  assert.equal(onButton.props.style.borderRadius, 7, "the wash is rounded")
-  assert.equal(offButton.props.style.border, "none", "no border on the off state")
-  assert.equal(offButton.props.style.background, "none", "off state stays a bare grey icon")
-  assert.notEqual(onButton.props.style.background, offButton.props.style.background)
-  const onIcon = oneAttr(onButton, "data-dsh-leader-toggle-icon", "stars")
-  const offIcon = oneAttr(offButton, "data-dsh-leader-toggle-icon", "stars")
-  assert.equal(onIcon.type, "svg")
-  assert.equal(offIcon.type, "svg")
-  assert.equal(onIcon.props.viewBox, "0 0 24 24")
-  const pathsOn = findAll(onIcon, (node) => node.type === "path")
-  const pathsOff = findAll(offIcon, (node) => node.type === "path")
-  assert.equal(pathsOn.length, 3, "one main star plus two wing stars")
-  assert.equal(pathsOff.length, 3)
-  assert.ok(pathsOn.every((p) => p.props.fill === "currentColor" && p.props.opacity === 1), "inline fill fallbacks travel with the icon")
-  assert.equal(findAll(onIcon, (n) => n.type === "g" && n.props.style && n.props.style.opacity === 1).length, 2, "both wing groups are visible when on")
-  assert.equal(findAll(offIcon, (n) => n.type === "g" && n.props.style && n.props.style.opacity === 0).length, 2, "both wing groups are hidden when off")
-  assert.equal(findAll(onIcon, (n) => n.type === "g" && n.props.style && String(n.props.style.transform || "").includes("translateY(-3.4px) scale(.66)")).length, 1, "main star shrinks into the commander star when on")
-  assert.equal(findAll(offIcon, (n) => n.type === "g" && n.props.style && n.props.style.transform === "none").length, 1, "off keeps one full-size star")
-  for (const value of Object.values(onButton.props.style)) {
-    assert.doesNotMatch(String(value), /success|2EA043|46,160,67|green/i, "on state never uses green")
-  }
+  assert.match(onButton.props.className, /dsl-star-btn is-on/)
+  assert.equal(offButton.props.className, "dsl-star-btn")
+  assert.equal(onButton.props.style, undefined, "button visuals now live in the scoped theme stylesheet")
+  assert.equal(offButton.props.style, undefined)
+  assert.equal(onButton.props["data-dsh-leader-theme"], "collapse")
+  assert.equal(offButton.props["data-dsh-leader-theme"], "collapse")
+  const onIcon = oneAttr(onButton, "data-dsh-leader-toggle-icon", "collapse")
+  const offIcon = oneAttr(offButton, "data-dsh-leader-toggle-icon", "collapse")
+  assert.equal(onIcon.type, "span")
+  assert.equal(offIcon.type, "span")
+  assert.match(onIcon.props.dangerouslySetInnerHTML.__html, /^<span class="dsl-ico-layer dsl-ico-on"><img class="dsl-on-img" alt="" draggable="false" src="data:image\/png;base64,/, "ON renders the coloured badge image")
+  assert.match(offIcon.props.dangerouslySetInnerHTML.__html, /^<span class="dsl-ico-layer dsl-ico-off"><svg class="dsl-svg" viewBox="0 0 24 24"/, "OFF renders the single-colour glyph")
+  assert.notEqual(onIcon.props.dangerouslySetInnerHTML.__html, offIcon.props.dangerouslySetInnerHTML.__html, "ON and OFF markup differ so the icon always changes with state")
+  const css = mounted.client.injected[0].textContent
+  assert.match(css, /\.dsl-star-btn \{ position: relative; width: 36px; height: 36px; border-radius: 9px;/, "36×36 rounded button base shared by all themes")
+  assert.match(css, /\.dsl-star-btn\.is-on,\n\.dsl-star-btn\.is-on:hover \{ color: #F1F5F9; background: var\(--dsw-alias-bg-accent-subtle, rgba\(47,98,240,\.12\)\); box-shadow: none; \}/, "all three themes share the previous translucent blue frame when ON")
+  assert.match(css, /\.dsl-star-btn\.is-on \.dsl-ico-on \{ opacity: 1; transform: none; \}/, "the ON layer rule stays available for the shared button styling")
+  assert.match(css, /\.dsl-mono-mask \{ display: block; background-color: currentColor;/, "mask layers paint only in the neutral ink colour")
+  assert.match(css, /\.dsl-star-btn\.is-on,\n\.dsl-star-btn\.is-on:hover \{ color: #F1F5F9;/, "ON glyph uses neutral light ink on a dark host")
+  assert.match(css, /\.dsl-star-btn\.is-on\[data-dsh-leader-host-tone="light"\],\n\.dsl-star-btn\.is-on\[data-dsh-leader-host-tone="light"\]:hover \{ color: #1F2937; \}/, "ON glyph uses neutral dark ink on a light host")
+  assert.doesNotMatch(css, /dsl-star-hole|dsl-star-ring|nova-btn/, "the temporary redesign glyphs are gone; original artwork stays")
+  assert.match(css, /\.dsl-theme-card\.is-selected \.dsl-preview-box,\n\[data-dsh-leader-settings\] \.dsl-theme-card\.is-selected:hover \.dsl-preview-box \{ background: var\(--dsw-alias-bg-accent-subtle, rgba\(47,98,240,\.12\)\); box-shadow: none; \}/, "the selected big preview box also uses the previous translucent blue")
+  assert.match(css, /\.dsl-preview-box \{ width: 92px; height: 92px; border-radius: 20px;/, "theme choices are big buttons with a large icon slot")
+  assert.doesNotMatch(css, /#19345b|#fff6e4|rgba\(231,183,104,\.10\)/, "per-theme coloured ON frames are gone")
+  assert.match(css, /\.dsl-star-btn \.dsl-on-img \{ width: 26px; height: 26px; display: block; object-fit: contain;/, "coloured ON emblems fit the 36px input-bar button")
+  assert.match(css, /\.dsl-preview-box \.dsl-card-on-img \{ width: 74px; height: 74px; object-fit: contain; \}/, "settings ON preview shows the large coloured theme emblem")
+  assert.doesNotMatch(css, /dsl-prompt-svg|dsl-hackmask-svg \{ width:/, "keyboard prompt and monochrome ON-mask preview rules are gone")
+  assert.doesNotMatch(css, /dsl-sigil-on|dsl-angel-on|#ffecbe|#f0c982|c48a45|asc-backplate/i, "no archangel/Advent disc or backplate rules remain")
+  assert.doesNotMatch(css, /:root/, "no global theme variables are modified")
 })
 
 test("输入栏开关：点击 POST /session 并即时切换状态", async (t) => {
@@ -1033,15 +1067,22 @@ test("输入栏开关：showInputToggle=true 时照常渲染，点击仍走 POST
   assert.equal(toggleOf(tree).props.title, "Multi-agent mode: on · click to turn off")
 })
 
-test("输入栏开关：星芒图标 18×18，viewBox 为 0 0 24 24", async (t) => {
-  const mounted = await mountInput(t, { sessionId: "s-icon", session: { enabled: true, overridden: false } })
+test("输入栏开关：默认坍缩 OFF 为 24px 同源矢量、ON 为彩色徽章，按钮 36×36", async (t) => {
+  const mounted = await mountInput(t, { sessionId: "s-icon", session: { enabled: false, overridden: false } })
   const button = toggleOf(mounted.tree)
-  const icon = oneAttr(button, "data-dsh-leader-toggle-icon", "stars")
-  assert.ok(icon.props.width >= 18, "icon width >= 18")
-  assert.ok(icon.props.height >= 18, "icon height >= 18")
-  assert.equal(icon.props.viewBox, "0 0 24 24")
-  assert.equal(button.props.style.width, 28, "button grew to fit the icon")
-  assert.equal(button.props.style.height, 28)
+  const icon = oneAttr(button, "data-dsh-leader-toggle-icon", "collapse")
+  const html = icon.props.dangerouslySetInnerHTML.__html
+  assert.match(html, /^<span class="dsl-ico-layer dsl-ico-off"><svg class="dsl-svg" viewBox="0 0 24 24"/)
+  assert.doesNotMatch(html, /dsl-ico-on|dsl-on-img/, "OFF state mounts only the monochrome glyph")
+  mounted.server.enqueueSession({ enabled: true, overridden: true })
+  const onTree = await mounted.render({ sessionId: "s-icon-on" })
+  const onHtml = oneAttr(toggleOf(onTree), "data-dsh-leader-toggle-icon", "collapse").props.dangerouslySetInnerHTML.__html
+  assert.match(onHtml, /^<span class="dsl-ico-layer dsl-ico-on"><img class="dsl-on-img"[^>]*src="data:image\/png;base64,/, "ON state renders the coloured supernova artwork image")
+  assert.doesNotMatch(onHtml, /dsl-ico-off/, "the monochrome OFF glyph is not mounted while ON")
+  const css = mounted.client.injected[0].textContent
+  assert.match(css, /\.dsl-star-btn \{ position: relative; width: 36px; height: 36px;/, "input-bar button is 36×36")
+  assert.match(css, /\.dsl-star-btn \.dsl-icon \{ width: 24px; height: 24px;/, "icon slot is 24×24")
+  assert.match(css, /\.dsl-star-btn \.dsl-svg \{ width: 24px; height: 24px; display: block; overflow: visible; \}/)
 })
 
 test("输入栏开关：中文 hover 提示随开关切换", async (t) => {
@@ -1213,18 +1254,429 @@ test("输入栏开关：ON→OFF 时不弹提示", async (t) => {
   assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "off")
 })
 
+/* —— 输入栏星标主题：设置页三选一、实机换皮、主题过场与音效（2026-12-20） —— */
+
+test("主题设置卡：默认坍缩，四张同组单选；点选只写 starTheme 并即时广播", async (t) => {
+  const events = windowEvents()
+  const mounted = await mount(t, { windowExtra: events })
+  const themeCardOf = (tree, id) => oneAttr(tree, "data-dsh-leader-theme-card", id)
+  let ui = cardOf(mounted.tree, "ui")
+  assert.equal(findAll(ui, (node) => node.props && node.props.role === "radiogroup").length, 1, "one theme radio group")
+  assert.match(textOf(ui), /Collapse/)
+  assert.match(textOf(ui), /Hacker/)
+  assert.doesNotMatch(textOf(ui), /Advent|圣临/)
+  assert.match(textOf(ui), /Overclock/)
+  assert.doesNotMatch(textOf(ui), /牌王|Card King/)
+  assert.match(textOf(ui), /Sovereign/)
+  let cards = ["collapse", "advent", "overclock", "king"].map((id) => themeCardOf(mounted.tree, id))
+  assert.deepEqual(cards.map((card) => radioOf(card).props.checked), [true, false, false, false], "default is Collapse")
+  assert.deepEqual(cards.map((card) => radioOf(card).props.name), ["dsh-leader-star-theme", "dsh-leader-star-theme", "dsh-leader-star-theme", "dsh-leader-star-theme"])
+  assert.equal(radioOf(cards[0]).props["aria-label"], "Collapse — In use")
+  assert.equal(radioOf(cards[1]).props["aria-label"], "Hacker")
+  assert.equal(attrCount(ui, "data-dsh-leader-theme-badge", "collapse"), 1)
+  assert.equal(attrCount(ui, "data-dsh-leader-theme-badge", "advent"), 0)
+  const previewsOf = (sourceTree, id) => findAll(themeCardOf(sourceTree, id), (node) => node.props && node.props["data-dsh-leader-theme-preview"])
+  const previewHtmlOf = (sourceTree, id) => previewsOf(sourceTree, id)[0].props.dangerouslySetInnerHTML.__html
+  // Each button shows exactly one state at a time: selected = ON preview, unselected = OFF.
+  assert.equal(previewsOf(mounted.tree, "collapse").length, 1)
+  assert.equal(previewsOf(mounted.tree, "collapse")[0].props["data-preview-state"], "on")
+  assert.match(previewsOf(mounted.tree, "collapse")[0].props.className, /dsl-preview-box is-on/)
+  assert.match(previewHtmlOf(mounted.tree, "collapse"), /^<img class="dsl-card-on-img"[^>]*src="data:image\/png;base64,/, "selected Collapse previews its coloured ON emblem")
+  assert.doesNotMatch(previewHtmlOf(mounted.tree, "collapse"), /<svg/, "the OFF star is not shown next to the ON icon")
+  assert.equal(previewsOf(mounted.tree, "advent").length, 1)
+  assert.equal(previewsOf(mounted.tree, "advent")[0].props["data-preview-state"], "off")
+  assert.match(previewHtmlOf(mounted.tree, "advent"), /^<svg class="dsl-card-svg dsl-hackglyph" viewBox="0 0 24 24" fill="none"[\s\S]*fill="currentColor" fill-rule="evenodd" d="M12 1\.7[\s\S]*class="ghost-pupils"[\s\S]*<circle cx="11\.55" cy="11\.15" r="1\.35"\/>/, "unselected Hacker shows only its minimal single-colour ghost glyph with cut-out eyes and currentColor pupils")
+  assert.doesNotMatch(previewHtmlOf(mounted.tree, "advent"), /dsl-card-on-img/, "the coloured ON emblem is not shown at the same time")
+  assert.doesNotMatch(previewHtmlOf(mounted.tree, "advent"), /dsl-hackmask-svg|dsl-prompt-svg|linearGradient|data:image|dsl-shield|shield/i, "the ghost OFF glyph is pure single-colour vector: no gradients, raster art, keyboard prompt or shield")
+  assert.equal(previewsOf(mounted.tree, "overclock")[0].props["data-preview-state"], "off")
+  assert.match(previewHtmlOf(mounted.tree, "overclock"), /dslBotMask|dsl-card-svg/, "unselected Overclock shows only its OFF blob")
+  assert.doesNotMatch(previewHtmlOf(mounted.tree, "overclock"), /dsl-card-mask/)
+  assert.equal(previewsOf(mounted.tree, "king").length, 1)
+  assert.equal(previewsOf(mounted.tree, "king")[0].props["data-preview-state"], "off")
+  assert.match(previewHtmlOf(mounted.tree, "king"), /^<svg class="dsl-card-svg dsl-kingglyph" viewBox="0 0 24 24" fill="none"[\s\S]*<path fill="currentColor" d="M12 3\.1[\s\S]*\/><\/svg>$/, "unselected Spade King shows only its minimal monochrome spade pip")
+  assert.doesNotMatch(previewHtmlOf(mounted.tree, "king"), /<text|stroke="currentColor"|king-ace|letter/i, "the OFF spade carries no A letter or corner index")
+  assert.doesNotMatch(previewHtmlOf(mounted.tree, "king"), /dsl-card-on-img|linearGradient|data:image/, "the coloured King badge is not shown next to the OFF glyph")
+  const heard = []
+  events.addEventListener("dsh-leader-star-theme", (event) => heard.push(event.detail.theme))
+
+  mounted.server.enqueueConfig({ ok: true, config: { starTheme: "advent" }, errors: [] })
+  await radioOf(cards[1]).props.onChange()
+  await flush()
+  let tree = await mounted.render()
+  const calls = mounted.server.configCalls()
+  assert.equal(calls.length, 1)
+  assert.deepEqual(JSON.parse(calls[0].init.body), { starTheme: "advent" }, "theme save writes starTheme only")
+  assert.equal(mounted.server.postSessionCalls().length, 0, "choosing a theme never writes /session")
+  assert.deepEqual(heard, ["advent", "advent"], "optimistic broadcast, then reconciled broadcast from the saved config")
+  assert.deepEqual(["collapse", "advent", "overclock", "king"].map((id) => radioOf(themeCardOf(tree, id)).props.checked), [false, true, false, false])
+  assert.equal(attrCount(tree, "data-dsh-leader-theme-badge", "advent"), 1)
+  assert.equal(attrCount(tree, "data-dsh-leader-theme-badge", "collapse"), 0)
+  // After clicking Hacker, that button becomes the ON preview; the other two fall back to OFF only.
+  assert.equal(previewsOf(tree, "advent")[0].props["data-preview-state"], "on")
+  assert.match(previewsOf(tree, "advent")[0].props.className, /dsl-preview-box is-on/)
+  assert.match(previewHtmlOf(tree, "advent"), /^<img class="dsl-card-on-img"[^>]*src="data:image\/png;base64,/, "clicking Hacker previews the coloured hooded-hacker emblem in the blue frame")
+  assert.doesNotMatch(previewHtmlOf(tree, "advent"), /dsl-hackglyph|dsl-hackmask-svg|dsl-prompt-svg/, "its OFF minimal glyph is not mounted while the ON state is previewed")
+  assert.equal(previewsOf(tree, "collapse")[0].props["data-preview-state"], "off")
+  assert.match(previewHtmlOf(tree, "collapse"), /^<svg/, "Collapse returns to its OFF star once unselected")
+  assert.doesNotMatch(previewHtmlOf(tree, "collapse"), /dsl-card-mask/)
+  assert.equal(previewsOf(tree, "overclock")[0].props["data-preview-state"], "off")
+  assert.doesNotMatch(previewHtmlOf(tree, "overclock"), /dsl-card-mask/)
+  assert.equal(previewsOf(tree, "king")[0].props["data-preview-state"], "off")
+  assert.match(previewHtmlOf(tree, "king"), /dsl-kingglyph/)
+
+  mounted.server.enqueueConfig(new Error("nope"))
+  await radioOf(themeCardOf(tree, "overclock")).props.onChange()
+  await flush()
+  tree = await mounted.render()
+  assert.equal(radioOf(themeCardOf(tree, "advent")).props.checked, true, "failed save rolls back to the previous theme")
+  assert.deepEqual(heard.slice(-2), ["overclock", "advent"], "rollback broadcasts the restored theme")
+  assert.equal(oneAttr(tree, "data-dsh-leader-save-error", "ui").props.role, "alert")
+  assert.equal(mounted.server.postSessionCalls().length, 0)
+})
+
+test("主题设置卡：点击预览开启图标时播放该主题的 ON 音效，一次点击只响一次", async (t) => {
+  const fake = makeFakeAudio()
+  const mounted = await mount(t, { windowExtra: { AudioContext: fake.FakeAudioContext } })
+  const card = oneAttr(mounted.tree, "data-dsh-leader-theme-card", "overclock")
+  const radio = radioOf(card)
+  assert.equal(typeof radio.props.onClick, "function", "theme radio has a click handler for the preview sound")
+  const before = fake.stats.oscillators
+  radio.props.onClick()
+  const afterClick = fake.stats.oscillators
+  assert.ok(afterClick > before, "mouse click starts the Overclock ON voice immediately")
+  mounted.server.enqueueConfig({ ok: true, config: { starTheme: "overclock" }, errors: [] })
+  await radio.props.onChange()
+  await flush()
+  assert.equal(fake.stats.oscillators, afterClick, "the change event paired with that same click does not start a second voice")
+  let tree = await mounted.render()
+  assert.equal(oneAttr(tree, "data-dsh-leader-theme-preview", "overclock").props["data-preview-state"], "on", "clicked theme now previews its ON state")
+  const callsBefore = mounted.server.configCalls().length
+  const radioAgain = radioOf(oneAttr(tree, "data-dsh-leader-theme-card", "overclock"))
+  const beforeAgain = fake.stats.oscillators
+  radioAgain.props.onClick()
+  assert.ok(fake.stats.oscillators > beforeAgain, "clicking the already selected theme replays its preview sound")
+  assert.equal(mounted.server.configCalls().length, callsBefore, "replaying the sound never writes config again")
+})
+
+test("输入栏星标：/state.starTheme 决定实机主题，四套主题使用各自的图标与过场", async (t) => {
+  for (const spec of [
+    { theme: "advent", off: /^<span class="dsl-ico-layer dsl-ico-off"><svg class="dsl-svg dsl-hackglyph"/, on: /^<span class="dsl-ico-layer dsl-ico-on"><img class="dsl-on-img"[^>]*src="data:image\/png;base64,/, overlay: /class="dlb-svg"[\s\S]*class="dlb-main"[\s\S]*id="dlb-hood"/ },
+    { theme: "overclock", off: /^<span class="dsl-ico-layer dsl-ico-off"><svg class="dsl-svg"/, on: /^<span class="dsl-ico-layer dsl-ico-on"><img class="dsl-on-img"[^>]*src="data:image\/png;base64,/, overlay: /dlb-strikes/ },
+    { theme: "king", off: /^<span class="dsl-ico-layer dsl-ico-off"><svg class="dsl-svg dsl-kingglyph" viewBox="0 0 24 24" fill="none"/, on: /^<span class="dsl-ico-layer dsl-ico-on"><img class="dsl-on-img"[^>]*src="data:image\/png;base64,/, overlay: /class="dlb-svg"[\s\S]*class="dlb-main"[\s\S]*id="dlb-medal"[\s\S]*id="dlb-ruby"/ },
+  ]) {
+    const fake = makeFakeAudio()
+    const mounted = await mountInput(t, {
+      sessionId: "s-theme-" + spec.theme,
+      state: Object.assign({}, STATE, { starTheme: spec.theme }),
+      session: { enabled: false, overridden: false },
+      sessionPost: { ok: true, sessionId: "s-theme-" + spec.theme, enabled: true, overridden: true, teamMode: true },
+      windowExtra: { AudioContext: fake.FakeAudioContext },
+    })
+    const button = toggleOf(mounted.tree)
+    assert.equal(button.props["data-dsh-leader-theme"], spec.theme)
+    const icon = oneAttr(button, "data-dsh-leader-toggle-icon", spec.theme)
+    const html = icon.props.dangerouslySetInnerHTML.__html
+    assert.match(html, spec.off, spec.theme + " OFF artwork is present in the button")
+    assert.doesNotMatch(html, /dsl-on-img|<img/, spec.theme + " ON artwork is not mounted while the button is OFF")
+    if (spec.theme === "advent") {
+      assert.match(html, /dsl-hackglyph" viewBox="0 0 24 24" fill="none"[\s\S]*fill="currentColor" fill-rule="evenodd" d="M12 1\.7[\s\S]*class="ghost-pupils"[\s\S]*<circle cx="11\.55" cy="11\.15" r="1\.35"\/>/, "Hacker OFF is the minimal single-colour ghost glyph with cut-out eyes and currentColor pupils")
+      assert.doesNotMatch(html, /data:image|linearGradient|dsl-hackmask-svg|dsl-prompt-svg|M4\.6 6\.3 L10\.9 12/, "the OFF glyph is pure vector: no raster, gradient, keyboard prompt or old mask")
+      assert.doesNotMatch(html, /dsl-angel-on|dsl-angel-off|dsl-sigil|#ffecbe|#f0c982|c48a45|dsl-shield|shield-base/i, "no archangel, gold disc or shield base remains in the Hacker icons")
+    } else if (spec.theme === "overclock") {
+      assert.doesNotMatch(html, /dsl-mono-mask|mask-image|dsl-on-img/, "no coloured ON image or monochrome mask is mounted while Overclock is OFF")
+    } else {
+      assert.match(html, /^<span class="dsl-ico-layer dsl-ico-off"><svg class="dsl-svg dsl-kingglyph" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 3\.1[\s\S]*\/><\/svg><\/span>$/, "Spade King OFF is one solid single-colour spade pip with no lettering")
+      assert.doesNotMatch(html, /<text|<g|stroke=|data:image|linearGradient|dsl-card-on-img|<img/, "the OFF glyph is pure single-path vector and never shows the coloured King badge or an A letter")
+    }
+    const before = fake.stats.oscillators
+    await button.props.onClick()
+    await flush()
+    const doc = globalThis.document
+    assert.equal(doc.body.children.length, 1, spec.theme + " mounts one overlay")
+    const root = doc.body.children[0]
+    assert.equal(root.className, "dlb")
+    assert.equal(root.getAttribute("data-dsh-leader-theme"), spec.theme)
+    assert.match(root.innerHTML, spec.overlay)
+    assert.match(root.innerHTML, /<div class="dlb-title en">Multi-agent mode<\/div>/)
+    const styles = doc.injected.filter((node) => node.getAttribute && node.getAttribute("data-dsh-leader-burst") === "on")
+    assert.equal(styles.length, 1, spec.theme + " overlay style is self-contained")
+    assert.equal(styles[0].getAttribute("data-dsh-leader-theme"), spec.theme)
+    assert.match(styles[0].textContent, /prefers-reduced-motion/)
+    if (spec.theme === "advent") {
+      assert.match(root.innerHTML, /class="dlb-svg"[\s\S]*class="dlb-main"[\s\S]*id="dlb-ring"[\s\S]*id="dlb-hood"[\s\S]*id="dlb-face"/, "Hacker ON draws the hooded hacker inline: broken neon halo, indigo hood and void face")
+      assert.match(root.innerHTML, /id="dlb-ice"[\s\S]*id="dlb-shield"/, "the ice laptop and its warning shield gradients ship inline")
+      assert.match(root.innerHTML, /class="hk-bar hk-barL"[\s\S]*class="hk-bar hk-barR"/, "glitch bars carry slide-in classes for the reveal")
+      assert.match(root.innerHTML, /class="dlb-sparks">[\s\S]*class="dlb-sp"/, "16 radial sparks surround the emblem like the other two themes")
+      assert.match(root.innerHTML, /class="dlb-rings"[\s\S]*class="dlb-scan"/, "expanding rings and one scan sweep ship with the Hacker animation")
+      assert.doesNotMatch(root.innerHTML, /data:image|<img|hk-col|dlb-matrix|dlb-prompt|hk-wing|hk-core|hk-angel|archangel|sword|dlb-strikes|dlb-hackmask/i, "no raster art, code rain, terminal prompt, wings or archangel imagery in the Hacker overlay")
+      assert.match(styles[0].textContent, /background:radial-gradient\(ellipse at 50% 44%,rgba\(26,20,74,\.86\) 0%,rgba\(10,12,42,\.94\) 52%,rgba\(3,5,16,\.97\) 100%\)/, "Hacker ON veil is a translucent indigo-to-midnight radial wash")
+      assert.match(styles[0].textContent, /@keyframes dlbMain\{[\s\S]*scale\(\.04\) rotate\(-18deg\)[\s\S]*scale\(1\.12\) rotate\(2deg\)/, "emblem charges up from a spark and bursts with overshoot")
+      assert.match(styles[0].textContent, /@keyframes dlbRing\{[\s\S]*scale\(\.12\)[\s\S]*scale\(4\.2\)/, "three concentric rings expand outward")
+      assert.match(styles[0].textContent, /@keyframes dlbJitter/, "a brief digital jitter accents the reveal")
+      assert.match(styles[0].textContent, /@keyframes dlbSpark\{[\s\S]*translateY\(-240px\)/, "radial sparks fly outward")
+      assert.match(styles[0].textContent, /@keyframes hkBarL\{[\s\S]*translateX\(-70px\)[\s\S]*@keyframes hkBarR\{[\s\S]*translateX\(70px\)/, "glitch bars slide in from both sides during the burst")
+      assert.doesNotMatch(styles[0].textContent, /hkRain|hkEmblemIn|dlb-matrix|hkGlitch|asc-backplate|asc-disc|#19345b|rgba\(89,56,27|hkWing|hkCoreIn/, "terminal code rain and old gold/archangel/wing styling are gone")
+    } else if (spec.theme === "king") {
+      assert.match(root.innerHTML, /id="dlb-gold"[\s\S]*id="dlb-red"[\s\S]*id="dlb-skin"[\s\S]*id="dlb-ruby"/, "Spade King ON draws the royal court badge inline with gold, crimson, skin and ruby gradients")
+      assert.match(root.innerHTML, /id="dlb-ring"[\s\S]*class="dlb-shine"/, "royal seal ring and crown-shine sweep ship with the King animation")
+      assert.match(root.innerHTML, /class="dlb-sparks">[\s\S]*class="dlb-sp"/, "16 radial sparks surround the King badge")
+      assert.doesNotMatch(root.innerHTML, /data:image|<img|hk-col|dlb-matrix|dlb-prompt|asc-backplate|dlb-strikes|archangel|angel/i, "no raster art, code rain, terminal prompt, archangel or previous knight-helmet imagery in the King overlay")
+      assert.match(styles[0].textContent, /background:radial-gradient\(ellipse at 50% 44%,rgba\(60,20,72,\.88\) 0%,rgba\(30,10,44,\.95\) 52%,rgba\(10,4,18,\.98\) 100%\)/, "King ON veil is a translucent royal plum-to-night radial wash")
+      assert.match(styles[0].textContent, /@keyframes dlbMain\{[\s\S]*scale\(\.04\) rotate\(-10deg\)[\s\S]*scale\(1\.12\) rotate\(1\.5deg\)/, "King emblem charges up from a spark and bursts with a regal overshoot")
+      assert.match(styles[0].textContent, /@keyframes dlbRing\{[\s\S]*scale\(\.12\)[\s\S]*scale\(4\.3\)/, "three concentric royal rings expand outward")
+      assert.match(styles[0].textContent, /@keyframes dlbShine\{[\s\S]*translateX\(-190px\)[\s\S]*translateX\(190px\)/, "a crown-shine sweep crosses the badge during the burst")
+      assert.match(styles[0].textContent, /@keyframes dlbSpark\{[\s\S]*translateY\(-250px\)/, "radial sparks fly outward")
+    }
+    const veilRules = styles[0].textContent.match(/\.(?:dlb|dlo)-veil\{[^}]+\}/g) || []
+    assert.ok(veilRules.length >= 1, spec.theme + " veil rule ships with the overlay")
+    for (const rule of veilRules) assert.match(rule, /rgba\(/, spec.theme + " full-screen veil keeps translucency")
+    assert.doesNotMatch(styles[0].textContent, /backdrop-filter|brightness\(\.6\)/, spec.theme + " full-screen background transparency is left untouched")
+    assert.ok(fake.stats.oscillators > before, spec.theme + " sound builds real Web Audio oscillators")
+    const tree = await mounted.render()
+    assert.equal(toggleOf(tree).props["data-dsh-leader-toggle-state"], "on")
+    assert.equal(toggleOf(tree).props["data-dsh-leader-theme"], spec.theme)
+    const onHtml = oneAttr(toggleOf(tree), "data-dsh-leader-toggle-icon", spec.theme).props.dangerouslySetInnerHTML.__html
+    assert.match(onHtml, spec.on, spec.theme + " ON renders its coloured badge image after the state flips")
+    assert.notEqual(onHtml, html, spec.theme + " ON and OFF icons must not be identical")
+    assert.doesNotMatch(onHtml, /dsl-ico-off/, spec.theme + " OFF glyph is gone from the DOM after switching ON")
+    mounted.client.runtime.unmount()
+    assert.equal(globalThis.document.body.children.length, 0, "unmount clears the theme overlay")
+  }
+})
+
+test("黑客关闭过场：冷灰蓝单色幽灵去饱和内收缩没，不是终端绿或故障切片", async (t) => {
+  const mounted = await mountInput(t, {
+    sessionId: "s-hacker-off",
+    locale: "zh-CN",
+    state: Object.assign({}, STATE, { starTheme: "advent" }),
+    session: { enabled: true, overridden: true },
+    sessionPost: { ok: true, sessionId: "s-hacker-off", enabled: false, overridden: true, teamMode: true },
+  })
+  await toggleOf(mounted.tree).props.onClick()
+  await flush()
+  const doc = globalThis.document
+  assert.equal(doc.body.children.length, 1)
+  const root = doc.body.children[0]
+  assert.equal(root.className, "dlo")
+  assert.equal(root.getAttribute("data-dsh-leader-theme"), "advent")
+  assert.match(root.innerHTML, /class="dlo-svg"[\s\S]*class="dlo-main"[\s\S]*fill="currentColor" fill-rule="evenodd" d="M12 1\.7[\s\S]*class="ghost-pupils"[\s\S]*<circle cx="11\.55" cy="11\.15" r="1\.35"\/>/, "OFF shows the simplified single-colour ghost with cut-out eyes and currentColor pupils")
+  assert.match(root.innerHTML, /<div class="dlo-title">主智能体模式<\/div>/)
+  assert.match(root.innerHTML, /仅主智能体运行 · 不派发子智能体/)
+  assert.doesNotMatch(root.innerHTML, /<img|data:image|dlo-prompt|dlo-chev|dlo-cursor|dlb-matrix|hk-col|dlb-note/i, "OFF overlay is pure vector with no raster art, terminal prompt, code rain or note pill")
+  const styles = doc.injected.filter((node) => node.getAttribute && node.getAttribute("data-dsh-leader-burst") === "off")
+  assert.equal(styles.length, 1)
+  const css = styles[0].textContent
+  assert.match(css, /\.dlo-veil\{[^}]*background:radial-gradient\(ellipse at 50% 44%,rgba\(15,20,34,\.66\) 0%,rgba\(7,10,19,\.86\) 55%,rgba\(3,5,10,\.93\) 100%\)/, "OFF veil is neutral cold ink, not theme-colour neon")
+  assert.match(css, /\.dlo-svg\{[^}]*color:#94A3B8/, "OFF glyph uses the same desaturated slate-blue as the other two OFF overlays")
+  assert.match(css, /@keyframes dloGhost\{[\s\S]*scale\(1\.22\)[\s\S]*scale\(\.62\)[\s\S]*scale\(\.12\)/, "ghost appears, looks around, then contracts inward and vanishes")
+  assert.match(css, /@keyframes ghostLook\{[\s\S]*translateX\(-\.65px\)[\s\S]*translateX\(\.75px\)/, "pupils glance left and right before the collapse")
+  assert.match(css, /@keyframes dloRing\{[\s\S]*scale\(2\.2\)[\s\S]*scale\(\.08\)/, "outer ring contracts inward in step with the glyph")
+  assert.doesNotMatch(css, /hkRain|dlb-matrix|dlo-prompt|dlo-chev|dlo-cursor|dloGlyph|rgba\(8,40,30|rgba\(8,44,32/, "old terminal-green scanline/glitch and previous hood OFF styling are gone")
+})
+
+test("输入栏星标：设置页广播主题后立即换皮，不重写会话状态，非法主题被忽略", async (t) => {
+  const events = windowEvents()
+  const mounted = await mountInput(t, {
+    sessionId: "s-live-theme",
+    state: Object.assign({}, STATE, { starTheme: "collapse" }),
+    session: { enabled: true, overridden: true },
+    windowExtra: events,
+  })
+  let button = toggleOf(mounted.tree)
+  assert.equal(button.props["data-dsh-leader-theme"], "collapse")
+  events.dispatchEvent({ type: "dsh-leader-star-theme", detail: { theme: "advent" } })
+  button = toggleOf(await mounted.render())
+  assert.equal(button.props["data-dsh-leader-theme"], "advent")
+  assert.equal(button.props["data-dsh-leader-toggle-state"], "on", "ON/OFF state is untouched by the theme change")
+  const adventHtml = oneAttr(button, "data-dsh-leader-toggle-icon", "advent").props.dangerouslySetInnerHTML.__html
+  assert.match(adventHtml, /^<span class="dsl-ico-layer dsl-ico-on"><img class="dsl-on-img"[^>]*src="data:image\/png;base64,/, "Hacker ON renders the coloured hooded-hacker badge image")
+  assert.doesNotMatch(adventHtml, /dsl-ico-off|dsl-hackglyph/, "the OFF glyph is not mounted while the button is ON")
+  events.dispatchEvent({ type: "dsh-leader-star-theme", detail: { theme: "overclock" } })
+  button = toggleOf(await mounted.render())
+  assert.equal(button.props["data-dsh-leader-theme"], "overclock")
+  assert.match(oneAttr(button, "data-dsh-leader-toggle-icon", "overclock").props.dangerouslySetInnerHTML.__html, /dsl-ico-on"><img class="dsl-on-img"[^>]*src="data:image\/png;base64,/)
+  events.dispatchEvent({ type: "dsh-leader-star-theme", detail: { theme: "king" } })
+  button = toggleOf(await mounted.render())
+  assert.equal(button.props["data-dsh-leader-theme"], "king")
+  assert.match(oneAttr(button, "data-dsh-leader-toggle-icon", "king").props.dangerouslySetInnerHTML.__html, /dsl-ico-on"><img class="dsl-on-img"[^>]*src="data:image\/png;base64,/, "Spade King ON renders the coloured King badge image")
+  events.dispatchEvent({ type: "dsh-leader-star-theme", detail: { theme: "bogus" } })
+  button = toggleOf(await mounted.render())
+  assert.equal(button.props["data-dsh-leader-theme"], "king", "invalid theme names are ignored")
+  assert.equal(mounted.server.postSessionCalls().length, 0, "theme switching never writes /session")
+  assert.equal(mounted.server.configCalls().length, 0)
+})
+
 /* —— 输入栏交互重构：全屏过场与双触发音（2026-12-16） —— */
 
+test("主题更新提示：版本变化后显示一次，文案说明新增四套主题，点击跳转设置页并记录已读版本", async (t) => {
+  const calls = []
+  const navigation = {
+    entries: (name) => (name === "main" ? [{
+      options: { key: "plugins" },
+      store: { create: () => ({ actions: {
+        setTab: (tab) => calls.push(["setTab", tab]),
+        setView: (view) => calls.push(["setView", view]),
+      } }) },
+    }] : []),
+    layout: { selectPanel: (id) => calls.push(["selectPanel", id]) },
+  }
+  const pluginNavigation = { openList: () => calls.push(["openList"]) }
+  const mounted = await mountInput(t, {
+    sessionId: "s-theme-notice",
+    state: Object.assign({}, STATE, { pluginVersion: "0.6.3", themeNoticeVersion: "0.6.2" }),
+    session: { enabled: false, overridden: false },
+    pluginNavigation,
+    navigation,
+  })
+  let tree = mounted.tree
+  let notice = oneAttr(tree, "data-dsh-leader-theme-notice", "1")
+  assert.ok(notice, "a newer plugin version shows the update notice")
+  assert.equal(notice.props.role, "status")
+  assert.match(textOf(notice), /Theme update/)
+  assert.match(textOf(notice), /Four themes are now available — set them up in one place on the settings page\./)
+  assert.match(textOf(notice), /Open settings/)
+  const action = oneAttr(notice, "data-dsh-leader-theme-notice-action", "1")
+  assert.equal(typeof action.props.onClick, "function", "notice action is a real button")
+  mounted.server.enqueueConfig({ ok: true, config: { themeNoticeVersion: "0.6.3" }, errors: [] })
+  action.props.onClick()
+  assert.deepEqual(calls, [["setTab", "installed"], ["setView", { kind: "package", name: "dsh-leader" }], ["selectPanel", "plugins"]], "without openBundle, clicking the notice falls back to the dsh-leader package detail page")
+  await flush()
+  assert.equal(mounted.server.configCalls().length, 1, "seen version is written back through config")
+  assert.deepEqual(JSON.parse(mounted.server.configCalls()[0].init.body), { themeNoticeVersion: "0.6.3" })
+  tree = await mounted.render()
+  assert.equal(attrCount(tree, "data-dsh-leader-theme-notice", "1"), 0, "notice disappears after the action")
+  mounted.client.runtime.unmount()
+
+  const again = await mountInput(t, {
+    sessionId: "s-theme-notice-2",
+    state: Object.assign({}, STATE, { pluginVersion: "0.6.3", themeNoticeVersion: "0.6.3" }),
+    session: { enabled: false, overridden: false },
+  })
+  assert.equal(attrCount(again.tree, "data-dsh-leader-theme-notice", "1"), 0, "same version: once seen it never shows again")
+
+  const nextRelease = await mountInput(t, {
+    sessionId: "s-theme-notice-3",
+    state: Object.assign({}, STATE, { pluginVersion: "0.6.4", themeNoticeVersion: "0.6.3" }),
+    session: { enabled: false, overridden: false },
+  })
+  assert.equal(attrCount(nextRelease.tree, "data-dsh-leader-theme-notice", "1"), 1, "a later version bump shows the notice again")
+})
+
+test("主题更新提示：宿主提供 pluginNavigation.openBundle 时优先走公开接口直达 dsh-leader 详情页", async (t) => {
+  const calls = []
+  const mounted = await mountInput(t, {
+    sessionId: "s-theme-notice-openbundle",
+    state: Object.assign({}, STATE, { pluginVersion: "0.6.3", themeNoticeVersion: "" }),
+    session: { enabled: false, overridden: false },
+    pluginNavigation: {
+      openList: () => calls.push(["openList"]),
+      openBundle: (name) => calls.push(["openBundle", name]),
+    },
+  })
+  const notice = oneAttr(mounted.tree, "data-dsh-leader-theme-notice", "1")
+  const action = oneAttr(notice, "data-dsh-leader-theme-notice-action", "1")
+  mounted.server.enqueueConfig({ ok: true, config: { themeNoticeVersion: "0.6.3" }, errors: [] })
+  action.props.onClick()
+  await flush()
+  assert.deepEqual(calls, [["openBundle", "dsh-leader"]], "clicking the notice opens the dsh-leader bundle detail page through the documented pluginNavigation API")
+})
+
+test("主题更新提示：点关闭也记为已读，不影响插件开关与配置", async (t) => {
+  const mounted = await mountInput(t, {
+    sessionId: "s-theme-notice-close",
+    state: Object.assign({}, STATE, { pluginVersion: "0.6.3", themeNoticeVersion: "" }),
+    session: { enabled: false, overridden: false },
+  })
+  const notice = oneAttr(mounted.tree, "data-dsh-leader-theme-notice", "1")
+  const close = oneAttr(notice, "data-dsh-leader-theme-notice-close", "1")
+  mounted.server.enqueueConfig({ ok: true, config: { themeNoticeVersion: "0.6.3" }, errors: [] })
+  close.props.onClick()
+  await flush()
+  const tree = await mounted.render()
+  assert.equal(attrCount(tree, "data-dsh-leader-theme-notice", "1"), 0)
+  assert.equal(mounted.server.configCalls().length, 1)
+  assert.deepEqual(JSON.parse(mounted.server.configCalls()[0].init.body), { themeNoticeVersion: "0.6.3" })
+  assert.equal(mounted.server.postSessionCalls().length, 0, "dismissing the notice never touches plugin state")
+})
+
+test("坍缩开启过场：黑洞核心是明亮能量漩涡，含径向爆发、双螺旋吸积臂与紧凑事件视界", async (t) => {
+  const mounted = await mountInput(t, {
+    sessionId: "s-collapse-energy",
+    session: { enabled: false, overridden: false },
+    sessionPost: { ok: true, sessionId: "s-collapse-energy", enabled: true, overridden: true, teamMode: true },
+  })
+  await toggleOf(mounted.tree).props.onClick()
+  await flush()
+  const root = globalThis.document.body.children[0]
+  assert.equal(root.getAttribute("data-dsh-leader-theme"), "collapse")
+  const html = root.innerHTML
+  assert.match(html, /id="nova-dlb-coreClip"/, "core burst is clipped to the event heart")
+  assert.match(html, /id="nova-dlb-flare"/, "white-hot plasma flare gradient ships inside the core")
+  assert.match(html, /id="nova-dlb-armGold"[\s\S]*id="nova-dlb-armCyan"/, "gold and cyan accretion arms are defined")
+  assert.match(html, /stroke="url\(#nova-dlb-armGold\)"[\s\S]*stroke="url\(#nova-dlb-armCyan\)"/, "both spiral arms are drawn around the horizon")
+  assert.match(html, /r="16" fill="#05021C" stroke="#8FF6FF" stroke-width="4\.2"/, "a compact dark event horizon keeps the black-hole read")
+  assert.ok((html.match(/opacity="\.96"\/>/g) || []).length >= 14, "radial energy spikes burst from the hot centre")
+  assert.match(html, /fill="#FFD84A" opacity="\.96"\/>/, "burst spikes use warm gold")
+  assert.match(html, /fill="#FFF2A6" opacity="\.96"\/>/, "burst spikes use pale gold highlights")
+  assert.doesNotMatch(html, /fill="#C8FCFF" opacity="\.96"/, "burst spikes never use cyan/blue")
+  mounted.client.runtime.unmount()
+})
+
+test("主题更新提示：新装用户没有已读字段、老用户带着旧版本已读值，升级到新版本后都会提示一次", async (t) => {
+  // 新装：配置里从未写过 themeNoticeVersion（/state 里该字段缺失或为空）
+  const fresh = await mountInput(t, {
+    sessionId: "s-theme-notice-fresh",
+    state: Object.assign({}, STATE, { pluginVersion: "0.7.0", themeNoticeVersion: "" }),
+    session: { enabled: false, overridden: false },
+  })
+  const freshNotice = oneAttr(fresh.tree, "data-dsh-leader-theme-notice", "1")
+  assert.ok(freshNotice, "fresh install shows the update notice once")
+  assert.match(textOf(freshNotice), /Theme update/)
+  fresh.server.enqueueConfig({ ok: true, config: { themeNoticeVersion: "0.7.0" }, errors: [] })
+  oneAttr(freshNotice, "data-dsh-leader-theme-notice-close", "1").props.onClick()
+  await flush()
+  assert.deepEqual(JSON.parse(fresh.server.configCalls()[0].init.body), { themeNoticeVersion: "0.7.0" })
+  assert.equal(attrCount(await fresh.render(), "data-dsh-leader-theme-notice", "1"), 0, "fresh install never sees it again for the same version")
+
+  // 升级：老用户之前已读过旧版本，新版本号一到就再提示一次
+  const upgraded = await mountInput(t, {
+    sessionId: "s-theme-notice-upgrade",
+    state: Object.assign({}, STATE, { pluginVersion: "0.7.0", themeNoticeVersion: "0.6.2" }),
+    session: { enabled: true, overridden: true },
+  })
+  const upNotice = oneAttr(upgraded.tree, "data-dsh-leader-theme-notice", "1")
+  assert.ok(upNotice, "upgrading users see the notice for the new version")
+  upgraded.server.enqueueConfig({ ok: true, config: { themeNoticeVersion: "0.7.0" }, errors: [] })
+  oneAttr(upNotice, "data-dsh-leader-theme-notice-close", "1").props.onClick()
+  await flush()
+  assert.deepEqual(JSON.parse(upgraded.server.configCalls()[0].init.body), { themeNoticeVersion: "0.7.0" })
+  assert.equal(attrCount(await upgraded.render(), "data-dsh-leader-theme-notice", "1"), 0, "after reading 0.7.0 the same version stays quiet")
+})
+
 function makeFakeAudio() {
-  const stats = { oscillators: 0, buffers: 0, contexts: 0 }
-  const param = () => ({ value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {} })
-  const node = () => ({ connect() {}, start() {}, stop() {}, type: "", Q: param(), frequency: param(), gain: param(), buffer: null })
+  const stats = { oscillators: 0, buffers: 0, contexts: 0, panners: 0, compressors: 0, convolvers: 0 }
+  const param = () => new Proxy({ value: 0 }, {
+    get(target, key) {
+      if (key in target) return target[key]
+      return () => {}
+    },
+    set(target, key, value) { target[key] = value; return true },
+  })
+  const node = () => {
+    const target = { connect() {}, disconnect() {}, start() {}, stop() {}, type: "", buffer: null }
+    return new Proxy(target, {
+      get(t, key) { if (key in t) return t[key]; return param() },
+      set(t, key, value) { t[key] = value; return true },
+    })
+  }
   class FakeAudioContext {
     constructor() { stats.contexts++; this.currentTime = 0; this.sampleRate = 8000; this.state = "running"; this.destination = {} }
     createOscillator() { stats.oscillators++; return node() }
     createGain() { return node() }
     createBiquadFilter() { return node() }
-    createConvolver() { return node() }
+    createConvolver() { stats.convolvers++; return node() }
+    createStereoPanner() { stats.panners++; return node() }
+    createDynamicsCompressor() { stats.compressors++; return node() }
     createBuffer(channels, length) {
       const data = Array.from({ length: channels }, () => new Float32Array(length))
       return { getChannelData: (channel) => data[channel] }
@@ -1304,7 +1756,7 @@ test("过场：关闭成功走银星收束样式，不带团队提醒条", async
   assert.equal(attrCount(tree, "data-dsh-leader-team-hint", "1"), 0)
 })
 
-test("音效：开启用皇冠轻响 18 振荡器，关闭用颂钵 12 振荡器，各带 1 个噪声源", async (t) => {
+test("音效：默认坍缩主题的 ON / OFF 由 Cosmic 音效模块真实起音", async (t) => {
   const fake = makeFakeAudio()
   const mountedOn = await mountInput(t, {
     sessionId: "s-sound-on",
@@ -1313,8 +1765,10 @@ test("音效：开启用皇冠轻响 18 振荡器，关闭用颂钵 12 振荡器
   })
   await toggleOf(mountedOn.tree).props.onClick()
   await flush()
-  assert.equal(fake.stats.oscillators, 18, "crown chime: 9 partials x 2 oscillators")
-  assert.equal(fake.stats.buffers, 1, "one soft mallet tick noise")
+  const onOsc = fake.stats.oscillators
+  assert.ok(onOsc > 50, "Collapse ON builds its full bell/pad/drone oscillator graph (got " + onOsc + ")")
+  assert.ok(fake.stats.buffers > 0, "ON uses noise buffers / sources")
+  assert.ok(fake.stats.panners > 0, "ON uses stereo panners")
   const mountedOff = await mountInput(t, {
     sessionId: "s-sound-off",
     session: { enabled: true, overridden: false },
@@ -1322,8 +1776,7 @@ test("音效：开启用皇冠轻响 18 振荡器，关闭用颂钵 12 振荡器
   })
   await toggleOf(mountedOff.tree).props.onClick()
   await flush()
-  assert.equal(fake.stats.oscillators, 30, "singing bowl OFF adds 6 partials x 2 oscillators")
-  assert.equal(fake.stats.buffers, 2, "each sound adds one noise source")
+  assert.ok(fake.stats.oscillators - onOsc >= 30, "Collapse OFF builds its multi-note falling bells, pads and drone (got " + (fake.stats.oscillators - onOsc) + ")")
 })
 
 test("团队提示气泡：颜色跟随宿主主题令牌，不留写死的暗底暗字", async (t) => {

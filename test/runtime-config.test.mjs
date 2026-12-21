@@ -141,14 +141,15 @@ test('patch：各键逐一校验（布尔/数字/枚举/未知键）', (t) => {
     showInputToggle: 'yes',
     teamNotice: 'bogus',
     selfMode: 'bogus',
+    starTheme: 'bogus',
     reuseWindowMinutes: -1,
     auditLogMaxMB: 0,
     unknownKey: true,
   })
   assert.equal(bad.ok, false)
-  assert.equal(bad.errors.length, 9)
+  assert.equal(bad.errors.length, 10)
   for (const name of ['enabled', 'order', 'routeGate', 'showInputToggle',
-    'teamNotice', 'selfMode', 'reuseWindowMinutes', 'auditLogMaxMB', 'unknownKey']) {
+    'teamNotice', 'selfMode', 'starTheme', 'reuseWindowMinutes', 'auditLogMaxMB', 'unknownKey']) {
     assert.ok(bad.errors.some((message) => message.includes(name)), '应报错：' + name)
   }
   // 全部非法 ⇒ 不写文件
@@ -334,6 +335,28 @@ test('patch：showInputToggle 只写可见性键，不影响 enabled', (t) => {
   assert.ok(bad.errors.some((message) => message.includes('showInputToggle')))
   assert.equal(store.get().showInputToggle, false, '非法值不落盘')
   assert.equal(store.unset(['showInputToggle']).config.showInputToggle, DEFAULT_CONFIG.showInputToggle)
+})
+
+test('patch：starTheme 只接受四套主题枚举并归一化，非法值不落盘', (t) => {
+  const file = tempConfigFile(t)
+  const store = createRuntimeConfig({ baseConfig: { enabled: true }, filePath: file })
+  const first = store.patch({ starTheme: ' ADVENT ' })
+  assert.equal(first.ok, true)
+  assert.equal(first.config.starTheme, 'advent')
+  assert.equal(first.config.enabled, true, 'theme PATCH never touches plugin enabled')
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).config, { starTheme: 'advent' })
+  const second = store.patch({ starTheme: 'overclock' })
+  assert.equal(second.ok, true)
+  assert.equal(store.get().starTheme, 'overclock')
+  const third = store.patch({ starTheme: ' KING ' })
+  assert.equal(third.ok, true)
+  assert.equal(third.config.starTheme, 'king')
+  assert.equal(store.get().starTheme, 'king')
+  const bad = store.patch({ starTheme: 'bogus' })
+  assert.equal(bad.ok, false)
+  assert.ok(bad.errors.some((message) => message.includes('starTheme')))
+  assert.equal(store.get().starTheme, 'king', 'invalid value is not written')
+  assert.equal(store.unset(['starTheme']).config.starTheme, DEFAULT_CONFIG.starTheme)
 })
 
 test('runtimeConfigPath 跟随 DSH_HOME', (t) => {

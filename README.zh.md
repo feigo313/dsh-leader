@@ -62,9 +62,10 @@
 
 ## 设置页与 HTTP API
 
-设置面只注册在宿主 `plugins.detail.section`（无独立 `settings.section` 页），标题「Leader 合同」，文案随 DSH 界面语言中英自适应，共四张卡（子代理引导、输入栏开关显示、门禁强度、子代理归档）。
+设置面只注册在宿主 `plugins.detail.section`（无独立 `settings.section` 页），标题「Leader 合同」，文案随 DSH 界面语言中英自适应，共四张卡（子代理引导、输入栏星标与主题、门禁强度、子代理归档）。
 
 - **子代理引导卡（插件详情页首位）**：一张只读卡说明子代理递归深度、并行数与允许模型都在 DSH 官方子智能体页设置，并提供「打开插件页」按钮：宿主内部导航可用时一步直达官方子智能体页，否则回退打开 Plugins 面板，没有导航服务时按钮自动隐藏。插件不再自建并发滑杆、派活门禁或默认模型接管，只附加一条并行成本/配额提醒。
+- **输入栏星标卡（主题与显示）**：控制星标是否渲染，并承载四款主题的选择：坍缩（Collapse）、黑客（Hacker）、超频（Overclock）、君临（Sovereign）。每款主题都是「OFF 极简单色符号 → ON 带颜色略复杂徽章」，配独立全屏开启/关闭过场与原创合成触发音（坍缩：空灵宇宙合唱垫、FM 玻璃铃声与低频引力 drone；黑客：赛博朋克故障 blip、失谐锯齿/方波 riff 与比特卡顿；超频：明亮霓虹脉冲方波琶音与过载和弦；君临：皇家长号）。点选只预览开启态图标与音效并写入 `starTheme`，不改变 ON/OFF 的模式语义。每次插件版本更新后，星标上方会出现一次性更新提示气泡；点按钮直达本插件详情页并把主题选择区滚入视野，点开或关闭后把已读版本写入 `themeNoticeVersion`。
 - **门禁强度卡**：一个旋钮统管四个门禁键（`routeGate` / `routeModelCheck` / `selfExecCheck` / `selfExecReadRun`），分宽松 / 标准 / 严格三档。
 - **子代理归档卡**：切换完成即归档并设置复用窗口（分钟）。
 
@@ -72,7 +73,7 @@
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| GET | `/dsh-leader/api/state` | 当前生效状态与计数：`activeCount`、`effortSource`、`globalOverride` 与 `auditCounts.auditWriteFailures` |
+| GET | `/dsh-leader/api/state` | 当前生效状态与计数：`activeCount`、`effortSource`、`globalOverride`、`auditCounts.auditWriteFailures`，以及界面状态（`showInputToggle`、`starTheme`、`pluginVersion`、`themeNoticeVersion`） |
 | GET | `/dsh-leader/api/models` | 官方子代理允许列表（`models`、`source`、`enabled`、`selectionDisabled`、`defaultModel`、`note`、`degraded`）。每个模型另带 `efforts` / `declared`（宿主声明的思考档位；宿主没声明就是 `[]` + `false`），`effortSource` 标明来源（`host-llm` / `unavailable` / `pending`） |
 | PATCH | `/dsh-leader/api/config` | 部分配置写入；返回 `{ok, config, errors}`，允许部分生效 |
 | DELETE | `/dsh-leader/api/config` | 从运行期配置层删键：body `{"keys":[…]}`。只认白名单键；返回 `{ok, config, errors, removed}`。要把键回到 cordis/出厂默认请用它，而不是 `PATCH null` |
@@ -116,6 +117,8 @@
 | `archiveOnComplete` | `true` | 完成后按复用窗口自动归档，传 `stopActivity:false`（可逆） |
 | `reuseWindowMinutes` | `15` | 仅 `archiveOnComplete=true` 时生效 |
 | `showInputToggle` | `true` | 是否渲染输入栏星芒按钮（仅 UI 可见性，不控制插件启停）。点击该按钮是开启会话的主入口：它通过 `POST /api/session` 切换会话级编排，插件出厂关闭 |
+| `starTheme` | `collapse` | 输入栏星标主题：`collapse`（坍缩）/ `advent`（黑客）/ `overclock`（超频）/ `king`（君临）。只换外观、过场与音效，不改变 ON/OFF 语义；`advent` 与 `king` 为兼容已保存偏好保留的内部 id |
+| `themeNoticeVersion` | `''` | 用户最近看过的更新提示版本；与当前 `pluginVersion` 不同时显示一次更新提示，点开或关闭后写回当前版本 |
 | `selfMode` | `enforce` | 关闭的会话进入什么模式：`silent`（旧的完全静默）、`advisory`（只注入 self 指令，不拦）、`enforce`（注入 + 对派活工具做调用级软拒） |
 | `teamArchiveOnRetire` | `false` | 团队退役后归档：0.3.0 上是团队模式根会话（`isEnabled` 或缓存的 `team/mode` 事件）下结束的子代理，另保留旧 `agent_teams_remove_member` 观察者；id 解析不到则跳过 |
 | `teamNotice` | `auto` | `auto` / `off`：对官方团队开关的只读探测。宿主开关关闭或读不到时，`auto` 在合同后追加一行提醒；`off` 不探测、不追加。插件永不写官方开关 |
