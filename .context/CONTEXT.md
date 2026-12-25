@@ -1,7 +1,7 @@
 # dsh-leader 项目上下文
 
-> 2026-12-21 本地工作树：设置页与四款主题（坍缩 / 黑客 / 超频 / 君临）已实装，package.json 升至 0.7.0；双语 CHANGELOG、README、docs/market-entry.yml 与 package.json.readme 已同步；尚未 commit / push / tag / publish，待 Boss 明确发版授权。`npm test` 441/441。
-> 快照：2026-12-17 晚（+08）· `main` @ v0.6.2 发布线（发版提交 `d86cb10`，日志提交随后）· v0.6.2 已全量发布（仓库 / npm / GitHub Release；市场 PR #23694 待合并；旧 #23555/#23637 已关）· 本机桌面宿主已升 0.3.0-rc.4，兼容复核 PASS、无需补丁；Boss 定暂不发版，下次发版直接兼容到 rc.5
+> 2026-12-25 发布状态：0.7.0 已全量发布——发版提交 `198aecc` + annotated tag `v0.7.0`（远端 tag 对象 `7600e8e`）已推 `origin/main`；npm 官方源 `latest = 0.7.0`（tarball 200，`dist.shasum 10ab1d9f…` 与 tag 打出的包一致）；GitHub Release `v0.7.0` 带 `dsh-leader-0.7.0.tgz`（769,450 B，下载 SHA256 与本地一致）；市场 PR #25169 已于 2026-12-21 合并。`npm test` 441/441。
+> 快照：2026-12-25 上午（+08）· `main` @ 0.7.0 发布线（发版提交 `198aecc`；其后 `9a47263` / `7637e70` / `0a4d93e` 为市场截图提交，本 CONTEXT 提交随后）· 本机桌面宿主 0.3.0-rc.4 兼容复核 PASS、暂不发兼容补丁（Boss 2026-12-17 定）
 > 来源：CHANGELOG 0.5.3–0.6.2、git/gh/npm 现场查询、宿主 asar 解包核对、npm 宿主依赖树实装、`$DSH_HOME/dsh-leader` 运行态、Boss 2026-12-16 全局规则（Watt Toolkit 网络自愈）、2026-12-17 宿主 rc.4 现场复核。
 > 读法：`AGENTS.md` 是操作规则；本文件是接手前的现状与易错点；逐版历史看 `CHANGELOG.md`。不要把本文件当对外文案。
 
@@ -15,18 +15,21 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 | 端 | 状态 |
 | --- | --- |
-| 仓库 | `package.json` 0.6.2；发版提交 `d86cb10`（后续另有 CONTEXT 发布日志提交，`origin/main` 已含）；annotated tag `v0.6.2`（远端 tag 对象 `e10cd19` → commit `d86cb10`，本地同名 tag） |
-| GitHub Release | `dsh-leader 0.6.2 - leader contract no-wait and DSH 0.3.0 rc.2/rc.3 compatibility`，2026-12-16，带 `dsh-leader-0.6.2.tgz` |
-| npm | 官方源 `latest = 0.6.2`（2026-12-16 18:25:57 发布，`gitHead = d86cb10`，tarball 18:30:58 起 200、包内 version 0.6.2 且双语新合同已核对；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
-| 市场条目 | `docs/market-entry.yml` 已按 0.6.2 口径更新；PR **#23694 OPEN / MERGEABLE**（CI pending；分支文件与本地逐字节一致）；旧 #23555（0.6.0）与 #23637（0.6.1）已 CLOSED，只留最新；#22936（0.5.9）已合并，#22916/#22743 已关，#22721（0.5.6）已合并 |
-| 测试 | `npm test` = **428/428**；无 lint / typecheck / build |
+| 仓库 | `package.json` 0.7.0；发版提交 `198aecc`（后续 docs 提交 `9a47263` / `7637e70` / `0a4d93e` 与 CONTEXT 提交已在 `origin/main`）；annotated tag `v0.7.0`（远端 tag 对象 `7600e8e` → commit `198aecc`，本地同名 tag） |
+| GitHub Release | `dsh-leader 0.7.0 - four star themes, redesigned settings page and update notice`，2026-12-25，带 `dsh-leader-0.7.0.tgz`（769,450 B；下载 SHA256 `4f699ca7…` 与本地包一致） |
+| npm | 官方源 `latest = 0.7.0`（2026-12-25 10:12:10 +08 可见，tarball 约 10:15 起 200、包内 version 0.7.0、README 含四主题、CHANGELOG 0.7.0 已核对；`dist.shasum 10ab1d9fbc7fa3c405b4f33f3772dd6e14ee56a5` 与 tag `v0.7.0` 打出的包一致；本次 packument 未记 `gitHead`；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
+| 市场条目 | PR **#25169 已 MERGED**（2026-12-21 16:39 UTC）；upstream `data/plugins/feigo313__dsh-leader.yml` 与本地 `docs/market-entry.yml` 逐字节一致（0.7.0 描述）；0.6.2 的 #23694 也已 MERGED；当前无待处理市场 PR |
+| 测试 | `npm test` = **441/441**；无 lint / typecheck / build |
 
 发布链：改版本 → 双语 CHANGELOG/README + market-entry → 重钉 `package.json.readme` → commit → annotated tag → `npm publish` → push → GitHub Release → 市场 PR。每一步出站都要 Boss 明确授权。
+
+> 2026-12-25：**0.7.0 发布收尾完成**——12-21 只推了 main 与 tag 并合并了市场 PR #25169，漏了 npm 与 GitHub Release；本日获 Boss 明确授权后补齐：从 tag `v0.7.0` 建独立 worktree 打包发布 npm（与线上 tarball shasum 一致），创建 GitHub Release 并上传 `dsh-leader-0.7.0.tgz`（SHA256 与本地包一致）。教训：**发版完成以 npm tarball 200、GitHub Release 资产可下载、市场条目合并三端验真为准，tag/main 推完不等于发版完成。**
 
 > 2026-12-16 晚：**0.6.2 已全量发布**——tag `v0.6.2`（commit `d86cb10`）已推、npm 官方源 latest 0.6.2、GitHub Release v0.6.2（带 `dsh-leader-0.6.2.tgz`）、市场 PR #23694 已提（旧 #23555/#23637 已关，只留最新）；内容为合同 §0/§1b 禁 wait_agent 干等 + 0.3.0 rc.2/rc.3 兼容补齐。
 
 ## 3. 0.5.3 → 0.5.9 的变化
 
+- **0.7.0**：设置页重做为四主题星标选择器（坍缩 Collapse / 黑客 Hacker / 超频 Overclock / 君临 Sovereign，内部 id `king`）；每款主题＝极简单色 OFF 符号 → 彩色 ON 徽章，配独立全屏过场与原创多音合成触发音。选择主题只预览图标与声音并写 `starTheme`，不改变开关状态。每次插件版本变化后星标上方弹一次性更新提示气泡，按钮经宿主 `openBundle` 直达插件详情页并把主题选择区滚入视野，已读版本写入 `themeNoticeVersion`。`GET /state` 新增 `pluginVersion` / `themeNoticeVersion` / `starTheme` / `showInputToggle`。测试 441/441。
 - **0.5.3**：HTTP 写路由先问宿主 `connection.requestRejection`，401/403 在任何本地检查前拒绝；服务/方法缺失或抛错时 fail-open 到原有保护（loopback、方法白名单、JSON content-type、跨站检查、64 KB）。`GET` 不经过该检查。
 - **0.5.4**：显式关闭的会话进入 **self mode**（`silent` / `advisory` / `enforce`，默认 `enforce`）；新增 composer 提示卡、琥珀点、`data-dsh-leader-self-mode`，`/session` 与 `/state` 带 `selfMode`。
 - **0.5.5**：README 与 self mode 对齐；删除未使用的 `normalizeSelfMode`；补测试。
@@ -100,16 +103,17 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 8. **0.6.0 发版 todo**：已完成（2026-12-16 三端发版：`054e8f2` 修复 + `b51156e` bump + tag `v0.6.0` + npm latest 0.6.0 + GitHub Release + 市场 PR #23555；发版前完成活宿主冒烟 5/5）。
 9. **0.6.1 发版 todo**：已完成（2026-12-16：commit `3ca4680` + annotated tag `v0.6.1` 已推 origin；npm 官方源 latest 0.6.1（`gitHead = 3ca4680`）；GitHub Release v0.6.1 带 `dsh-leader-0.6.1.tgz`；市场 PR #23637 OPEN/MERGEABLE 等合并；测试 427/427；本机宿主实测 Boss 验收通过）。下一次发版起点＝新的 CHANGELOG 段。
 10. **0.6.2 发版 todo**：已完成（2026-12-16 晚全量发布：commit `d86cb10` + annotated tag `v0.6.2`（git 直连 TLS 抖动，远端 tag 经 gh API 创建，tag 对象 `e10cd19`）；npm 官方源 latest 0.6.2（`gitHead = d86cb10`，tarball 200 已核）；GitHub Release v0.6.2 带 `dsh-leader-0.6.2.tgz`；市场 PR #23694 已提（旧 #23555/#23637 已 CLOSED）；测试 428/428；rc.2 & rc.3 静态 compat-check PASS；本机 override 已同步）。dsh-harness 旧 checkout 不需动；宿主 `wait_agent` 对 `nextTurn` 的盲区可另行提 DSH 上游 issue（未提）。
-11. **市场 PR**：只保留最新的 #23694（0.6.2）OPEN / MERGEABLE（CI pending，条目分支文件=docs/market-entry.yml）；#23555（0.6.0）与 #23637（0.6.1）均已 CLOSED。只读巡检；关闭/合并/回复前问 Boss。
+11. **市场 PR**：#25169（0.7.0）已 MERGED（2026-12-21），#23694（0.6.2）已 MERGED；当前没有待处理的市场 PR。
 12. **宿主兼容决策（2026-12-17，Boss 定）**：rc.4 复核无破坏性兼容问题，**暂不发 patch / 不发版**；等下次遇到问题或升级时一起发，**下次发版直接兼容到宿主 0.3.0-rc.5**。发版前先按 rc.5 现场核对实际版本与 compat-check。
+13. **0.7.0 发版 todo**：已完成（2026-12-25 收尾：tag `v0.7.0` → `198aecc`；npm 官方源 latest 0.7.0 且 tarball 200/包内容已核；GitHub Release `v0.7.0` 带 `dsh-leader-0.7.0.tgz`；市场 PR #25169 已合并；`npm test` 441/441）。本机工作区 `screenshots.json` 与 `screenshots/` 尚有未提交改动（市场截图后续调整），不属于发版内容，未动。
 
 ## 8. 验证与纪律
 
-- 提交前：`npm test`（428/428）。兼容回归：`npm run compat-check`（或 `node scripts/compat-check.mjs --dsh <path>`）。
+- 提交前：`npm test`（441/441）。兼容回归：`npm run compat-check`（或 `node scripts/compat-check.mjs --dsh <path>`）。
 - 文档：英文主版本 + 中文对照，同一次提交；改 README 必须同一提交重钉 `package.json.readme`；默认值/门控改动同步 README 双语、`docs/market-entry.yml`、CHANGELOG 双语。
 - 授权：不 push、不打 tag、不 `npm publish`、不提市场 PR，除非 Boss 明确授权；全局 pre-push 钩子会拒绝没有 consent token 的推送。
 - 提交：只 add 自己的文件；禁止 `git add -A`；未跟踪清单见 §6。
-- 对外口径：**0.6.2 已全量发布**——仓库 commit `d86cb10` / tag `v0.6.2`、npm latest 0.6.2（gitHead d86cb10）、GitHub Release v0.6.2（带 tgz）；内容＝leader 合同禁 wait_agent 干等 + DSH 0.3.0 rc.2/rc.3 兼容补齐（rc.3 为静态 17 项探针全过背景下的 18 OK + 1 NOTE，rc.2 有实机实测）；测试 428/428。市场 PR #23694（0.6.2）OPEN/MERGEABLE、CI pending，旧 #23555/#23637 已 CLOSED；市场页描述在 #23694 合并前仍显示 0.6.0。
+- 对外口径：**0.7.0 已全量发布**——仓库 commit `198aecc` / tag `v0.7.0`、npm latest 0.7.0（tarball 200，shasum 与 tag 包一致）、GitHub Release v0.7.0（带 `dsh-leader-0.7.0.tgz`）；内容＝四主题星标选择器（坍缩 / 黑客 / 超频 / 君临）、设置页重做、版本更新一次性提示；测试 441/441。市场条目 0.7.0 已随 PR #25169 合并。
 
 ## 9. 代码地图（模块级）
 
