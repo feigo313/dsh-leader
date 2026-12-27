@@ -29,12 +29,13 @@ test('models-source：0.2.3-alpha 只有 allowedRoutes() 时也能读到，且 d
   assert.equal(snap.defaultModel, 'p/b')
 })
 
-test('models-source：defaultRoute 不在候选里时顺序不变', () => {
+test('models-source：defaultRoute 不在允许列表里也排首位并进入候选（默认模型独立于允许列表）', () => {
   const snap = sourceWith(() => ({
     allowedRoutes: () => [{ provider: 'p', model: 'a' }, { provider: 'p', model: 'b' }],
     defaultRoute: () => ({ provider: 'x', model: 'z' }),
   })).read()
-  assert.deepEqual(snap.models.map((row) => row.id), ['p/a', 'p/b'])
+  assert.deepEqual(snap.models.map((row) => row.id), ['x/z', 'p/a', 'p/b'])
+  assert.equal(snap.defaultModel, 'x/z')
 })
 
 test('models-source：allowedRoutes 抛错（enabled 但列表为空）时回落到 config 直读', () => {
@@ -57,6 +58,42 @@ test('models-source：allowedRoutes() 返回 undefined（官方关闭）时保�
   assert.equal(snap.enabled, false)
   assert.equal(snap.selectionDisabled, true)
   assert.deepEqual(snap.models.map((row) => row.id), ['p/a'])
+})
+
+test('models-source：官方关闭且默认模型是另一款（GLM 场景）时，defaultModel 仍是官方默认而不是允许列表首项', () => {
+  const snap = sourceWith(() => ({
+    allowedRoutes: () => undefined,
+    defaultRoute: () => ({ provider: 'dsh-opencode-go', model: 'glm-5.3-flash' }),
+    config: {
+      enabled: { get: () => false },
+      allowedModels: { get: () => [{ provider: 'dsh-opencode-go', model: 'hy4-flash' }] },
+      defaultModel: { get: () => ({ provider: 'dsh-opencode-go', model: 'glm-5.3-flash' }) },
+    },
+  })).read()
+  assert.equal(snap.enabled, false)
+  assert.equal(snap.defaultModel, 'dsh-opencode-go/glm-5.3-flash')
+  assert.deepEqual(snap.models.map((row) => row.id), [
+    'dsh-opencode-go/glm-5.3-flash',
+    'dsh-opencode-go/hy4-flash',
+  ])
+})
+
+test('models-source：旧服务没有 defaultRoute() 时回落到 config.defaultModel；两者都无仍取列表首项', () => {
+  const withConfig = sourceWith(() => ({
+    allowedRoutes: () => undefined,
+    config: {
+      enabled: { get: () => false },
+      allowedModels: { get: () => [{ provider: 'p', model: 'a' }] },
+      defaultModel: { get: () => ({ provider: 'p', model: 'b' }) },
+    },
+  })).read()
+  assert.equal(withConfig.defaultModel, 'p/b')
+  assert.deepEqual(withConfig.models.map((row) => row.id), ['p/b', 'p/a'])
+  const legacy = sourceWith(() => ({
+    allowedRoutes: () => undefined,
+    config: { enabled: { get: () => false }, allowedModels: { get: () => [{ provider: 'p', model: 'a' }] } },
+  })).read()
+  assert.equal(legacy.defaultModel, 'p/a')
 })
 
 test('models-source：两者都没有时如实降级', () => {
@@ -97,4 +134,28 @@ test('M20 env 兜底端到端产出干净 id；YAML 主路径不回归', () => {
     '        - { provider: a, model: b }',
   ].join('\n'))
   assert.deepEqual(normalizeModelList(blockYaml.allowedModels).map((m) => m.id), ['openai/gpt-5', 'a/b'])
+})
+
+test('parseProfilePatch：读取默认模型（块式 / 流式），保留 enabled 与 allowedModels', () => {
+  const parsed = parseProfilePatch([
+    '- id: subagent-model-selection-settings',
+    '  config:',
+    '    enabled: false',
+    '    allowedModels:',
+    '      - provider: dsh-opencode-go',
+    '        model: hy4-flash',
+    '    defaultModel:',
+    '      provider: dsh-opencode-go',
+    '      model: glm-5.3-flash',
+  ].join('\n'))
+  assert.equal(parsed.enabled, false)
+  assert.deepEqual(parsed.allowedModels, [{ provider: 'dsh-opencode-go', model: 'hy4-flash' }])
+  assert.deepEqual(parsed.defaultModel, { provider: 'dsh-opencode-go', model: 'glm-5.3-flash' })
+  const inline = parseProfilePatch([
+    '- id: subagent-model-selection-settings',
+    '  config:',
+    '    enabled: true',
+    '    defaultModel: { provider: p, model: m }',
+  ].join('\n'))
+  assert.deepEqual(inline.defaultModel, { provider: 'p', model: 'm' })
 })

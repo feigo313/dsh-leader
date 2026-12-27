@@ -970,6 +970,31 @@ test('PATCH /config starTheme：只换星标主题，/state 回读一致，会�
   assert.ok(bad.json.errors.some((message) => message.includes('starTheme')))
 })
 
+test('PATCH /config subagentReasoningEffort：默认空串不覆盖，合法档位写入并 /state 回读，非法值 400 不落盘', async (t) => {
+  const h = harness(t)
+  const route = prefixRoute(h.routes)
+  const initial = await call(route, { url: api('/state') })
+  assert.equal(initial.json.subagentReasoningEffort, '', 'default does not override')
+  const sessionBefore = await call(route, { url: api('/session?sessionId=s-effort') })
+  const set = await call(route, { method: 'PATCH', url: api('/config'), body: { subagentReasoningEffort: 'xhigh' } })
+  assert.equal(set.status, 200)
+  assert.equal(set.json.ok, true)
+  assert.equal(set.json.config.subagentReasoningEffort, 'xhigh')
+  assert.equal(set.json.config.enabled, true, 'plugin enabled unchanged')
+  assert.equal((await call(route, { url: api('/state') })).json.subagentReasoningEffort, 'xhigh')
+  assert.deepEqual((await call(route, { url: api('/session?sessionId=s-effort') })).json, sessionBefore.json, 'session state untouched')
+  for (const bad of [7, null, ['high'], 'bad space', 'x'.repeat(41), 'bad/slash']) {
+    const res = await call(route, { method: 'PATCH', url: api('/config'), body: { subagentReasoningEffort: bad } })
+    assert.equal(res.status, 400, String(bad))
+    assert.equal(res.json.ok, false)
+    assert.ok(res.json.errors.some((message) => message.includes('subagentReasoningEffort')))
+  }
+  assert.equal((await call(route, { url: api('/state') })).json.subagentReasoningEffort, 'xhigh', 'invalid values never persisted')
+  const reset = await call(route, { method: 'PATCH', url: api('/config'), body: { subagentReasoningEffort: '' } })
+  assert.equal(reset.status, 200)
+  assert.equal(reset.json.config.subagentReasoningEffort, '')
+})
+
 test('真实 HTTP 冒烟：200/404/400 与 64KB 上限（loopback 全链路）', async (t) => {
   const h = harness(t)
   const route = prefixRoute(h.routes)

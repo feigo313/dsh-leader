@@ -64,7 +64,7 @@
 
 设置面只注册在宿主 `plugins.detail.section`（无独立 `settings.section` 页），标题「Leader 合同」，文案随 DSH 界面语言中英自适应，共四张卡（子代理引导、输入栏星标与主题、门禁强度、子代理归档）。
 
-- **子代理引导卡（插件详情页首位）**：一张只读卡说明子代理递归深度、并行数与允许模型都在 DSH 官方子智能体页设置，并提供「打开插件页」按钮：宿主内部导航可用时一步直达官方子智能体页，否则回退打开 Plugins 面板，没有导航服务时按钮自动隐藏。插件不再自建并发滑杆、派活门禁或默认模型接管，只附加一条并行成本/配额提醒。
+- **子代理引导卡（插件详情页首位）**：子代理递归深度、并行数、允许模型与子智能体默认模型都仍在 DSH 官方子智能体页设置；「官方模型设置」按钮在宿主导航可用时直达该页，否则回退 Plugins 面板，无导航服务时隐藏。卡片同时提供「子智能体思考等级」选择器：候选为宿主为官方默认子代理模型声明的 `efforts`，外加「不覆盖」（默认）。它会跟随任意默认模型切换——页面重新获得焦点/可见时立即重读，打开期间每 4 秒轻量轮询；已保存但新模型未声明的档位会标为「当前模型未声明」并停止套用。档位保存在 `subagentReasoningEffort`，由插件在 `subagent/start` 时通过宿主 Agent 公开的 `model.current()` / `model.select()` API、在子代理首条提示词之前应用，只作用于目标模型声明了该档位的本地官方 `spawn` 子代理；每次显式传入的 `reasoning_effort`、`subagent_fork` 与非本地 provider 不动。插件仍不自建并发滑杆、派活门禁或默认模型接管，并保留并行成本/配额提醒。
 - **输入栏星标卡（主题与显示）**：控制星标是否渲染，并承载四款主题的选择：坍缩（Collapse）、黑客（Hacker）、超频（Overclock）、君临（Sovereign）。每款主题都是「OFF 极简单色符号 → ON 带颜色略复杂徽章」，配独立全屏开启/关闭过场与原创合成触发音（坍缩：空灵宇宙合唱垫、FM 玻璃铃声与低频引力 drone；黑客：赛博朋克故障 blip、失谐锯齿/方波 riff 与比特卡顿；超频：明亮霓虹脉冲方波琶音与过载和弦；君临：皇家长号）。点选只预览开启态图标与音效并写入 `starTheme`，不改变 ON/OFF 的模式语义。每次插件版本更新后，星标上方会出现一次性更新提示气泡；点按钮直达本插件详情页并把主题选择区滚入视野，点开或关闭后把已读版本写入 `themeNoticeVersion`。
 - **门禁强度卡**：一个旋钮统管四个门禁键（`routeGate` / `routeModelCheck` / `selfExecCheck` / `selfExecReadRun`），分宽松 / 标准 / 严格三档。
 - **子代理归档卡**：切换完成即归档并设置复用窗口（分钟）。
@@ -73,8 +73,8 @@
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| GET | `/dsh-leader/api/state` | 当前生效状态与计数：`activeCount`、`effortSource`、`globalOverride`、`auditCounts.auditWriteFailures`，以及界面状态（`showInputToggle`、`starTheme`、`pluginVersion`、`themeNoticeVersion`） |
-| GET | `/dsh-leader/api/models` | 官方子代理允许列表（`models`、`source`、`enabled`、`selectionDisabled`、`defaultModel`、`note`、`degraded`）。每个模型另带 `efforts` / `declared`（宿主声明的思考档位；宿主没声明就是 `[]` + `false`），`effortSource` 标明来源（`host-llm` / `unavailable` / `pending`） |
+| GET | `/dsh-leader/api/state` | 当前生效状态与计数：`activeCount`、`effortSource`、`globalOverride`、`auditCounts.auditWriteFailures`，以及界面状态（`showInputToggle`、`starTheme`、`pluginVersion`、`themeNoticeVersion`、`subagentReasoningEffort`） |
+| GET | `/dsh-leader/api/models` | 官方子代理模型目录（`models`、`source`、`enabled`、`selectionDisabled`、`defaultModel`、`note`、`degraded`）。`defaultModel` 独立于 `enabled` 与允许列表，来自官方 `defaultRoute()`，并排在 `models` 首位，即使它不在允许列表里也保留；旧宿主没有该项时才回落到允许列表首项。每个模型另带 `efforts` / `declared`（宿主声明的思考档位；宿主没声明就是 `[]` + `false`），`effortSource` 标明来源（`host-llm` / `unavailable` / `pending`） |
 | PATCH | `/dsh-leader/api/config` | 部分配置写入；返回 `{ok, config, errors}`，允许部分生效 |
 | DELETE | `/dsh-leader/api/config` | 从运行期配置层删键：body `{"keys":[…]}`。只认白名单键；返回 `{ok, config, errors, removed}`。要把键回到 cordis/出厂默认请用它，而不是 `PATCH null` |
 | POST | `/dsh-leader/api/config/reset` | 与 `DELETE /config` 同一实现 |
@@ -123,6 +123,7 @@
 | `showInputToggle` | `true` | 是否渲染输入栏星芒按钮（仅 UI 可见性，不控制插件启停）。点击该按钮是开启会话的主入口：它通过 `POST /api/session` 切换会话级编排，插件出厂关闭 |
 | `starTheme` | `collapse` | 输入栏星标主题：`collapse`（坍缩）/ `advent`（黑客）/ `overclock`（超频）/ `king`（君临）。只换外观、过场与音效，不改变 ON/OFF 语义；`advent` 与 `king` 为兼容已保存偏好保留的内部 id |
 | `themeNoticeVersion` | `''` | 用户最近看过的更新提示版本；与当前 `pluginVersion` 不同时显示一次更新提示，点开或关闭后写回当前版本 |
+| `subagentReasoningEffort` | `''` | 新启动的本地官方 `spawn` 子代理默认思考等级：`''`（不覆盖，跟随官方/模型默认）或目标模型在宿主声明过的 effort id。经宿主 Agent 模型 API 应用；每次显式传入的 `reasoning_effort`、`subagent_fork` 与非本地 provider 不受影响 |
 | `selfMode` | `enforce` | 关闭的会话进入什么模式：`silent`（旧的完全静默）、`advisory`（只注入 self 指令，不拦）、`enforce`（注入 + 对派活工具做调用级软拒） |
 | `teamArchiveOnRetire` | `false` | 团队退役后归档：0.3.0 上是团队模式根会话（`isEnabled` 或缓存的 `team/mode` 事件）下结束的子代理，另保留旧 `agent_teams_remove_member` 观察者；id 解析不到则跳过 |
 | `teamNotice` | `auto` | `auto` / `off`：对官方团队开关的只读探测。宿主开关关闭或读不到时，`auto` 在合同后追加一行提醒；`off` 不探测、不追加。插件永不写官方开关 |
@@ -159,7 +160,7 @@
 
 ## 审计与状态文件
 
-- `$DSH_HOME/dsh-leader/audit.jsonl`：append-only JSONL，按 `auditLogMaxMB` 轮转（当前 + 2 份归档）。轮转前重读归档目录并跳过（而非覆盖）其它写者的归档链，多写者不再互相丢记录；受阻或失败的轮转计入 `auditWriteFailures`。事件：`dispatch`、`route-gate`、`slice-conflict`、`subagent-start`、`subagent-end`、`session-disposed`、`team-retire`、`team-unavailable`、`archive`、`degraded`、`self-execution`。追加失败独立计数，经 `GET /state` 的 `auditCounts.auditWriteFailures` 暴露。
+- `$DSH_HOME/dsh-leader/audit.jsonl`：append-only JSONL，按 `auditLogMaxMB` 轮转（当前 + 2 份归档）。轮转前重读归档目录并跳过（而非覆盖）其它写者的归档链，多写者不再互相丢记录；受阻或失败的轮转计入 `auditWriteFailures`。事件：`dispatch`、`route-gate`、`slice-conflict`、`subagent-start`、`subagent-end`、`subagent-effort`、`session-disposed`、`team-retire`、`team-unavailable`、`archive`、`degraded`、`self-execution`。追加失败独立计数，经 `GET /state` 的 `auditCounts.auditWriteFailures` 暴露。
 - `$DSH_HOME/dsh-leader/session-state.json`：会话级开关（原子写；瞬时错误 `EACCES` / `EPERM` / `EBUSY` 短重试；与 `Object.prototype` 冲突的键在写入层拒绝）。
 - `$DSH_HOME/dsh-leader/runs.json`：已跟踪子代理台账，供启动时空闲扫描使用；每个带 session id 的已跟踪 run 都会写入（不再固定截断行数）。写入原子并与文件既有内容合并，多实例不再互相清掉对方的台账；已归档 / 清理的 run 不会被下次写回并复活。
 
@@ -168,7 +169,7 @@
 - 不摘工具、不改参数、不冒充物理限制；`deny` 不是沙箱。
 - 只按声明判冲突，不读磁盘、不验声明属实。
 - 团队退役归档是尽力而为：0.3.0 上只在父根会话确知处于团队模式时归档结束的子代理；旧路径仍是参数 / 结果 / `team/member` 映射能解析出 session id 才归档；解析不到只记 `degraded`，不猜。
-- 模型菜单行（`conversation.input.model.options`）未做：会话级开关走 `/leader on|off` 或 `POST /dsh-leader/api/session`。子代理递归深度、并行数与允许模型由 DSH 官方子智能体页设置，插件既不复制允许列表，也不接管默认模型。
+- 模型菜单行（`conversation.input.model.options`）未做：会话级开关走 `/leader on|off` 或 `POST /dsh-leader/api/session`。子代理递归深度、并行数、模型与允许列表由 DSH 官方子智能体页设置，插件既不复制允许列表，也不接管默认模型；它唯一拥有的子代理启动设置是上面的默认思考等级，且绝不覆盖每次显式传入的档位。
 
 ## 不做什么
 

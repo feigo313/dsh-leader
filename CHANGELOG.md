@@ -4,6 +4,22 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.7.2 - 2026-12-28
+
+### Added
+
+- **Subagent thinking-level control in the plugin settings page.** The first card now carries a **Subagent thinking level** picker beside the link to the official model settings. Choices are the `reasoning.efforts` the host declares for the official default subagent model (`defaultRoute()`), plus **Don't override** (the default, which writes nothing and leaves official/model behaviour untouched). Choosing a level stores it in the new runtime config key `subagentReasoningEffort` and exposes it through `GET /state`; `PATCH /config` rejects illegal effort ids. The official Subagent page remains the owner of subagent models and the allow-list.
+- **Applied to newly started official subagents through public host APIs.** On `subagent/start`, before the child's first prompt is submitted, the plugin calls the child Agent's `model.current()` / `model.select()` with the same provider/model and the configured effort — only for local `spawn` children and only when the target model declares that effort. An explicit per-call `reasoning_effort` wins; the static `tool-subagent.agentOptions.reasoningEffort` default can be overridden by this setting; `subagent_fork`, non-local providers and undeclared efforts are left untouched. Each attempt records a `subagent-effort` audit event.
+- **Model changes refresh the picker.** The list is re-read when the page regains focus/visibility and polled every 4 s while open, so switching the official default subagent model to any other model updates the displayed model and its available levels. A saved level that the new model no longer declares is marked "not declared by this model" and is not applied; the stored value is not rewritten automatically.
+
+### Fixed
+
+- **`GET /models` now honours the official default subagent model independently of `enabled` and the allow-list.** Previously, with model selection disabled or the default route outside `allowedModels`, the response used the first allowed route as `defaultModel` (for example: default GLM-5.3-Flash, selection off, allow-list still hy4-flash → wrong model and wrong effort choices). `defaultRoute()` is now read regardless of the switch, the explicit default is placed first in the candidate list, and it stays visible even when it is not an allowed route. The profile fallback parser also reads `defaultModel`.
+
+### Tests
+
+- `npm test` — **461/461** passing (was 444): new cases cover effort normalisation/matching, override/explicit/static/fork/non-local/undeclared precedence, runtime `subagent/start` application, static default discovery, config/HTTP validation, the picker UI, model-switch refresh, and the default-model source regression.
+
 ## 0.7.1 - 2026-12-27
 
 ### Compatibility

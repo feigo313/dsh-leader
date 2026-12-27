@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url'
 import { normalizeConfig } from './lib/config.js'
 import { createEffortCatalog } from './lib/effort-catalog.js'
 import { createModelsSource, normalizeModelList } from './lib/models-source.js'
+import { planSubagentEffort, findStaticSubagentEffort } from './lib/subagent-effort.js'
 import { auditLogPath, createAuditLog } from './lib/audit.js'
 import { createRuntimeConfig } from './lib/runtime-config.js'
 import { createHttpApi } from './lib/http-api.js'
@@ -1480,9 +1481,84 @@ export function createLeaderRuntime(options = {}) {
     return { run, reason: null }
   }
 
+  /**
+   * 官方静态 tool-subagent 配置里的默认档位（只读）：用于区分「官方静态默认」
+   * 与「调用方显式传入的 reasoning_effort」。读不到返回 ''（不猜）。
+   */
+  function staticSubagentEffort(providerName) {
+    if (typeof options.staticSubagentEffort === 'function') {
+      try { return options.staticSubagentEffort(providerName) ?? '' } catch { return '' }
+    }
+    try {
+      const editor = typeof options.ctx?.get === 'function' ? options.ctx.get('configEditor', false) : null
+      return findStaticSubagentEffort(editor, providerName)
+    } catch {
+      return ''
+    }
+  }
+
+  /**
+   * 0.7.2：子智能体默认思考等级。在 subagent/start 的同一次同步派发里，用宿主
+   * Agent 的公开 `model.current()` / `model.select()` 修改刚建好的子代理选择；
+   * 此时它的模型路由已由官方插件决定、首条消息尚未提交。只读配置 + 官方 API，不写官方文件。
+   */
+  function applySubagentEffort(info) {
+    try {
+      const configured = cfg().subagentReasoningEffort
+      if (typeof configured !== 'string' || configured === '') return
+      if (!isPlainObject(info) || info.local !== true || info.provider !== 'spawn') return
+      const child = rootAgentOf(asString(info.id))
+      const model = child && child.model
+      if (!model || typeof model.current !== 'function' || typeof model.select !== 'function') {
+        record({ event: 'subagent-effort', runId: asString(info.runId), id: asString(info.id), action: 'skipped', reason: 'host-api-unavailable' })
+        return
+      }
+      const current = model.current()
+      if (!current || typeof current !== 'object') return
+      const declared = effortCatalog.lookup(current.provider, current.model)
+      const plan = planSubagentEffort({
+        configured,
+        provider: info.provider,
+        local: info.local,
+        current,
+        staticEffort: staticSubagentEffort(info.provider),
+        declaredEfforts: declared && Array.isArray(declared.efforts) ? declared.efforts : [],
+      })
+      if (plan.action !== 'apply') {
+        record({
+          event: 'subagent-effort',
+          runId: asString(info.runId),
+          id: asString(info.id),
+          action: 'skipped',
+          reason: plan.reason,
+          provider: current.provider,
+          model: current.model,
+          desired: configured,
+        })
+        if (plan.reason === 'undeclared') {
+          try { Promise.resolve(effortCatalog.refresh(false)).catch(() => {}) } catch { /* 下一轮再读 */ }
+        }
+        return
+      }
+      model.select(plan.selection)
+      record({
+        event: 'subagent-effort',
+        runId: asString(info.runId),
+        id: asString(info.id),
+        action: 'applied',
+        provider: plan.selection.provider,
+        model: plan.selection.model,
+        effort: plan.selection.reasoningEffort,
+      })
+    } catch (error) {
+      degrade('subagent-effort', error)
+    }
+  }
+
   function onSubagentStart(info) {
     try {
       if (!isPlainObject(info)) return
+      applySubagentEffort(info)
       const childSessionId = asString(info.id)
       const parentSessionId = asString(info.parentSessionId)
       let runId = asString(info.runId)

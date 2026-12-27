@@ -74,12 +74,20 @@ window.__ModuleLoader__.load({
          for depth, concurrency and model selection. */
       "guide.title": m("子智能体设置", "Subagent Settings"),
       "guide.desc": m(
-        "子代理递归深度、并行数量、子代理模型都在 DSH 官方「子智能体」页设置；设置一次，全工作区生效。",
-        "Subagent depth, concurrency limit and subagent models are configured in DSH's official \"Subagent\" page — set once, applies workspace-wide."),
+        "子代理递归深度、并行数量与子代理模型仍由 DSH 官方「子智能体」页管理；子智能体默认思考等级在这里选，保存后对之后启动的子代理生效。",
+        "Subagent depth, concurrency and subagent models stay in DSH's official \"Subagent\" page; pick the default subagent thinking level here — it applies to subagents started afterwards."),
       "guide.risk": m(
         "用本插件并行派活可以更快完成任务，但也会更快消耗 token 或套餐额度；并行数量请到官方「子智能体」页按需设置。",
         "Delegating in parallel with this plugin finishes work faster, but also consumes your token quota / subscription plan faster — set the concurrency on DSH's official \"Subagent\" page to suit your needs."),
-      "guide.open": m("打开插件页", "Open Plugins"),
+      "guide.open": m("官方模型设置", "Official model settings"),
+      "guide.effort.label": m("子智能体思考等级", "Subagent thinking level"),
+      "guide.effort.default": m("不覆盖（跟随官方 / 模型默认）", "Don't override (official / model default)"),
+      "guide.effort.model": m("当前官方默认子代理模型：", "Official default subagent model: "),
+      "guide.effort.modelNone": m("读不到官方默认子代理模型", "Official default subagent model unavailable"),
+      "guide.effort.undeclared": m("当前官方默认子代理模型没有声明可用的思考档位（或已选档位不在声明内）；请先到官方「子智能体」页选择支持思考等级的默认模型。", "The official default subagent model declares no usable thinking levels (or the saved level is not declared); choose a reasoning-capable default model on the official Subagent page first."),
+      "guide.effort.unavailable": m("暂时读不到宿主声明的思考档位；现在只能选择不覆盖。", "Host-declared thinking levels are unavailable right now; only 'Don't override' can be selected."),
+      "guide.effort.custom": m("（当前模型未声明）", " (not declared by this model)"),
+      "guide.effort.hint": m("候选档位取自官方默认子代理模型在宿主声明的 efforts；只作用于之后启动的官方 spawn 子代理，显式指定的 reasoning_effort 与 subagent_fork 不受影响。", "Choices come from the efforts the host declares for the official default subagent model. Applies only to official spawn subagents started afterwards; an explicit reasoning_effort and subagent_fork are left alone."),
 
       /* Card 3 — Governance Strength. */
       "gov.title": m("门禁强度", "Gate Strictness"),
@@ -339,6 +347,25 @@ window.__ModuleLoader__.load({
     const STAR_THEMES = ["collapse", "advent", "overclock", "king"]
     function normalizeStarTheme(value) {
       return value === "advent" || value === "overclock" || value === "king" ? value : "collapse"
+    }
+
+    /* /models 轮询的变更签名：官方默认子代理模型或被选模型的声明档位一变就不同。 */
+    function subagentModelsSignature(value) {
+      try {
+        if (value === null || typeof value !== "object") return ""
+        const models = Array.isArray(value.models) ? value.models : []
+        return JSON.stringify([
+          typeof value.source === "string" ? value.source : "",
+          typeof value.defaultModel === "string" ? value.defaultModel : "",
+          value.degraded === true,
+          models.map((item) => [
+            item && item.id,
+            item && Array.isArray(item.efforts) ? item.efforts : [],
+          ]),
+        ])
+      } catch (error) {
+        return ""
+      }
     }
 
     const ThemeRuntime = (function () {
@@ -2815,13 +2842,16 @@ function orbitGlyph(suffix,opt){
       const [archiveOn, setArchiveOn] = useState(null)
       const [showInputToggle, setShowInputToggle] = useState(null)
       const [starTheme, setStarTheme] = useState("collapse")
+      const [subagentEffort, setSubagentEffort] = useState("")
+      const [subagentModels, setSubagentModels] = useState(null)
+      const subagentModelsSig = useRef("")
       const hostTone = useHostTone()
       const [windowMinutes, setWindowMinutes] = useState(DEFAULT_REUSE_MINUTES)
       const [windowDraft, setWindowDraft] = useState(String(DEFAULT_REUSE_MINUTES))
       const [saving, setSaving] = useState(null)
       const [saveError, setSaveError] = useState(null)
       const savingRef = useRef(null)
-      const saveSeq = useRef({ governance: 0, archive: 0, window: 0, ui: 0 })
+      const saveSeq = useRef({ governance: 0, archive: 0, window: 0, ui: 0, effort: 0 })
       const previewSoundAt = useRef(0)
 
       /* 从更新提示跳进来时，页面挂载后把「输入栏星标」里的主题区滚到视野中间。 */
@@ -2862,6 +2892,9 @@ function orbitGlyph(suffix,opt){
             setWindowMinutes(minutes)
             setWindowDraft(String(minutes))
           }
+          if (savingRef.current !== "effort") {
+            setSubagentEffort(typeof data.subagentReasoningEffort === "string" ? data.subagentReasoningEffort : "")
+          }
         } catch (error) {
           if (seq !== stateSeq.current) return
           if (!hasData.current) setStateError(messageOf(error, t))
@@ -2874,6 +2907,48 @@ function orbitGlyph(suffix,opt){
         loadState()
         return () => { stateSeq.current += 1 }
       }, [loadState])
+
+      /* 子智能体模型归官方页管：在那边换了默认模型，本页的档位候选要跟着换。
+         切回窗口 / 标签页可见时立刻重读，页内开着时每 4s 轻量轮询 /models；
+         签名不变就不 setState，避免无谓重绘。读失败保留上一份已知目录。 */
+      useEffect(() => {
+        let live = true
+        const syncModels = async () => {
+          try {
+            const catalog = await requestJson("/models", undefined, t)
+            if (!live) return
+            const signature = subagentModelsSignature(catalog)
+            if (signature !== subagentModelsSig.current) {
+              subagentModelsSig.current = signature
+              setSubagentModels(catalog)
+            }
+          } catch (error) {
+            /* Advisory only: keep the last known catalog on a failed read. */
+          }
+        }
+        const onVisible = () => {
+          if (typeof document !== "undefined" && document.visibilityState === "hidden") return
+          syncModels()
+        }
+        const win = typeof window !== "undefined" && window && typeof window.addEventListener === "function" ? window : null
+        if (win) win.addEventListener("focus", onVisible)
+        if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+          document.addEventListener("visibilitychange", onVisible)
+          document.addEventListener("focusin", onVisible)
+        }
+        syncModels()
+        const timer = setInterval(syncModels, 4000)
+        if (timer && typeof timer.unref === "function") timer.unref()
+        return () => {
+          live = false
+          if (win) win.removeEventListener("focus", onVisible)
+          if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+            document.removeEventListener("visibilitychange", onVisible)
+            document.removeEventListener("focusin", onVisible)
+          }
+          clearInterval(timer)
+        }
+      }, [t])
 
       const beginSave = (field) => {
         const seq = (saveSeq.current[field] += 1)
@@ -3016,6 +3091,37 @@ function orbitGlyph(suffix,opt){
           if (seq === saveSeq.current[field]) {
             setStarTheme(previous)
             fireStarTheme(previous)
+            setSaveError({ field: field, message: messageOf(error, t) })
+          }
+        } finally {
+          endSave(field, seq)
+        }
+      }
+
+      /* 子智能体默认思考等级：只写本插件的 subagentReasoningEffort；
+         宿主在之后每个官方 spawn 子代理启动时由服务端应用，不写官方配置。 */
+      const saveSubagentEffort = async (nextEffort) => {
+        const value = typeof nextEffort === "string" ? nextEffort : ""
+        if (value === subagentEffort) return
+        const field = "effort"
+        const seq = beginSave(field)
+        const previous = subagentEffort
+        setSubagentEffort(value)
+        try {
+          const body = await requestJson("/config", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ subagentReasoningEffort: value }),
+          }, t)
+          if (seq !== saveSeq.current[field]) return
+          const config = configOf(body)
+          const resolved = config !== null && typeof config.subagentReasoningEffort === "string"
+            ? config.subagentReasoningEffort
+            : value
+          setSubagentEffort(resolved)
+        } catch (error) {
+          if (seq === saveSeq.current[field]) {
+            setSubagentEffort(previous)
             setSaveError({ field: field, message: messageOf(error, t) })
           }
         } finally {
@@ -3213,6 +3319,56 @@ function orbitGlyph(suffix,opt){
           archiveHint))
 
       const openSubagent = props.openSubagent
+      const effortCatalog = subagentModels !== null && typeof subagentModels === "object" ? subagentModels : null
+      const effortModels = effortCatalog !== null && Array.isArray(effortCatalog.models) ? effortCatalog.models : []
+      const effortDefaultId = effortCatalog !== null && typeof effortCatalog.defaultModel === "string" ? effortCatalog.defaultModel : null
+      const effortDefaultEntry = effortModels.find((item) => item && item.id === effortDefaultId) || effortModels[0] || null
+      const effortDeclared = effortDefaultEntry !== null && Array.isArray(effortDefaultEntry.efforts)
+        ? effortDefaultEntry.efforts.filter((id) => typeof id === "string" && id.length > 0)
+        : []
+      const storedEffort = typeof subagentEffort === "string" ? subagentEffort : ""
+      const effortUndeclared = storedEffort !== "" && !effortDeclared.includes(storedEffort)
+      const effortChoices = [""].concat(effortDeclared)
+      if (effortUndeclared) effortChoices.push(storedEffort)
+      const effortDisabled = controlsBusy || data === null
+      const effortCatalogKnown = effortCatalog !== null
+        && effortCatalog.source !== "unavailable"
+        && effortCatalog.degraded !== true
+      const effortControl = h("div", {
+        style: S.seg,
+        role: "radiogroup",
+        "aria-label": t("guide.effort.label"),
+        "data-dsh-leader-seg": "subagent-effort",
+      }, effortChoices.map((value) => {
+        const active = storedEffort === value
+        const label = value === ""
+          ? t("guide.effort.default")
+          : value + (effortUndeclared && value === storedEffort ? t("guide.effort.custom") : "")
+        return h("label", {
+          key: value === "" ? "__default__" : value,
+          "data-dsh-leader-effort-option": value === "" ? "default" : value,
+          style: effortDisabled ? S.segItemDisabled : active ? S.segItemActive : S.segItem,
+        },
+        h("input", {
+          type: "radio",
+          name: "dsh-leader-subagent-effort",
+          value: value,
+          checked: active,
+          disabled: effortDisabled,
+          style: S.segInput,
+          onChange: () => { saveSubagentEffort(value) },
+        }),
+        label)
+      }))
+      const effortModelLine = effortCatalogKnown && effortDefaultEntry !== null
+        ? t("guide.effort.model") + effortDefaultEntry.id
+        : t("guide.effort.modelNone")
+      const effortNote = !effortCatalogKnown
+        ? t("guide.effort.unavailable")
+        : (effortDeclared.length === 0 || effortUndeclared ? t("guide.effort.undeclared") : "")
+      const guideAlert = saveError !== null && saveError.field === "effort"
+        ? h("div", { role: "alert", style: S.cardAlert, "data-dsh-leader-save-error": "effort" }, saveError.message)
+        : null
       const guideCard = h("div", { style: S.card, "data-dsh-leader-card": "guide" },
         h("div", { style: S.headerBlock },
           h("div", { style: S.titleRow },
@@ -3226,7 +3382,18 @@ function orbitGlyph(suffix,opt){
               }, t("guide.open"))
               : null),
           h("p", { style: S.cardDesc, "data-dsh-leader-guide": "desc" }, t("guide.desc")),
-          h("p", { style: S.noteSpaced, "data-dsh-leader-guide": "risk" }, t("guide.risk"))))
+          h("p", { style: S.noteSpaced, "data-dsh-leader-guide": "risk" }, t("guide.risk")),
+          guideAlert),
+        h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "guide" }),
+        h("div", { style: S.cardBody, "aria-busy": controlsBusy ? "true" : undefined },
+          h("div", { style: S.segRow, "data-dsh-leader-effort-row": "1" },
+            h("span", { style: S.controlLabel }, t("guide.effort.label")),
+            effortControl),
+          h("p", { style: S.noteSpaced, "data-dsh-leader-effort-model": "1" }, effortModelLine),
+          effortNote !== ""
+            ? h("p", { style: S.noteSpaced, "data-dsh-leader-effort-note": "1", role: "status" }, effortNote)
+            : null,
+          h("p", { style: S.noteSpaced, "data-dsh-leader-effort-hint": "1" }, t("guide.effort.hint"))))
 
       /* ---------- Card 2: Input-bar star — visibility + theme ---------- */
       const uiKnown = showInputToggle !== null

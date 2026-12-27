@@ -272,7 +272,7 @@ function serveApi(t, options = {}) {
   const gates = []
   let sessionValue = "session" in options ? options.session : { enabled: true, overridden: false }
   let stateValue = "state" in options ? options.state : STATE
-  const modelsValue = "models" in options ? options.models : MODELS
+  let modelsValue = "models" in options ? options.models : MODELS
   const answer = (value) => {
     if (value instanceof Error) throw value
     if (value && Number.isInteger(value.httpStatus)) {
@@ -324,6 +324,7 @@ function serveApi(t, options = {}) {
     sessionCalls: () => calls.filter((call) => call.url.indexOf("/session") !== -1),
     postSessionCalls: () => calls.filter((call) => call.url.endsWith("/session") && call.init && call.init.method === "POST"),
     enqueueSession: (value) => { sessionValue = value },
+    setModels: (value) => { modelsValue = value },
     stateCalls: () => calls.filter((call) => call.url.endsWith("/state")),
     modelCalls: () => calls.filter((call) => call.url.endsWith("/models")),
     configCalls: () => calls.filter((call) => call.url.endsWith("/config")),
@@ -429,7 +430,7 @@ test("插件详情页：只注册 plugins.detail.section，引导卡 + 三张配
 
   const guide = cardOf(tree, "guide")
   assert.match(textOf(guide), /Subagent Settings/)
-  assert.match(textOf(oneAttr(guide, "data-dsh-leader-guide", "desc")), /configured in DSH's official "Subagent" page — set once, applies workspace-wide./)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-guide", "desc")), /Subagent depth, concurrency and subagent models stay in DSH's official "Subagent" page; pick the default subagent thinking level here/)
   assert.match(textOf(oneAttr(guide, "data-dsh-leader-guide", "risk")), /consumes your token quota \/ subscription plan faster/)
   assert.match(textOf(cardOf(tree, "governance")), /Gate Strictness/)
   assert.match(textOf(cardOf(tree, "archive")), /Subagent Archive/)
@@ -468,7 +469,7 @@ test("引导卡：pluginNavigation.openList 存在时按钮可见且点击调用
   const mounted = await mount(t, { pluginNavigation })
   const button = oneAttr(cardOf(mounted.tree, "guide"), "data-dsh-leader-guide", "open")
   assert.equal(button.type, "button")
-  assert.match(textOf(button), /Open Plugins/)
+  assert.match(textOf(button), /Official model settings/)
   await button.props.onClick()
   assert.equal(calls, 1, "openList called exactly once")
 })
@@ -615,6 +616,103 @@ test("引导卡：openItem 抛错时退回内部导航，内部导航也不可�
   })
   await oneAttr(cardOf(withoutInternal.tree, "guide"), "data-dsh-leader-guide", "open").props.onClick()
   assert.deepEqual(openListCalls, [["openList"]], "last resort is still the public plugins list")
+})
+
+/* —— 引导卡：子智能体默认思考等级（0.7.2） —— */
+
+const effortOptionOf = (card, value) => oneAttr(card, "data-dsh-leader-effort-option", value)
+
+test("引导卡：思考等级只列官方默认子代理模型在宿主声明的档位，默认不覆盖", async (t) => {
+  const mounted = await mount(t)
+  const guide = cardOf(mounted.tree, "guide")
+  assert.match(textOf(guide), /Subagent thinking level/)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-model", "1")), /provider-a\/model-x/)
+  const choices = ["default", "low", "high"].map((value) => effortOptionOf(guide, value))
+  assert.deepEqual(choices.map((label) => !!label), [true, true, true])
+  assert.equal(findAll(guide, (node) => node.props && node.props["data-dsh-leader-effort-option"] === "medium").length, 0, "undeclared efforts are never offered")
+  assert.equal(radioOf(effortOptionOf(guide, "default")).props.checked, true)
+  assert.equal(radioOf(effortOptionOf(guide, "high")).props.checked, false)
+  assert.match(textOf(guide), /Choices come from the efforts the host declares/)
+  assert.equal(mounted.server.configCalls().length, 0, "mount never writes")
+})
+
+test("引导卡：选择思考等级 PATCH subagentReasoningEffort 并回显；失败回滚并报错", async (t) => {
+  const mounted = await mount(t, { state: Object.assign({}, STATE, { subagentReasoningEffort: "" }) })
+  let tree = await mounted.render()
+  mounted.server.enqueueConfig({ ok: true, config: { subagentReasoningEffort: "high" } })
+  await radioOf(effortOptionOf(cardOf(tree, "guide"), "high")).props.onChange()
+  await flush()
+  tree = await mounted.render()
+  let calls = mounted.server.configCalls()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].init.method, "PATCH")
+  assert.deepEqual(JSON.parse(calls[0].init.body), { subagentReasoningEffort: "high" })
+  assert.equal(radioOf(effortOptionOf(cardOf(tree, "guide"), "high")).props.checked, true)
+
+  mounted.server.enqueueConfig(new Error("disk full"))
+  await radioOf(effortOptionOf(cardOf(tree, "guide"), "low")).props.onChange()
+  await flush()
+  tree = await mounted.render()
+  const guide = cardOf(tree, "guide")
+  assert.equal(radioOf(effortOptionOf(guide, "high")).props.checked, true, "failed write rolls back to high")
+  assert.ok(oneAttr(tree, "data-dsh-leader-save-error", "effort"))
+  assert.match(textOf(oneAttr(tree, "data-dsh-leader-save-error", "effort")), /disk full/)
+})
+
+test("引导卡：已存档位不在声明内时仍显示并标出未声明；读不到档位时只给不覆盖", async (t) => {
+  const stored = await mount(t, { state: Object.assign({}, STATE, { subagentReasoningEffort: "max" }) })
+  let guide = cardOf(stored.tree, "guide")
+  assert.match(textOf(effortOptionOf(guide, "max")), /not declared by this model/)
+  assert.equal(radioOf(effortOptionOf(guide, "max")).props.checked, true)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1")), /declares no usable thinking levels/)
+
+  const unavailable = await mount(t, { models: { models: [], source: "unavailable", degraded: true, effortSource: "unavailable" } })
+  guide = cardOf(unavailable.tree, "guide")
+  assert.equal(findAll(guide, (node) => node.props && node.props["data-dsh-leader-effort-option"] === "high").length, 0)
+  assert.ok(effortOptionOf(guide, "default"))
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1")), /thinking levels are unavailable right now/)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-model", "1")), /unavailable/)
+})
+
+test("引导卡：官方默认子代理模型换成 glm5.3 后，档位选项跟着新模型刷新；旧档位不声明时标出且不静默改写", async (t) => {
+  const events = windowEvents()
+  const mounted = await mount(t, {
+    windowExtra: events,
+    state: Object.assign({}, STATE, { subagentReasoningEffort: "none" }),
+  })
+  let guide = cardOf(mounted.tree, "guide")
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-model", "1")), /provider-a\/model-x/)
+  assert.ok(effortOptionOf(guide, "low"))
+  assert.ok(effortOptionOf(guide, "high"))
+  const before = mounted.server.modelCalls().length
+
+  mounted.server.setModels({
+    models: [
+      { provider: "provider-b", model: "glm5.3", id: "provider-b/glm5.3", efforts: ["medium", "high", "max"], declared: true },
+      { provider: "provider-a", model: "model-x", id: "provider-a/model-x", efforts: ["low", "high"], declared: true },
+    ],
+    defaultModel: "provider-b/glm5.3",
+    enabled: true,
+    selectionDisabled: false,
+    source: "host-service",
+  })
+  events.dispatchEvent({ type: "focus" })
+  await flush()
+  const tree = await mounted.render()
+  guide = cardOf(tree, "guide")
+  assert.ok(mounted.server.modelCalls().length > before, "focus re-reads /models")
+  const modelLine = textOf(oneAttr(guide, "data-dsh-leader-effort-model", "1"))
+  assert.match(modelLine, /provider-b\/glm5\.3/)
+  for (const value of ["medium", "high", "max"]) assert.ok(effortOptionOf(guide, value), value + " follows the new model")
+  assert.equal(findAll(guide, (node) => node.props && node.props["data-dsh-leader-effort-option"] === "low").length, 0, "old model-only levels disappear")
+  assert.match(textOf(effortOptionOf(guide, "none")), /not declared by this model/, "stale saved level is flagged, not silently rewritten")
+  assert.equal(radioOf(effortOptionOf(guide, "none")).props.checked, true)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1")), /declares no usable thinking levels/)
+  assert.equal(mounted.server.configCalls().length, 0, "following the model never writes config by itself")
+
+  events.dispatchEvent({ type: "focus" })
+  await flush()
+  assert.equal(mounted.server.modelCalls().length, before + 2, "polling still reads /models; UI state is signature-deduped")
 })
 
 /* —— 卡 2：治理强度 —— */
@@ -892,10 +990,10 @@ test("治理写失败：只出错误行，徽标不回退", async (t) => {
   assert.equal(radioOf(tierLabelOf(card, "standard")).props.checked, true)
 })
 
-test("刷新入口已移除：挂载只读 /state 一次，无 /models 请求、无手动刷新", async (t) => {
+test("刷新入口已移除：挂载只读 /state 与 /models 各一次，无手动刷新", async (t) => {
   const mounted = await mount(t)
   assert.equal(mounted.server.stateCalls().length, 1, "mount reads /state once")
-  assert.equal(mounted.server.modelCalls().length, 0, "no /models request after removing the model card")
+  assert.equal(mounted.server.modelCalls().length, 1, "the subagent effort control reads declared levels once")
   assert.equal(attrCount(mounted.tree, "data-dsh-leader-refresh", "refresh"), 0)
   assert.equal(mounted.server.configCalls().length, 0, "mount never writes")
   assert.equal(tagTextOf(gateOf(cardOf(mounted.tree, "governance"), "routeGate")), "audit")
@@ -930,7 +1028,7 @@ test("中文 locale：引导卡、门禁、归档、输入栏显示卡全部中�
   const ui = cardOf(tree, "ui")
 
   assert.match(textOf(guide), /子智能体设置/)
-  assert.match(textOf(oneAttr(guide, "data-dsh-leader-guide", "desc")), /子代理递归深度、并行数量、子代理模型都在 DSH 官方「子智能体」页设置；设置一次，全工作区生效。/)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-guide", "desc")), /子代理递归深度、并行数量与子代理模型仍由 DSH 官方「子智能体」页管理；子智能体默认思考等级在这里选，保存后对之后启动的子代理生效。/)
   assert.match(textOf(oneAttr(guide, "data-dsh-leader-guide", "risk")), /用本插件并行派活可以更快完成任务，但也会更快消耗 token 或套餐额度/)
   assert.match(textOf(gov), /门禁强度/)
   assert.deepEqual(["loose", "standard", "strict"].map((tier) => textOf(tierLabelOf(gov, tier))), ["宽松", "标准", "严格"])
