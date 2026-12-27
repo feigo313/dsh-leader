@@ -1,8 +1,8 @@
 # dsh-leader 项目上下文
 
-> 2026-12-25 发布状态：0.7.0 已全量发布——发版提交 `198aecc` + annotated tag `v0.7.0`（远端 tag 对象 `7600e8e`）已推 `origin/main`；npm 官方源 `latest = 0.7.0`（tarball 200，`dist.shasum 10ab1d9f…` 与 tag 打出的包一致）；GitHub Release `v0.7.0` 带 `dsh-leader-0.7.0.tgz`（769,450 B，下载 SHA256 与本地一致）；市场 PR #25169 已于 2026-12-21 合并。`npm test` 441/441。
-> 2026-12-27 晚快照（+08）：本机桌面宿主已是 **0.4.0-rc.1**（exe/asar mtime 12-27 00:14:34）；`dsh-leader` 工作树基于 `b467f4d` 备好 **0.7.1 兼容版（未提交、未 push、未 tag、未 npm publish；npm latest 仍 0.7.0）**：`engines.dsh` 新增 `>=0.4.0-rc.1 <0.5.0-0`，客户端引导卡优先公开 `pluginNavigation.openItem("subagent")`，README/CHANGELOG/market-entry 双语同步。复核：`npm test` 444/444；`compat-check` 对 rc.1 依赖树 PASS（18 OK + 1 NOTE 误报）；隔离 rc.1 宿主实跑 0.7.1 API 返回 200；实机插件已加载（路由 401、运行时文件更新、`themeNoticeVersion:"0.7.1"`）。证据见 `docs/HOST-COMPAT-0.4.0-RC1.md` §9。
-> 快照：2026-12-25 上午（+08）· `main` @ 0.7.0 发布线（发版提交 `198aecc`；其后 `9a47263` / `7637e70` / `0a4d93e` 为市场截图提交，本 CONTEXT 提交随后）· 本机桌面宿主 0.3.0-rc.4 兼容复核 PASS、暂不发兼容补丁（Boss 2026-12-17 定）
+> 2026-12-27 发布状态：**0.7.1 已全量发布**——发版提交 `438e5a3` + annotated tag `v0.7.1`（远端 tag 对象 `b72d6b5` → `438e5a3`）已推 `origin/main`；npm 官方源 `latest = 0.7.1`（tarball 200，`dist.shasum d15cc5c9…`，SHA256 `3487c4ac…` 与 tag 打出的包、GitHub Release 下载一致）；GitHub Release `v0.7.1` 带 `dsh-leader-0.7.1.tgz`（772,244 B）；市场 PR **#27194 已创建**（CI 排队中，待合并收口）；`npm test` 444/444。详见 §2 与 §7 第 14 条。
+> 2026-12-27 晚快照（+08）：本机桌面宿主已是 **0.4.0-rc.1**（exe/asar mtime 12-27 00:14:34）；0.7.1 为 0.4 线兼容版：`engines.dsh` 新增 `>=0.4.0-rc.1 <0.5.0-0`，客户端引导卡优先公开 `pluginNavigation.openItem("subagent")`，README/CHANGELOG/market-entry 双语同步。复核：`npm test` 444/444；`compat-check` 对 rc.1 依赖树 PASS（18 OK + 1 NOTE 误报）；隔离 rc.1 宿主实跑 0.7.1 API 返回 200；实机插件已加载（路由 401、运行时文件更新、`themeNoticeVersion:"0.7.1"`）。证据见 `docs/HOST-COMPAT-0.4.0-RC1.md` §9。
+> 历史快照：2026-12-25 · `main` @ 0.7.0 发布线（发版提交 `198aecc`；tag `v0.7.0`；npm 与 GitHub Release 均 0.7.0；市场 PR #25169 已合并）；本机桌面宿主当时为 0.3.0-rc.4。
 > 来源：CHANGELOG 0.5.3–0.6.2、git/gh/npm 现场查询、宿主 asar 解包核对、npm 宿主依赖树实装、`$DSH_HOME/dsh-leader` 运行态、Boss 2026-12-16 全局规则（Watt Toolkit 网络自愈）、2026-12-17 宿主 rc.4 现场复核。
 > 读法：`AGENTS.md` 是操作规则；本文件是接手前的现状与易错点；逐版历史看 `CHANGELOG.md`。不要把本文件当对外文案。
 
@@ -16,15 +16,15 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 | 端 | 状态 |
 | --- | --- |
-| 仓库 | `package.json` 0.7.0；发版提交 `198aecc`（后续 docs 提交 `9a47263` / `7637e70` / `0a4d93e` 与 CONTEXT 提交已在 `origin/main`）；annotated tag `v0.7.0`（远端 tag 对象 `7600e8e` → commit `198aecc`，本地同名 tag） |
-| GitHub Release | `dsh-leader 0.7.0 - four star themes, redesigned settings page and update notice`，2026-12-25，带 `dsh-leader-0.7.0.tgz`（769,450 B；下载 SHA256 `4f699ca7…` 与本地包一致） |
-| npm | 官方源 `latest = 0.7.0`（2026-12-25 10:12:10 +08 可见，tarball 约 10:15 起 200、包内 version 0.7.0、README 含四主题、CHANGELOG 0.7.0 已核对；`dist.shasum 10ab1d9fbc7fa3c405b4f33f3772dd6e14ee56a5` 与 tag `v0.7.0` 打出的包一致；本次 packument 未记 `gitHead`；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
-| 市场条目 | PR **#25169 已 MERGED**（2026-12-21 16:39 UTC）；upstream `data/plugins/feigo313__dsh-leader.yml` 与本地 `docs/market-entry.yml` 逐字节一致（0.7.0 描述）；0.6.2 的 #23694 也已 MERGED；当前无待处理市场 PR |
-| 测试 | `npm test` = **441/441**；无 lint / typecheck / build |
+| 仓库 | `package.json` 0.7.1；发版提交 `438e5a3`（已推 `origin/main`）；annotated tag `v0.7.1`（本地/远端 tag 对象 `b72d6b5` → commit `438e5a3`） |
+| GitHub Release | `dsh-leader 0.7.1 - DeepSeek Harness 0.4.0-rc.1 compatibility`，2026-12-27，带 `dsh-leader-0.7.1.tgz`（772,244 B；SHA-256 `3487c4ac367e3f590ebc5b92d39d38553bebe70e3d57db9d49f0a87f3d0c5fcc`；`gh release download` 实测与本地包一致） |
+| npm | 官方源 `latest = 0.7.1`（2026-12-27 21:02–21:03 +08 可见，tarball 200；包内 version 0.7.1、`engines.dsh` 含 0.4 分支；`dist.shasum d15cc5c9f920d1c45b5ba9a07c3309dc2a7c3556`、SHA-256 `3487c4ac…` 与 tag `v0.7.1` 打出的包一致；本次 packument 未记 `gitHead`；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
+| 市场条目 | PR **#27194 OPEN**（2026-12-27 创建，`update-feigo313-dsh-leader-0.7.1`，仅改 `data/plugins/feigo313__dsh-leader.yml`，blob `ba9f3ee9…` 与本地 `docs/market-entry.yml`@`438e5a3` 逐字节一致；CI `check` 排队，待合并即三端收口）；历史 #25169（0.7.0）已 MERGED |
+| 测试 | `npm test` = **444/444**；无 lint / typecheck / build |
 
 发布链：改版本 → 双语 CHANGELOG/README + market-entry → 重钉 `package.json.readme` → commit → annotated tag → `npm publish` → push → GitHub Release → 市场 PR。每一步出站都要 Boss 明确授权。
 
-> 2026-12-25：**0.7.0 发布收尾完成**——12-21 只推了 main 与 tag 并合并了市场 PR #25169，漏了 npm 与 GitHub Release；本日获 Boss 明确授权后补齐：从 tag `v0.7.0` 建独立 worktree 打包发布 npm（与线上 tarball shasum 一致），创建 GitHub Release 并上传 `dsh-leader-0.7.0.tgz`（SHA256 与本地包一致）。教训：**发版完成以 npm tarball 200、GitHub Release 资产可下载、市场条目合并三端验真为准，tag/main 推完不等于发版完成。**
+> 2026-12-27：**0.7.1 全端发布**——获 Boss 明确授权（「全部端都 push」）后：`git tag -a v0.7.1` 并推 tag；从 tag 建独立 worktree（`.release-tmp/wt-0.7.1`）复跑 444/444 并 `npm pack`；`npm publish` 官方源并轮询到 `latest=0.7.1`、tarball 200、下载 SHA-256 与本地一致；`gh release create v0.7.1` 上传 tgz 并实测下载一致；在 `G:\awesome-dsh-plugin` 从 `upstream/main` 建分支提交条目并提 PR #27194。**教训（2026-12-27）：发版/推送是全部端（main、tag、npm、GitHub Release、市场 PR）一起，不能只推 main 就报完成；Boss 说「push / 推送」在发版语境下指全部端。**
 
 > 2026-12-16 晚：**0.6.2 已全量发布**——tag `v0.6.2`（commit `d86cb10`）已推、npm 官方源 latest 0.6.2、GitHub Release v0.6.2（带 `dsh-leader-0.6.2.tgz`）、市场 PR #23694 已提（旧 #23555/#23637 已关，只留最新）；内容为合同 §0/§1b 禁 wait_agent 干等 + 0.3.0 rc.2/rc.3 兼容补齐。
 
@@ -107,7 +107,7 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 11. **市场 PR**：#25169（0.7.0）已 MERGED（2026-12-21），#23694（0.6.2）已 MERGED；当前没有待处理的市场 PR。
 12. **宿主兼容决策（2026-12-17，Boss 定）**：rc.4 复核无破坏性兼容问题，**暂不发 patch / 不发版**；等下次遇到问题或升级时一起发，**下次发版直接兼容到宿主 0.3.0-rc.5**。发版前先按 rc.5 现场核对实际版本与 compat-check。
 13. **0.7.0 发版 todo**：已完成（2026-12-25 收尾：tag `v0.7.0` → `198aecc`；npm 官方源 latest 0.7.0 且 tarball 200/包内容已核；GitHub Release `v0.7.0` 带 `dsh-leader-0.7.0.tgz`；市场 PR #25169 已合并；`npm test` 441/441）。本机工作区 `screenshots.json` 与 `screenshots/` 尚有未提交改动（市场截图后续调整），不属于发版内容，未动。
-14. **0.4.0-rc.1 适配（0.7.1）待 Boss 决定发版**：工作树改动=`package.json`（版本/engines/readme 重钉）、`client.js`、`test/client-render.test.mjs`、`README.md`/`README.zh.md`、`CHANGELOG.md`/`CHANGELOG.zh.md`、`docs/market-entry.yml`、新文件 `docs/HOST-COMPAT-0.4.0-RC1.md`、本文件。未 commit、未 tag、未 push、未 npm publish；npm latest 仍 0.7.0。发版需先获 Boss 明确授权，再走「commit → annotated tag → npm publish → push → GitHub Release → 市场 PR」全链，三端验真（npm tarball 200、Release 资产可下载、市场条目合并）；发布前建议按 `docs/HOST-COMPAT-0.4.0-RC1.md` §7.2 在真实 0.4.0-rc.1 桌面做交互冒烟。工作树原有的截图改动与未跟踪旧稿不属于本次改动，勿带入提交。
+14. **0.4.0-rc.1 适配（0.7.1）已全端发布，市场 PR #27194 待合并**：发版提交 `438e5a3` 已推 `origin/main`；annotated tag `v0.7.1`（对象 `b72d6b5`）已推；npm 官方源 `latest=0.7.1`（tarball 200，shasum `d15cc5c9…`、SHA-256 `3487c4ac…` 与本地/Release 下载一致）；GitHub Release `v0.7.1` 带 `dsh-leader-0.7.1.tgz`（772,244 B，下载一致）；市场 PR **#27194** 已创建（`awesome-dsh-plugin/awesome-dsh-plugin`，分支 `update-feigo313-dsh-leader-0.7.1`， commit `926e2050a`，仅改 `data/plugins/feigo313__dsh-leader.yml`，blob 与本地 `docs/market-entry.yml`@`438e5a3` 一致），CI 排队中，等上游合并即三端收口。复核：`npm test` 444/444、`compat-check` PASS（18 OK + 1 NOTE 误报）、隔离 rc.1 web 宿主 `/api/state` 与 `/api/models` 200（`pluginVersion:"0.7.1"`）。**未活测**：真实 0.4.0-rc.1 桌面交互式 UI（星标点击/过场音效/主题卡/两处跳转）、真实回合合同注入、派活门禁与自动归档端到端；0.4.0 正式版与 rc.2+ 未发布未验证。工作树原有截图改动与未跟踪旧稿不属于本次发布。
 15. **旧待办 1（0.6.x 市场 PR 状态）为历史记录**：最终以 §2 为准——0.7.0 的 #25169 与 0.6.2 的 #23694 已合并，当前无待处理市场 PR。
 
 ## 8. 验证与纪律

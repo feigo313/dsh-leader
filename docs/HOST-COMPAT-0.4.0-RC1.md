@@ -264,7 +264,7 @@ node <rc1-tree>\node_modules\@deepseek-ai\dsh\lib\bin.js --profile compat --no-o
 1. **声明陈旧会挡住 0.4.0 正式版。** 旧 `engines.dsh` 上界是 `<0.4.0`，仅靠宿主 `includePrerelease: true` 才放行 rc 线；0.4.0 正式版会被拒绝。按 §3 的矩阵补显式 0.4 分支即可，不是业务层破坏。
 2. **客户端跳转收敛到公开接口。** 0.4.0-rc.1 的 `pluginNavigation` 已提供 `openItem(id)` / `openBundle(name)`；引导卡去官方子智能体设置页原先走插件页 `main` 槽内部 store（脆弱的内部耦合）。改为优先 `openItem("subagent")`（0.4 实现：`openList()` 后 `setView({kind:'item', id})`；官方子代理设置仍注册为 `plugins.item` id `subagent`），内部导航仅作旧宿主回退。
 
-### 9.2 改动清单（工作树，基于 `b467f4d`；未提交、未打 tag、未发布）
+### 9.2 改动清单（发版提交 `438e5a3`，基于 `b467f4d`；已随 0.7.1 发布）
 
 | 文件 | 改动 |
 | --- | --- |
@@ -279,7 +279,7 @@ node <rc1-tree>\node_modules\@deepseek-ai\dsh\lib\bin.js --profile compat --no-o
 
 ### 9.3 晚间复核（2026-12-27 20:45–21:00 +08，fresh）
 
-- **npm 现状**：`@deepseek-ai/dsh` dist-tags `latest=0.3.0-rc.5`、`next=0.4.0-rc.1`、`alpha=0.4.0-alpha.3`；0.4 线只发布了 `0.4.0-alpha.1..3` 与 `0.4.0-rc.1`（rc.1 发布于 2026-12-26T16:31:22Z）。`dsh-leader` 的 npm `latest` 仍是 `0.7.0`。
+- **npm 现状（核验时点 21:00 前；发布后见 §9.5）**：`@deepseek-ai/dsh` dist-tags `latest=0.3.0-rc.5`、`next=0.4.0-rc.1`、`alpha=0.4.0-alpha.3`；0.4 线只发布了 `0.4.0-alpha.1..3` 与 `0.4.0-rc.1`（rc.1 发布于 2026-12-26T16:31:22Z）。核验时 `dsh-leader` 的 npm `latest` 还是 `0.7.0`。
 - **语义范围实测**（`rc1-tree` 内 semver 7.8.6；脚本 `.tmp/compat-audit/engines-probe-0.7.1.mjs`，0 mismatches）：默认 / `includePrerelease` 两列——`0.4.0-alpha.3` false/false；`0.3.0-rc.5` true/true；`0.4.0-rc.1..rc.6`（后几个仅假设版本）true/true；`0.4.0`、`0.4.1`、`0.4.9` true/true；`0.4.1-rc.1` 默认 false、宿主 true；`0.5.0-0`、`0.5.0-rc.1`、`0.5.0` false/false。宿主 `evaluatePluginCompatibility`：`0.4.0-rc.1` / `rc.5`(假设) / `0.4.0` / `0.4.9` → COMPATIBLE；`0.4.0-alpha.3`、`0.5.0-rc.1` → REJECTED。说明：rc.2 之后的版本号只证明范围语义，不代表已发布或已核验。
 - **测试**：`node --test test/*.test.mjs` → **444/444 pass，0 fail**。
 - **静态预检**：`node scripts/compat-check.mjs --dsh .tmp/compat-audit/rc1-tree`（`@deepseek-ai/dsh 0.4.0-rc.1`，391 个 `@deepseek-ai` 包）→ **PASS：18 OK + 1 NOTE**（NOTE 仍是对 Agent 模型 `current()` 的误报，见 §2）。
@@ -289,6 +289,20 @@ node <rc1-tree>\node_modules\@deepseek-ai\dsh\lib\bin.js --profile compat --no-o
 
 ### 9.4 结论与仍待验证
 
-- **对 0.4.0-rc.1：核心服务端不需要适配，已实测可用；0.7.1 的适配是「声明补齐 + 客户端改用公开导航」的小版本，不是救火修补。** 是否立刻发 0.7.1 由 Boss 定；本次不提交、不打 tag、不 push、不 `npm publish`、不提市场 PR。
+- **对 0.4.0-rc.1：核心服务端不需要适配，已实测可用；0.7.1 的适配是「声明补齐 + 客户端改用公开导航」的小版本，不是救火修补。** 经 Boss 明确授权「全部端都 push」后已全端发布，记录见 §9.5。
 - **仍未验证（不得表述为已验证）**：真实 0.4.0-rc.1 桌面上的交互式 UI 目检与点击（星标开关切换、四主题过场与音效、团队气泡、设置页四卡、`openItem("subagent")` / `openBundle` 实际跳转）、根会话真实回合的合同注入、`tools/pre-execute|post-execute` 派活/自执行门禁端到端、`subagent/start|end` 自动归档实写、`/leader` 命令、写路由 200/401/422 行为；0.4.0 正式版及 rc.2 之后版本尚未发布，未活测。7.2 的桌面冒烟清单仍然适用。
-- **历史残留**：`.tmp/compat-audit/` 可在发版后清理；`docs/HOST-COMPAT-0.4.0-RC1.md` 为未跟踪新文档，提交时只 `git add` 本次相关文件，勿带入工作树里原有的截图/其他未跟踪稿。
+- **历史残留**：`.tmp/compat-audit/`、`.release-tmp/wt-0.7.1`（发版用 detached worktree）、`.release-tmp/dsh-leader-0.7.1.tgz` 与 `.release-tmp/verify-npm-071` 等可在收尾后清理；`docs/HOST-COMPAT-0.4.0-RC1.md` 已随 0.7.1 提交入库。工作树里原有的截图改动与其他未跟踪旧稿仍不属于本次发布。
+
+### 9.5 0.7.1 全端发布记录（2026-12-27 21:00–21:07 +08）
+
+Boss 最终明确授权「我要的是全部的端都push」，按完整发版链补齐并逐端验真：
+
+| 端 | 结果 | 证据 |
+| --- | --- | --- |
+| 主仓 main | 已推 | 发版提交 `438e5a3`（10 个文件：适配代码/测试、双语 README/CHANGELOG、`docs/market-entry.yml`、`package.json`、`docs/HOST-COMPAT-0.4.0-RC1.md`、`.context/CONTEXT.md`）；后续文档状态更新为独立 docs 提交 |
+| Git tag | 已推 | annotated tag `v0.7.1`（tag 对象 `b72d6b5a…` → commit `438e5a3…`），`git ls-remote origin 'refs/tags/v0.7.1*'` 两行均核对 |
+| npm | 已发布并验真 | 从 tag `v0.7.1` 建独立 detached worktree `.release-tmp/wt-0.7.1`，复跑 `npm test` 444/444；`npm pack` 得 `dsh-leader-0.7.1.tgz`（772,244 B，29 个文件，`shasum d15cc5c9f920d1c45b5ba9a07c3309dc2a7c3556`，SHA-256 `3487C4AC367E3F590EBC5B92D39D38553BEBE70E3D57DB9D49F0A87F3D0C5FCC`）；`npm publish --registry=https://registry.npmjs.org` 成功（回执「being processed」）；轮询到官方源 `latest=0.7.1`、packument 含 0.7.1、tarball 200；下载 registry tarball 的 SHA-256 与本地包完全一致，包内 `package.json` version=0.7.1、`engines.dsh` 含 `>=0.4.0-rc.1 <0.5.0-0`；packument 未记 `gitHead`（与 0.7.0 时相同） |
+| GitHub Release | 已创建并验真 | `gh release create v0.7.1 … --verify-tag`；标题 `dsh-leader 0.7.1 - DeepSeek Harness 0.4.0-rc.1 compatibility`，非 draft/非 prerelease，2026-12-27T13:04:15Z 发布；附件 `dsh-leader-0.7.1.tgz` 772,244 B，API 报告 digest sha256 `3487c4ac…`；`gh release download v0.7.1` 实际下载并算 SHA-256 与本地一致 |
+| 插件市场 PR | 已提交，待上游合并 | `awesome-dsh-plugin/awesome-dsh-plugin` PR **#27194**：分支 `feigo313:update-feigo313-dsh-leader-0.7.1`（fork commit `926e2050a`，基于 upstream/main `24352479c`），仅改 `data/plugins/feigo313__dsh-leader.yml`（+2/-2）；文件 blob `ba9f3ee9f1dd138c5755648eb08560df3d2e7331` 与 dsh-leader `438e5a3:docs/market-entry.yml` 完全一致；PR 非 draft，CI `check`（PR check）创建时排队中；上游合并前条目仍是 0.7.0 旧文案。`G:\awesome-dsh-plugin` 的无关未跟踪文件 `=0.2.2-rc.1` 未触碰 |
+
+结论：截至 2026-12-27 21:07 +08，**仓库 main、tag、npm、GitHub Release 四端已完成并验真；市场条目 PR #27194 已提，等上游合并即三端（仓库/npm/市场）全部闭环。** 未做且仍需另行的：真实 0.4.0-rc.1 桌面交互式 UI 与真实回合端到端冒烟（§7.2 清单）；0.4.0 正式版与 rc.2+ 未发布未验证。
