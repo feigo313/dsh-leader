@@ -548,6 +548,75 @@ test("引导卡：pluginNavigation 完全不可用时，即便内部导航可用
   assert.equal(attrCount(cardOf(mounted.tree, "guide"), "data-dsh-leader-guide", "open"), 0)
 })
 
+test("引导卡：0.4 的 pluginNavigation.openItem 优先，不再触碰内部插件页 store", async (t) => {
+  const calls = []
+  const navigation = {
+    entries: () => [{ options: { key: "plugins" }, store: { create: () => ({ actions: {
+      setTab: (tab) => calls.push(["setTab", tab]),
+      setView: (view) => calls.push(["setView", view]),
+    } }) } }],
+    layout: { selectPanel: (id) => calls.push(["selectPanel", id]) },
+  }
+  const mounted = await mount(t, {
+    pluginNavigation: {
+      openItem: (id) => calls.push(["openItem", id]),
+      openList: () => calls.push(["openList"]),
+    },
+    navigation,
+  })
+  const button = oneAttr(cardOf(mounted.tree, "guide"), "data-dsh-leader-guide", "open")
+  assert.equal(button.type, "button")
+  await button.props.onClick()
+  assert.deepEqual(calls, [["openItem", "subagent"]], "public openItem alone drives the jump")
+})
+
+test("引导卡：只有 openItem（旧宿主没有 openList）也能显示并直达子智能体页", async (t) => {
+  const calls = []
+  const mounted = await mount(t, {
+    pluginNavigation: { openItem: (id) => calls.push(["openItem", id]) },
+  })
+  const button = oneAttr(cardOf(mounted.tree, "guide"), "data-dsh-leader-guide", "open")
+  assert.equal(button.type, "button")
+  await button.props.onClick()
+  assert.deepEqual(calls, [["openItem", "subagent"]])
+})
+
+test("引导卡：openItem 抛错时退回内部导航，内部导航也不可用时退回 openList", async (t) => {
+  const internalCalls = []
+  const openListCalls = []
+  const navigation = {
+    entries: (name) => (name === "main"
+      ? [{ options: { key: "plugins" }, store: { create: () => ({ actions: {
+        setTab: (tab) => internalCalls.push(["setTab", tab]),
+        setView: (view) => internalCalls.push(["setView", view]),
+      } }) } }]
+      : []),
+    layout: { selectPanel: (id) => internalCalls.push(["selectPanel", id]) },
+  }
+  const withInternal = await mount(t, {
+    pluginNavigation: {
+      openItem: () => { throw new Error("stale navigation") },
+      openList: () => { throw new Error("must not be called when internal navigation succeeds") },
+    },
+    navigation,
+  })
+  await oneAttr(cardOf(withInternal.tree, "guide"), "data-dsh-leader-guide", "open").props.onClick()
+  assert.deepEqual(internalCalls, [
+    ["setTab", "installed"],
+    ["setView", { kind: "item", id: "subagent" }],
+    ["selectPanel", "plugins"],
+  ])
+
+  const withoutInternal = await mount(t, {
+    pluginNavigation: {
+      openItem: () => { throw new Error("stale navigation") },
+      openList: () => { openListCalls.push(["openList"]) },
+    },
+  })
+  await oneAttr(cardOf(withoutInternal.tree, "guide"), "data-dsh-leader-guide", "open").props.onClick()
+  assert.deepEqual(openListCalls, [["openList"]], "last resort is still the public plugins list")
+})
+
 /* —— 卡 2：治理强度 —— */
 
 test("卡2：当前 Standard 档被选中，四键徽标来自 /state", async (t) => {

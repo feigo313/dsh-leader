@@ -4,6 +4,17 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.7.1 - 2026-12-27
+
+### Compatibility
+
+- **DeepSeek Harness 0.4 line compatibility (0.4.0-rc.1 verified; 0.4.x admitted by range).** `engines.dsh` gains an explicit 0.4 branch, `>=0.4.0-rc.1 <0.5.0-0`, beside the existing 0.3 branch `>=0.3.0-rc.1 <0.4.0-0`. Under standard node-semver the 0.4 branch admits the whole `0.4.0-rc.*` line, `0.4.0` and later 0.4.x releases while excluding `0.4.0-alpha.*` and the `0.5.0` line. The previous `<0.4.0` upper bound covered the RC line only because the host evaluates ranges with `includePrerelease: true`, and it rejected `0.4.0` stable. Verified on `@deepseek-ai/dsh@0.4.0-rc.1` (391 `@deepseek-ai` packages): `compat-check` passes all 18 probes with 1 NOTE, a false positive from the Agent-model `current()` method (the subagent-model-selection service exposes `allowedRoutes()` / `defaultRoute()`, and the plugin reads those). The plugin assembled in an isolated profile (`--dump-config`), and a web host booted in an isolated `DSH_HOME` served `/dsh-leader/api/state` and `/models` from the plugin. The plugin is also loaded in the live 0.4.0-rc.1 desktop host: its runtime files are being written and its HTTP route answers 401 under the host's web authentication.
+- **Subagent settings jump uses the public 0.4 navigation API.** The guide card now calls `pluginNavigation.openItem("subagent")` first; hosts without it keep the older internal navigation fallback, then `openList()`. `openBundle("dsh-leader")` remains the first choice for the update notice, and 0.4's `openBundle` switches the detail page to its settings tab. `0.4.0-rc.1` was the only published 0.4 prerelease when 0.7.1 was cut; later 0.4 prereleases and stable releases are inside the declared range but need `compat-check` when they appear. Beyond rc.1, this release does not claim a complete interactive UI and lifecycle smoke test on a 0.4 desktop host.
+
+### Tests
+
+- `npm test` — **444/444** passing (was 441): new cases cover public `openItem` priority, `openItem`-only hosts, and fallback when `openItem` throws.
+
 ## 0.7.0 - 2026-12-21
 
 ### Added

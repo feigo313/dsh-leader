@@ -3503,15 +3503,13 @@ function orbitGlyph(suffix,opt){
           }
         }
 
-        const openList = ctx.pluginNavigation && typeof ctx.pluginNavigation.openList === "function"
-          ? () => ctx.pluginNavigation.openList()
-          : undefined
-        /* Undocumented internal coupling with ui-plugin-manager: the official
-           pluginNavigation only has openList/openBundle and cannot open an item.
-           Reach the page's live navigation store through the 'main' slot; any
-           upstream change to the key, store shape or view union may break this,
-           so every step is guarded and silently degrades to openList(). */
-        const openSubagent = openList === undefined ? undefined : () => {
+        /* Fallback for hosts whose pluginNavigation lacks the public openItem /
+           openBundle method: reach the plugin page's live navigation store
+           through the 'main' slot. Every step is guarded; failure degrades to
+           the public openList() call. The 0.4 plugin page keeps the same
+           main/plugins store and item/package view shapes, but new code should
+           prefer the public navigation methods above this block. */
+        const navigateInternally = (view) => {
           try {
             const entries = ctx.slots && typeof ctx.slots.entries === "function"
               ? ctx.slots.entries("main") : []
@@ -3525,43 +3523,40 @@ function orbitGlyph(suffix,opt){
             if (!actions || typeof actions.setTab !== "function" || typeof actions.setView !== "function"
               || !layout || typeof layout.selectPanel !== "function") throw new Error("plugins navigation unavailable")
             actions.setTab("installed")
-            actions.setView({ kind: "item", id: "subagent" })
+            actions.setView(view)
             layout.selectPanel("plugins")
-            return
+            return true
           } catch (err) {
-            /* Silent by design: fall through to the documented half-step. */
+            return false
           }
-          try { openList() } catch (err) { /* Nothing left; never break the page. */ }
         }
+        const navAtApply = ctx.pluginNavigation
+        const hasPublicOpen = navAtApply && (typeof navAtApply.openItem === "function"
+          || typeof navAtApply.openList === "function")
+        /* 官方子智能体设置页：优先公开的 pluginNavigation.openItem("subagent")
+           （0.4 插件页照旧把它注册为 plugins.item id=subagent）；宿主没有
+           openItem 时才走内部导航，最后退回 openList。 */
+        const openSubagent = hasPublicOpen ? () => {
+          const nav = ctx.pluginNavigation
+          if (nav && typeof nav.openItem === "function") {
+            try { nav.openItem("subagent"); return } catch (err) { /* fall through */ }
+          }
+          if (navigateInternally({ kind: "item", id: "subagent" })) return
+          try { if (nav && typeof nav.openList === "function") nav.openList() } catch (err) { /* nothing left */ }
+        } : undefined
         /* 主题更新提示的「去设置页」：优先用宿主公开的 pluginNavigation.openBundle 打开
-           dsh-leader 的插件详情页（来源信息 + 四张主题卡所在页面）；不可用时退回内部导航，
-           最后才退回插件列表。打开后由页面挂载时把主题区滚入视野。 */
+           dsh-leader 的插件详情页（来源信息 + 四张主题卡所在页面）；0.4 的 openBundle
+           会同时把详情页切到设置页签；不可用时退回内部导航，最后才退回插件列表。
+           打开后由页面挂载时把主题区滚入视野。 */
         const openSettings = () => {
           pendingThemeScroll = true
+          let nav = null
           try {
-            const nav = ctx.pluginNavigation
+            nav = ctx.pluginNavigation
             if (nav && typeof nav.openBundle === "function") { nav.openBundle("dsh-leader"); return }
           } catch (err) { /* fall through to internal navigation */ }
-          try {
-            const entries = ctx.slots && typeof ctx.slots.entries === "function"
-              ? ctx.slots.entries("main") : []
-            const entry = Array.isArray(entries)
-              ? entries.find((candidate) => candidate && candidate.options && candidate.options.key === "plugins")
-              : undefined
-            const store = entry && entry.store
-            const navigation = store && typeof store.create === "function" ? store.create() : undefined
-            const actions = navigation && navigation.actions
-            const layout = ctx.layout
-            if (!actions || typeof actions.setTab !== "function" || typeof actions.setView !== "function"
-              || !layout || typeof layout.selectPanel !== "function") throw new Error("plugins navigation unavailable")
-            actions.setTab("installed")
-            actions.setView({ kind: "package", name: "dsh-leader" })
-            layout.selectPanel("plugins")
-            return
-          } catch (err) {
-            /* Silent by design: fall through to the documented half-step. */
-          }
-          try { if (typeof openList === "function") openList() } catch (err) { /* Nothing left; never break the page. */ }
+          if (navigateInternally({ kind: "package", name: "dsh-leader" })) return
+          try { if (nav && typeof nav.openList === "function") nav.openList() } catch (err) { /* nothing left */ }
         }
         const BoundPluginSection = LocaleBound(LeaderPluginSection, { openSubagent: openSubagent })
 

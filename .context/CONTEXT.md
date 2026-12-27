@@ -1,6 +1,7 @@
 # dsh-leader 项目上下文
 
 > 2026-12-25 发布状态：0.7.0 已全量发布——发版提交 `198aecc` + annotated tag `v0.7.0`（远端 tag 对象 `7600e8e`）已推 `origin/main`；npm 官方源 `latest = 0.7.0`（tarball 200，`dist.shasum 10ab1d9f…` 与 tag 打出的包一致）；GitHub Release `v0.7.0` 带 `dsh-leader-0.7.0.tgz`（769,450 B，下载 SHA256 与本地一致）；市场 PR #25169 已于 2026-12-21 合并。`npm test` 441/441。
+> 2026-12-27 晚快照（+08）：本机桌面宿主已是 **0.4.0-rc.1**（exe/asar mtime 12-27 00:14:34）；`dsh-leader` 工作树基于 `b467f4d` 备好 **0.7.1 兼容版（未提交、未 push、未 tag、未 npm publish；npm latest 仍 0.7.0）**：`engines.dsh` 新增 `>=0.4.0-rc.1 <0.5.0-0`，客户端引导卡优先公开 `pluginNavigation.openItem("subagent")`，README/CHANGELOG/market-entry 双语同步。复核：`npm test` 444/444；`compat-check` 对 rc.1 依赖树 PASS（18 OK + 1 NOTE 误报）；隔离 rc.1 宿主实跑 0.7.1 API 返回 200；实机插件已加载（路由 401、运行时文件更新、`themeNoticeVersion:"0.7.1"`）。证据见 `docs/HOST-COMPAT-0.4.0-RC1.md` §9。
 > 快照：2026-12-25 上午（+08）· `main` @ 0.7.0 发布线（发版提交 `198aecc`；其后 `9a47263` / `7637e70` / `0a4d93e` 为市场截图提交，本 CONTEXT 提交随后）· 本机桌面宿主 0.3.0-rc.4 兼容复核 PASS、暂不发兼容补丁（Boss 2026-12-17 定）
 > 来源：CHANGELOG 0.5.3–0.6.2、git/gh/npm 现场查询、宿主 asar 解包核对、npm 宿主依赖树实装、`$DSH_HOME/dsh-leader` 运行态、Boss 2026-12-16 全局规则（Watt Toolkit 网络自愈）、2026-12-17 宿主 rc.4 现场复核。
 > 读法：`AGENTS.md` 是操作规则；本文件是接手前的现状与易错点；逐版历史看 `CHANGELOG.md`。不要把本文件当对外文案。
@@ -43,15 +44,16 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 ## 4. 宿主兼容口径（最容易说错）
 
-- 当前 `engines.dsh`：`>=0.2.2-rc.5 <0.3.0 || >=0.2.3-0 <0.2.4-0 || >=0.3.0-rc.1 <0.4.0`。两个 prerelease 分支是承重的，不要简化回 `<0.3.0`。
+- 当前 `engines.dsh`（0.7.1 工作树；0.7.0 发布版仍是旧串且无 0.4 分支，上界 `<0.4.0`）：`>=0.2.2-rc.5 <0.3.0 || >=0.2.3-0 <0.2.4-0 || >=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`。三个 prerelease 分支是承重的，不要简化回 `<0.3.0`；没有 `<0.4.0-0` 的收口，0.4 分支会与 0.3 分支在 0.4.0-rc 附近重叠（语义仍对，但写清楚更安全）。
 - node-semver 陷阱：`0.2.3-alpha.4 < 0.2.3-alpha-0`，所以下界必须是数字 `>=0.2.3-0`，不能写 `>=0.2.3-alpha-0`。
 - 宿主自 v0.2.1-alpha.3 之后的版本线**先执行 `engines.dsh`**，再退回 peer ranges；范围不符会直接拒绝安装，不是“待验证”。
-- **本机宿主现状（2026-12-17 22:10 复核）**：`D:\DeepSeek Harness\resources\app.asar` 的 `dsh/package.json`、`@deepseek-ai/dsh/package.json` 与 exe FileVersion 均为 **0.3.0-rc.4**（resources mtime 2026-12-17 20:11）；npm `@deepseek-ai/dsh` 的 `latest = 0.3.0-rc.3`、`next = 0.3.0-rc.4`（rc.4 发布于 2026-12-17 12:17 +08）。桌面更新走 develop feed，实际装的是 rc.4 不是 rc.3。rc.1/rc.2 的旧结论只作历史。
+- **本机宿主现状（2026-12-27 20:45 复核）**：`D:\DeepSeek Harness\DeepSeek Harness.exe` 的 FileVersion 与 app.asar mtime 均已是 **0.4.0-rc.1**（2026-12-27 00:14:34）。npm `@deepseek-ai/dsh` dist-tags：`latest=0.3.0-rc.5`、`next=0.4.0-rc.1`、`alpha=0.4.0-alpha.3`；0.4 线只发布了 alpha.1–3 与 rc.1（2026-12-26T16:31:22Z）。【旧快照 2026-12-17：桌面曾是 0.3.0-rc.4，npm latest rc.3/next rc.4】
 - 0.3.0 的 breaking feed 只有一条：移除 `@deepseek-ai/dsh-client-ui-rewind`。本插件从未引用它。
 - **静态兼容（2026-12-14）**：从 app.asar 解包出 392 个 `@deepseek-ai/*` 包后跑 `node scripts/compat-check.mjs --dsh <解包根>` → **PASS**，17 个探针全 OK；`subagentModelSelection` 为 modern API 有、legacy `current()` 无。
 - **真实宿主装载**：2026-12-14 rc.1 上 API 前缀已注册（401 来自宿主 web 鉴权）；2026-12-16 rc.2 桌面上 0.6.1 前端实装由 Boss 实测通过（星芒开关、鎏金/月银过场、皇冠/颂钵音、明亮模式主题令牌气泡修正）。
 - **0.6.2 兼容收尾（2026-12-16）**：rc.2 与 rc.3 两棵 npm 依赖树（各 663 包 / 388 个 `@deepseek-ai` 包）`node scripts/compat-check.mjs --dsh <tree>` 均 **PASS：18 OK + 1 NOTE**（`subagentModelSelection` modern 在、legacy 不在）；新增探针＝子代理结算唤醒（`parent.status === 'idle' ? 'queue' : 'steer'`）与 wait_agent 收件箱语义（`agent/inbox/inserted`）。rc.3 包的 upgrade-guide `v0.3.0-rc.2` 段 4 项（Chat 预设工具/工作目录上下文、Computer Use 默认开启、默认提供 computer-use 技能、旧 CUA 构建清理）不触及本插件面。两版 `wait_agent` 仍只看 `nextStep`、结算通知空闲→`queue`＋唤醒/运行中→`steer`，故合同禁止干等。rc.3 未在本机作为活桌面宿主运行，仅静态验证；详细证据见 `docs/COMPAT-0.2.3-ALPHA.md` 的 0.3.0-rc.2 / rc.3 Addendum。
 - **rc.4 现场复核（2026-12-17 晚，结论：无需兼容补丁）**：① 从本机运行中的 `app.asar` 解出 **391 个 `@deepseek-ai/*` 包**（其中 381 个 0.3.0-rc.4）→ `compat-check --dsh <解包根>` **PASS：18 OK + 1 NOTE**；② 现装 npm `@deepseek-ai/dsh@0.3.0-rc.3` 整树（369 个 `@deepseek-ai` 包）同样 **PASS：18 OK + 1 NOTE**；③ rc.3 → rc.4 逐文件哈希对比：客户端面只有 CSS Module 哈希/commit 串变化，`dsh-tools`/`dsh-subagent`/`dsh-session`/`dsh-system-prompt`/`dsh-agent-team`/`dsh-workspace`/`dsh-commands`/`dsh-host-webserver`/`dsh-llm`/`dsh-tool-subagent*` 的 JS 代码完全一致（仅 `package.json` 版本号变）；`dsh-tool-bash` 只有 `description` 改可选与展示层调整（工具名/执行面未动），`upgrade-guide` 文件集与 rc.3 完全相同（仍只到 v0.3.0-rc.2，无 rc.3/rc.4 新指南）；④ 活宿主（rc.4）上插件已装载：当前会话 system prompt 有 `SELF_MODE_LINE` 注入，`GET /dsh-leader/api/state` 返回 401（路由已注册、被宿主 web 鉴权挡住），`audit.jsonl` 无新增 `degraded`，`runs.json` 在 22:22 仍有更新；⑤ `npm test` 428/428。本轮未重做客户端 UI 目检与真实子代理派活。
+- **rc.1 现场复核与适配（2026-12-27，结论：rc.1 不改业务代码即可加载；0.7.1 做声明补齐 + 公开导航收敛）**：① 对 npm `@deepseek-ai/dsh@0.4.0-rc.1` 整树（391 个 `@deepseek-ai` 包）`compat-check` → **PASS 18 OK + 1 NOTE**（NOTE 为探针被 Agent 模型 `current()` 误触发；`subagentModelSelection` 实际只有 `allowedRoutes()`/`defaultRoute()`，插件走后者，隔离宿主 `/models` 返回 `source:"host-service"`）；② rc.5→rc.1 有 267 个包源码变化，已逐项核对本插件用到的接口（`systemPrompt.section`、`tools/pre-execute|post-execute`、`subagent/start|end`、`session/*`、`agentTeams.isEnabled`、`agents.get`、`workspaceRegistry.archiveSession`、`commands.register`、`webServer.register`、`llm.listModels`、`pluginNavigation`、两个 slots、CSS 变量），无破坏性变更；upgrade-guide 只到 alpha.3，未触及本插件面；③ 旧范围 `<0.4.0` 在宿主 `includePrerelease:true` 下放行 rc 线但拒 0.4.0 正式版，故 0.7.1 加 `>=0.4.0-rc.1 <0.5.0-0`；实测矩阵见 §9.3；④ 0.7.1 客户端引导卡优先 `pluginNavigation.openItem("subagent")`，内部 store 回退、`openList()` 兜底；`openBundle("dsh-leader")` 仍是更新提示首选（0.4 会切到设置页签）；⑤ 隔离 rc.1 宿主实跑 0.7.1：`/api/state` 200（`pluginVersion:"0.7.1"`, `selfMode:true`, `lines:1`）、`/api/models` 200、未知子路径 404、无 cookie 401；⑥ 实机 0.4.0-rc.1 已加载：desktop profile `dsh-leader=link:G:/dsh-leader`，`GET http://127.0.0.1:<当前端口>/dsh-leader/api/state` 无 cookie → 401（路由已注册），`runs.json`、`config.json`（`themeNoticeVersion:"0.7.1"`, `starTheme:"advent"`）有写入；20:46 重启瞬间 `audit.jsonl` 有 5 条 `http-api webServer 不可用` degraded，属已知重启/多上下文噪声；⑦ `npm test` 444/444。**未活测**：真实 0.4 桌面上的交互式 UI（星标点击/过场/音效/主题卡/两处跳转）、真实回合合同注入、门禁拦截与自动归档端到端；0.4.0 正式版及 rc.2+ 未发布未验证。
 - **未活测面**：客户端 UI 实际渲染、合同注入后的真实回合、派活门禁拦截。对外只能说“装载、静态兼容、测试已验证”，不要说“0.3.0 全功能验证完成”。
 - `connection.requestRejection` 在 0.2.2-rc.5 / 0.2.3-alpha.4 上不存在（0.2.2-rc.2 起移除）；0.3.0-rc.1 未单独核实。插件对缺失服务 fail-open，不要把它当成当前宿主必然生效的额外防线。
 
@@ -93,7 +95,6 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 ## 7. 待办与风险
 
-1. **市场 PR**：#23637（0.6.1）OPEN / MERGEABLE、CI pending（已把 fork main 快进到上游 main，分支 HEAD `5b62067` 只改 `data/plugins/feigo313__dsh-leader.yml`，与本地 docs/market-entry.yml 逐字节一致）；#23555（0.6.0）仍 OPEN（未合并，去留由 Boss/市场定）；#22936（0.5.9）已合并；#22916（0.5.8/0.5.9 混合，已关）、#22743（0.5.7，已关）、#22721（0.5.6，已合并）。只读巡检；关闭/合并/回复前问 Boss。
 2. **`degraded` 累计约 1,990**：值得一次性分类（团队退员无法解析 session id、webServer 未就绪、归档失败等），不要当成“插件坏了”。
 3. **0.3.0 适配的未活测面**：客户端 UI 渲染、合同注入后的真实回合、派活门禁端到端。两处软缺口已在 0.5.8/0.5.9 修掉，但“修掉缺口”不等于“全功能验证”。
 4. **本机 override / config 漂移**：见 §6；合同或默认值变更时要同步。
@@ -106,6 +107,8 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 11. **市场 PR**：#25169（0.7.0）已 MERGED（2026-12-21），#23694（0.6.2）已 MERGED；当前没有待处理的市场 PR。
 12. **宿主兼容决策（2026-12-17，Boss 定）**：rc.4 复核无破坏性兼容问题，**暂不发 patch / 不发版**；等下次遇到问题或升级时一起发，**下次发版直接兼容到宿主 0.3.0-rc.5**。发版前先按 rc.5 现场核对实际版本与 compat-check。
 13. **0.7.0 发版 todo**：已完成（2026-12-25 收尾：tag `v0.7.0` → `198aecc`；npm 官方源 latest 0.7.0 且 tarball 200/包内容已核；GitHub Release `v0.7.0` 带 `dsh-leader-0.7.0.tgz`；市场 PR #25169 已合并；`npm test` 441/441）。本机工作区 `screenshots.json` 与 `screenshots/` 尚有未提交改动（市场截图后续调整），不属于发版内容，未动。
+14. **0.4.0-rc.1 适配（0.7.1）待 Boss 决定发版**：工作树改动=`package.json`（版本/engines/readme 重钉）、`client.js`、`test/client-render.test.mjs`、`README.md`/`README.zh.md`、`CHANGELOG.md`/`CHANGELOG.zh.md`、`docs/market-entry.yml`、新文件 `docs/HOST-COMPAT-0.4.0-RC1.md`、本文件。未 commit、未 tag、未 push、未 npm publish；npm latest 仍 0.7.0。发版需先获 Boss 明确授权，再走「commit → annotated tag → npm publish → push → GitHub Release → 市场 PR」全链，三端验真（npm tarball 200、Release 资产可下载、市场条目合并）；发布前建议按 `docs/HOST-COMPAT-0.4.0-RC1.md` §7.2 在真实 0.4.0-rc.1 桌面做交互冒烟。工作树原有的截图改动与未跟踪旧稿不属于本次改动，勿带入提交。
+15. **旧待办 1（0.6.x 市场 PR 状态）为历史记录**：最终以 §2 为准——0.7.0 的 #25169 与 0.6.2 的 #23694 已合并，当前无待处理市场 PR。
 
 ## 8. 验证与纪律
 

@@ -4,6 +4,17 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.7.1 - 2026-12-27
+
+### 兼容性
+
+- **DeepSeek Harness 0.4 线兼容（0.4.0-rc.1 已核验；0.4.x 已纳入声明范围）。** `engines.dsh` 新增显式 0.4 分支 `>=0.4.0-rc.1 <0.5.0-0`，与既有 0.3 分支 `>=0.3.0-rc.1 <0.4.0-0` 并列。按标准 node-semver，该 0.4 分支覆盖整条 `0.4.0-rc.*` 线、`0.4.0` 与后续 0.4.x，同时排除 `0.4.0-alpha.*` 与 `0.5.0` 线。旧的 `<0.4.0` 上界只靠宿主以 `includePrerelease: true` 评估才放行 RC 线，并且会拒绝 `0.4.0` 正式版。已在 `@deepseek-ai/dsh@0.4.0-rc.1`（391 个 `@deepseek-ai` 包）上核验：`compat-check` 18 项探针全过，仅 1 条 NOTE——探针被 Agent 模型选择的 `current()` 方法误触发（子代理模型选择服务实际暴露 `allowedRoutes()` / `defaultRoute()`，插件已读取后者）。插件在隔离 profile 中完成组装（`--dump-config`）；隔离 `DSH_HOME` 的 web 宿主启动后，实测 `/dsh-leader/api/state` 与 `/models` 由插件正常返回。插件也已在运行中的 0.4.0-rc.1 桌面宿主里加载：运行时文件持续写入，其 HTTP 路由在宿主 web 鉴权下返回 401（已注册）。
+- **子智能体设置跳转改用 0.4 公开导航接口。** 引导卡优先调用 `pluginNavigation.openItem("subagent")`；没有该方法的旧宿主保留内部导航回退，最后退回 `openList()`。更新提示仍优先 `openBundle("dsh-leader")`，0.4 的 `openBundle` 会把详情页切到设置页签。切 0.7.1 时 `0.4.0-rc.1` 是唯一已发布的 0.4 预发布版；之后的 0.4 预发布版与正式版已落在声明范围内，出现后需补跑 `compat-check`。除 rc.1 外，本次发版不声称已在 0.4 桌面宿主上完成完整的交互界面与生命周期冒烟。
+
+### 测试
+
+- `npm test` — **444/444** 通过（原 441）：新增公开 `openItem` 优先、仅有 `openItem` 的宿主、`openItem` 抛错时回退三类用例。
+
 ## 0.7.0 - 2026-12-21
 
 ### 新增
