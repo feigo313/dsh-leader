@@ -1,6 +1,7 @@
 # dsh-leader 项目上下文
 
-> 2026-12-27 发布状态：**0.7.1 已全量发布**——发版提交 `438e5a3` + annotated tag `v0.7.1`（远端 tag 对象 `b72d6b5` → `438e5a3`）已推 `origin/main`；npm 官方源 `latest = 0.7.1`（tarball 200，`dist.shasum d15cc5c9…`，SHA256 `3487c4ac…` 与 tag 打出的包、GitHub Release 下载一致）；GitHub Release `v0.7.1` 带 `dsh-leader-0.7.1.tgz`（772,244 B）；市场 PR **#27194 已创建**（CI 排队中，待合并收口）；`npm test` 444/444。详见 §2 与 §7 第 14 条。
+> 2026-12-28 发布状态：**0.7.2 已发三端（市场 PR 待合并）**——发版提交 `96ee9a7` + annotated tag `v0.7.2` 已推 `origin/main`；npm 官方源 `latest = 0.7.2`（tarball 200，`dist.shasum 1abdfde…`，SHA-256 `FA466E91…` 与本地包、GitHub Release 下载一致）；GitHub Release `v0.7.2` 带 `dsh-leader-0.7.2.tgz`（781,261 B）；市场 PR **#27278 OPEN**（仅改 `data/plugins/feigo313__dsh-leader.yml`，blob `77fd8cf4…` 与本地 `docs/market-entry.yml`@`96ee9a7` 逐字节一致；旧 #27194 已关闭）；`npm test` 461/461。内容为子智能体思考等级设置（`subagentReasoningEffort`，宿主 Agent `model.select()` 在 `subagent/start` 应用）、任意默认模型切换时档位列表自动刷新、`/models` 默认模型读取修复。
+> 2026-12-27 历史状态：0.7.1 已全量发布——`438e5a3` + tag `v0.7.1`（tag 对象 `b72d6b5`）；npm 0.7.1；Release v0.7.1；市场 PR #27194（后被 #27278 取代并关闭）；`npm test` 444/444。
 > 2026-12-27 晚快照（+08）：本机桌面宿主已是 **0.4.0-rc.1**（exe/asar mtime 12-27 00:14:34）；0.7.1 为 0.4 线兼容版：`engines.dsh` 新增 `>=0.4.0-rc.1 <0.5.0-0`，客户端引导卡优先公开 `pluginNavigation.openItem("subagent")`，README/CHANGELOG/market-entry 双语同步。复核：`npm test` 444/444；`compat-check` 对 rc.1 依赖树 PASS（18 OK + 1 NOTE 误报）；隔离 rc.1 宿主实跑 0.7.1 API 返回 200；实机插件已加载（路由 401、运行时文件更新、`themeNoticeVersion:"0.7.1"`）。证据见 `docs/HOST-COMPAT-0.4.0-RC1.md` §9。
 > 历史快照：2026-12-25 · `main` @ 0.7.0 发布线（发版提交 `198aecc`；tag `v0.7.0`；npm 与 GitHub Release 均 0.7.0；市场 PR #25169 已合并）；本机桌面宿主当时为 0.3.0-rc.4。
 > 来源：CHANGELOG 0.5.3–0.6.2、git/gh/npm 现场查询、宿主 asar 解包核对、npm 宿主依赖树实装、`$DSH_HOME/dsh-leader` 运行态、Boss 2026-12-16 全局规则（Watt Toolkit 网络自愈）、2026-12-17 宿主 rc.4 现场复核。
@@ -16,13 +17,15 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 | 端 | 状态 |
 | --- | --- |
-| 仓库 | `package.json` 0.7.1；发版提交 `438e5a3`（已推 `origin/main`）；annotated tag `v0.7.1`（本地/远端 tag 对象 `b72d6b5` → commit `438e5a3`） |
-| GitHub Release | `dsh-leader 0.7.1 - DeepSeek Harness 0.4.0-rc.1 compatibility`，2026-12-27，带 `dsh-leader-0.7.1.tgz`（772,244 B；SHA-256 `3487c4ac367e3f590ebc5b92d39d38553bebe70e3d57db9d49f0a87f3d0c5fcc`；`gh release download` 实测与本地包一致） |
-| npm | 官方源 `latest = 0.7.1`（2026-12-27 21:02–21:03 +08 可见，tarball 200；包内 version 0.7.1、`engines.dsh` 含 0.4 分支；`dist.shasum d15cc5c9f920d1c45b5ba9a07c3309dc2a7c3556`、SHA-256 `3487c4ac…` 与 tag `v0.7.1` 打出的包一致；本次 packument 未记 `gitHead`；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
-| 市场条目 | PR **#27194 OPEN**（2026-12-27 创建，`update-feigo313-dsh-leader-0.7.1`，仅改 `data/plugins/feigo313__dsh-leader.yml`，blob `ba9f3ee9…` 与本地 `docs/market-entry.yml`@`438e5a3` 逐字节一致；CI `check` 排队，待合并即三端收口）；历史 #25169（0.7.0）已 MERGED |
-| 测试 | `npm test` = **444/444**；无 lint / typecheck / build |
+| 仓库 | `package.json` 0.7.2；发版提交 `96ee9a7`（已推 `origin/main`）；annotated tag `v0.7.2`（本地/远端 tag 对象 `88c769f` → commit `96ee9a7`） |
+| GitHub Release | `dsh-leader 0.7.2 - Subagent thinking-level control`，2026-12-28，带 `dsh-leader-0.7.2.tgz`（781,261 B；SHA-256 `fa466e9128fc9adfc401e41482b9c6b11fa8e2585d6d21bc2b748fba62b4c7c8`；`gh release download` 实测与本地包一致） |
+| npm | 官方源 `latest = 0.7.2`（2026-12-28 01:16–01:18 +08 可见，tarball 200；包内 version 0.7.2；`dist.shasum 1abdfdfedea0fb42c99b1db55940fbce0286b80a`、SHA-256 `FA466E9128FC9ADFC401E41482B9C6B11FA8E2585D6D21BC2B748FBA62B4C7C8` 与本地包一致；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
+| 市场条目 | PR **#27278 OPEN**（2026-12-28 创建，`update-feigo313-dsh-leader-0.7.2`，仅改 `data/plugins/feigo313__dsh-leader.yml`，blob `77fd8cf4…` 与本地 `docs/market-entry.yml`@`96ee9a7` 逐字节一致；CI `check` IN_PROGRESS，待合并即三端收口）；旧 #27194 已关闭；历史 #25169（0.7.0）已 MERGED |
+| 测试 | `npm test` = **461/461**；无 lint / typecheck / build |
 
 发布链：改版本 → 双语 CHANGELOG/README + market-entry → 重钉 `package.json.readme` → commit → annotated tag → `npm publish` → push → GitHub Release → 市场 PR。每一步出站都要 Boss 明确授权。
+
+> 2026-12-28：**0.7.2 发版**——获 Boss「测试没有问题 可以发包了」授权后，版本号按 Boss 指定为 0.7.2（先误提 0.8.0 被 Boss 纠正并撤回）；提交 `96ee9a7`、tag `v0.7.2` 推送；npm 官方源发布并验 tarball；GitHub Release 上传资产并验哈希；市场从 `upstream/main` 建 `update-feigo313-dsh-leader-0.7.2` 提交并开 PR #27278，关闭旧 #27194。发版过程中官方 `defaultModel` 在 `enabled=false` 时被 `/models` 误当允许列表首项，已在 0.7.2 修复。
 
 > 2026-12-27：**0.7.1 全端发布**——获 Boss 明确授权（「全部端都 push」）后：`git tag -a v0.7.1` 并推 tag；从 tag 建独立 worktree（`.release-tmp/wt-0.7.1`）复跑 444/444 并 `npm pack`；`npm publish` 官方源并轮询到 `latest=0.7.1`、tarball 200、下载 SHA-256 与本地一致；`gh release create v0.7.1` 上传 tgz 并实测下载一致；在 `G:\awesome-dsh-plugin` 从 `upstream/main` 建分支提交条目并提 PR #27194。**教训（2026-12-27）：发版/推送是全部端（main、tag、npm、GitHub Release、市场 PR）一起，不能只推 main 就报完成；Boss 说「push / 推送」在发版语境下指全部端。**
 
