@@ -4,6 +4,16 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.7.3 - 2026-12-28
+
+### 修复
+
+- **子智能体思考等级控制现在也覆盖 `subagent_fork`。** 0.7.2 只改本地 `spawn` 子代理，使用 `subagent_fork` 的工作流因此不受影响。现在插件在 `subagent/start` 时通过 Agent 公开的 `model.current()` / `model.select()` API，也把 `subagentReasoningEffort` 应用到本地官方 `fork` 子代理，同时保持其继承的 provider/model 不变。fork 继承来的档位视为继承值（不是调用方显式指定），因此目标模型声明了配置档位时可直接替换；`subagent` 每次显式传入的 `reasoning_effort` 仍然优先。模型路由仍由 DSH 官方子智能体页 / fork 继承语义决定。
+
+### 测试
+
+- `npm test` —— **462/462** 通过（原 461）：新增 fork 用例（继承档位被配置档位替换，provider/model 不变）。
+
 ## 0.7.2 - 2026-12-28
 
 ### 新增

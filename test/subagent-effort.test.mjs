@@ -32,7 +32,7 @@ test('matchDeclaredEffort：大小写不敏感，返回宿主声明写法；未�
   assert.equal(matchDeclaredEffort(['', 3, null, 'high'], 'high'), 'high')
 })
 
-test('planSubagentEffort：仅对官方 spawn 本地子代理、在声明内才 apply', () => {
+test('planSubagentEffort：对本地官方 spawn/fork 子代理、在声明内才 apply', () => {
   const base = {
     configured: 'xhigh', provider: 'spawn', local: true,
     current: { provider: 'p', model: 'm', reasoningEffort: undefined },
@@ -43,7 +43,9 @@ test('planSubagentEffort：仅对官方 spawn 本地子代理、在声明内才 
     selection: { provider: 'p', model: 'm', reasoningEffort: 'xhigh' },
   })
   assert.equal(planSubagentEffort({ ...base, configured: '' }).reason, 'not-configured')
-  assert.equal(planSubagentEffort({ ...base, provider: 'fork' }).reason, 'provider')
+  assert.equal(planSubagentEffort({ ...base, provider: 'omp' }).reason, 'provider')
+  const forkInherited = { ...base, provider: 'fork', current: { provider: 'p', model: 'm', reasoningEffort: 'high' } }
+  assert.deepEqual(planSubagentEffort(forkInherited).selection, { provider: 'p', model: 'm', reasoningEffort: 'xhigh' }, 'fork inherited effort is replaceable')
   assert.equal(planSubagentEffort({ ...base, local: false }).reason, 'non-local')
   assert.equal(planSubagentEffort({ ...base, current: null }).reason, 'no-route')
   assert.equal(planSubagentEffort({ ...base, current: { provider: 'p' } }).reason, 'no-route')
@@ -145,11 +147,12 @@ test('运行期：配置了 xhigh 时，官方 spawn 子代理启动即在首步
   assert.equal(rows[0].effort, 'xhigh')
 })
 
-test('运行期：配置空串不接管；模型未声明/子代理未声明不写；fork/非本地不写', async (t) => {
+test('运行期：配置空串不接管；模型未声明/子代理未声明不写；fork 生效、非本地不写', async (t) => {
   const c1 = childWith({ provider: 'p', model: 'm', reasoningEffort: undefined })
   const c2 = childWith({ provider: 'p', model: 'plain', reasoningEffort: undefined })
   const c3 = childWith({ provider: 'p', model: 'm', reasoningEffort: undefined })
-  const { runtime } = await setup(t, { config: { subagentReasoningEffort: '' }, children: { a: c1, b: c2, c: c3 } })
+  const c4 = childWith({ provider: 'p', model: 'm', reasoningEffort: undefined })
+  const { runtime } = await setup(t, { config: { subagentReasoningEffort: '' }, children: { a: c1, b: c2, c: c3, d: c4 } })
   runtime.onSubagentStart({ runId: 'r0', id: 'a', parentSessionId: 'root', provider: 'spawn', local: true })
   assert.equal(c1.calls.length, 0)
   const patched = runtime.patchConfig({ subagentReasoningEffort: 'max' })
@@ -160,8 +163,8 @@ test('运行期：配置空串不接管；模型未声明/子代理未声明不�
   runtime.patchConfig({ subagentReasoningEffort: 'high' })
   runtime.onSubagentStart({ runId: 'r2', id: 'b', parentSessionId: 'root', provider: 'spawn', local: true })
   assert.equal(c2.calls.length, 0, 'plain model declares no thinking levels')
-  runtime.onSubagentStart({ runId: 'r3', id: 'c', parentSessionId: 'root', provider: 'fork', local: true })
-  assert.equal(c3.calls.length, 0, 'fork inherits parent unchanged')
+  runtime.onSubagentStart({ runId: 'r3', id: 'd', parentSessionId: 'root', provider: 'fork', local: true })
+  assert.deepEqual(c4.calls, [{ provider: 'p', model: 'm', reasoningEffort: 'high' }], 'fork receives the configured effort')
   runtime.onSubagentStart({ runId: 'r4', id: 'c', parentSessionId: 'root', provider: 'spawn', local: false })
   assert.equal(c3.calls.length, 0, 'non-local provider untouched')
   runtime.onSubagentStart({ runId: 'r5', id: 'c', parentSessionId: 'root', provider: 'spawn', local: true })
@@ -182,6 +185,18 @@ test('运行期：显式 effort 保留；官方静态默认 high 会被本页 xh
   const skips = runtime.readAudit().filter((row) => row.event === 'subagent-effort')
   assert.equal(skips[0].action, 'skipped')
   assert.equal(skips[0].reason, 'explicit-effort')
+})
+
+test('运行期：fork 继承的档位被本页 xhigh 覆盖，模型路由保持不变', async (t) => {
+  const forked = childWith({ provider: 'p', model: 'm', reasoningEffort: 'high' })
+  const { runtime } = await setup(t, { children: { forked } })
+  runtime.onSubagentStart({ runId: 'rf', id: 'forked', parentSessionId: 'root', provider: 'fork', local: true })
+  assert.deepEqual(forked.calls, [{ provider: 'p', model: 'm', reasoningEffort: 'xhigh' }])
+  assert.equal(forked.calls[0].provider, 'p', 'provider is not changed')
+  assert.equal(forked.calls[0].model, 'm', 'model is not changed')
+  const row = runtime.readAudit().find((entry) => entry.event === 'subagent-effort')
+  assert.equal(row.action, 'applied')
+  assert.equal(row.effort, 'xhigh')
 })
 
 test('运行期：子代理/模型 API 缺失只跳过，不抛、不影响 start 记账', async (t) => {

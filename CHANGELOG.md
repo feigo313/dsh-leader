@@ -4,6 +4,16 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.7.3 - 2026-12-28
+
+### Fixed
+
+- **Subagent thinking-level control now also applies to `subagent_fork`.** 0.7.2 only changed local `spawn` children, so workflows using `subagent_fork` were unaffected. The plugin now applies `subagentReasoningEffort` to local official `fork` children at `subagent/start` through the Agent's public `model.current()` / `model.select()` API, while keeping the fork's inherited provider/model untouched. Fork's inherited effort is treated as inherited (not as an explicit per-call choice), so the configured level can replace it when the target model declares it; an explicit `reasoning_effort` on `subagent` still wins. Model routing remains owned by DSH's official Subagent page / fork inheritance.
+
+### Tests
+
+- `npm test` — **462/462** passing (was 461): adds fork coverage (inherited effort replaced by the configured level, provider/model unchanged).
+
 ## 0.7.2 - 2026-12-28
 
 ### Added

@@ -1500,13 +1500,15 @@ export function createLeaderRuntime(options = {}) {
   /**
    * 0.7.2：子智能体默认思考等级。在 subagent/start 的同一次同步派发里，用宿主
    * Agent 的公开 `model.current()` / `model.select()` 修改刚建好的子代理选择；
-   * 此时它的模型路由已由官方插件决定、首条消息尚未提交。只读配置 + 官方 API，不写官方文件。
+   * 此时它的模型路由已由官方插件决定、首条消息尚未提交。只改思考等级、不碰模型路由；
+   * 本地官方 spawn 与 fork 子代理都生效（fork 的档位来自继承，不算显式指定）。
+   * 只读配置 + 官方 API，不写官方文件。
    */
   function applySubagentEffort(info) {
     try {
       const configured = cfg().subagentReasoningEffort
       if (typeof configured !== 'string' || configured === '') return
-      if (!isPlainObject(info) || info.local !== true || info.provider !== 'spawn') return
+      if (!isPlainObject(info) || info.local !== true || (info.provider !== 'spawn' && info.provider !== 'fork')) return
       const child = rootAgentOf(asString(info.id))
       const model = child && child.model
       if (!model || typeof model.current !== 'function' || typeof model.select !== 'function') {
