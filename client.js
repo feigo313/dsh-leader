@@ -87,7 +87,7 @@ window.__ModuleLoader__.load({
       "guide.effort.undeclared": m("当前官方默认子代理模型没有声明可用的思考档位（或已选档位不在声明内）；请先到官方「子智能体」页选择支持思考等级的默认模型。", "The official default subagent model declares no usable thinking levels (or the saved level is not declared); choose a reasoning-capable default model on the official Subagent page first."),
       "guide.effort.unavailable": m("暂时读不到宿主声明的思考档位；现在只能选择不覆盖。", "Host-declared thinking levels are unavailable right now; only 'Don't override' can be selected."),
       "guide.effort.custom": m("（当前模型未声明）", " (not declared by this model)"),
-      "guide.effort.hint": m("候选档位取自官方默认子代理模型在宿主声明的 efforts；保存后应用于之后启动的本地官方 spawn 与 subagent_fork 子代理（fork 按其实际继承到的模型声明校验），显式指定的 reasoning_effort 与外部 provider 不受影响。", "Choices come from the efforts the host declares for the official default subagent model. Applies to local official spawn and subagent_fork children started afterwards (fork is checked against the model it actually inherits); an explicit reasoning_effort and external providers are left alone."),
+      "guide.effort.hint": m("候选档位取自官方默认子代理模型在宿主声明的 efforts；保存后应用于之后启动的本地官方 spawn 与 subagent_fork 子代理。官方保存了默认子代理模型时，fork 启动也会切到该模型；本页只负责思考等级，不改官方设置。显式指定的 reasoning_effort 与外部 provider 不受影响。", "Choices come from the efforts the host declares for the official default subagent model. Applies to local official spawn and subagent_fork children started afterwards. When the official page has a saved default subagent model, a fork started afterwards also switches to that model; this page only controls the thinking level and never edits official settings. An explicit reasoning_effort and external providers are left alone."),
 
       /* Card 3 — Governance Strength. */
       "gov.title": m("门禁强度", "Gate Strictness"),

@@ -4,6 +4,16 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.7.4 - 2026-12-30
+
+### Fixed
+
+- **`subagent_fork` now follows the official saved default subagent model, and every local official subagent follows the current settings on every activation.** 0.7.3 switched fork's thinking level only, so fork kept inheriting the parent model and resumed children kept stale selections. At `subagent/start` the plugin now reads the official `subagentModelSelection.defaultRoute()`: fork switches to that saved default model together with `subagentReasoningEffort` before the first prompt (without a saved default, fork still inherits the parent route per official semantics). With official model selection off, resumed local `spawn` children are also reconciled to the saved official default model and configured level. With official model selection on, explicit per-call routes and `reasoning_effort` on spawn still win; non-local providers are untouched. Model choices remain owned by the official Subagent page — the plugin only enforces that saved choice for every local official subagent so the Leader's tool choice does not change the model.
+
+### Tests
+
+- `npm test` — **465/465** passing (was 464): adds fork official-default-model selection, reused spawn reconciliation, empty-effort route switch, undeclared effort fallback, and explicit precedence when official model selection is enabled.
+
 ## 0.7.3 - 2026-12-28
 
 ### Fixed

@@ -64,7 +64,7 @@
 
 设置面只注册在宿主 `plugins.detail.section`（无独立 `settings.section` 页），标题「Leader 合同」，文案随 DSH 界面语言中英自适应，共四张卡（子代理引导、输入栏星标与主题、门禁强度、子代理归档）。
 
-- **子代理引导卡（插件详情页首位）**：子代理递归深度、并行数、允许模型与子智能体默认模型都仍在 DSH 官方子智能体页设置；「官方模型设置」按钮在宿主导航可用时直达该页，否则回退 Plugins 面板，无导航服务时隐藏。卡片同时提供「子智能体思考等级」选择器：候选为宿主为官方默认子代理模型声明的 `efforts`，外加「不覆盖」（默认）。它会跟随任意默认模型切换——页面重新获得焦点/可见时立即重读，打开期间每 4 秒轻量轮询；已保存但新模型未声明的档位会标为「当前模型未声明」并停止套用。档位保存在 `subagentReasoningEffort`，由插件在 `subagent/start` 时通过宿主 Agent 公开的 `model.current()` / `model.select()` API、在子代理首条提示词之前应用，作用于实际模型声明了该档位的本地官方 `spawn` 与 `subagent_fork` 子代理。fork 继承的 provider/model 保持不动，只替换继承来的档位；`subagent` 每次显式传入的 `reasoning_effort` 仍然优先，非本地 provider 不动。插件仍不自建并发滑杆、派活门禁或默认模型接管，并保留并行成本/配额提醒。
+- **子代理引导卡（插件详情页首位）**：子代理递归深度、并行数、允许模型与子智能体默认模型都仍在 DSH 官方子智能体页设置；「官方模型设置」按钮在宿主导航可用时直达该页，否则回退 Plugins 面板，无导航服务时隐藏。卡片同时提供「子智能体思考等级」选择器：候选为宿主为官方默认子代理模型声明的 `efforts`，外加「不覆盖」（默认）。它会跟随任意默认模型切换——页面重新获得焦点/可见时立即重读，打开期间每 4 秒轻量轮询；已保存但新模型未声明的档位会标为「当前模型未声明」并停止套用。档位保存在 `subagentReasoningEffort`，由插件在 `subagent/start` 时通过宿主 Agent 公开的 `model.current()` / `model.select()` API、在子代理首条提示词之前应用，作用于实际模型声明了该档位的本地官方 `spawn` 与 `subagent_fork` 子代理。只要官方页保存了默认子代理模型，`subagent_fork` 子代理就会在 `subagent/start`、首条提示词之前切到同一个官方模型，Leader 选 `subagent` 还是 `subagent_fork` 不再改变所用模型；官方未保存默认模型时，fork 仍按官方语义继承父代理路由。请求从不修改官方设置，插件也不自行挑选模型。官方模型选择关闭时，续聊/重启的本地 `spawn` 子代理也会校正到保存的官方默认模型与本页档位；官方模型选择开启时，`subagent` 每次显式传入的路由与 `reasoning_effort` 仍然优先。非本地 provider 不动。插件仍不自建并发滑杆、派活门禁或默认模型接管，并保留并行成本/配额提醒。
 - **输入栏星标卡（主题与显示）**：控制星标是否渲染，并承载四款主题的选择：坍缩（Collapse）、黑客（Hacker）、超频（Overclock）、君临（Sovereign）。每款主题都是「OFF 极简单色符号 → ON 带颜色略复杂徽章」，配独立全屏开启/关闭过场与原创合成触发音（坍缩：空灵宇宙合唱垫、FM 玻璃铃声与低频引力 drone；黑客：赛博朋克故障 blip、失谐锯齿/方波 riff 与比特卡顿；超频：明亮霓虹脉冲方波琶音与过载和弦；君临：皇家长号）。点选只预览开启态图标与音效并写入 `starTheme`，不改变 ON/OFF 的模式语义。每次插件版本更新后，星标上方会出现一次性更新提示气泡；点按钮直达本插件详情页并把主题选择区滚入视野，点开或关闭后把已读版本写入 `themeNoticeVersion`。
 - **门禁强度卡**：一个旋钮统管四个门禁键（`routeGate` / `routeModelCheck` / `selfExecCheck` / `selfExecReadRun`），分宽松 / 标准 / 严格三档。
 - **子代理归档卡**：切换完成即归档并设置复用窗口（分钟）。
@@ -123,7 +123,7 @@
 | `showInputToggle` | `true` | 是否渲染输入栏星芒按钮（仅 UI 可见性，不控制插件启停）。点击该按钮是开启会话的主入口：它通过 `POST /api/session` 切换会话级编排，插件出厂关闭 |
 | `starTheme` | `collapse` | 输入栏星标主题：`collapse`（坍缩）/ `advent`（黑客）/ `overclock`（超频）/ `king`（君临）。只换外观、过场与音效，不改变 ON/OFF 语义；`advent` 与 `king` 为兼容已保存偏好保留的内部 id |
 | `themeNoticeVersion` | `''` | 用户最近看过的更新提示版本；与当前 `pluginVersion` 不同时显示一次更新提示，点开或关闭后写回当前版本 |
-| `subagentReasoningEffort` | `''` | 新启动的本地官方 `spawn` 与 `subagent_fork` 子代理默认思考等级：`''`（不覆盖，跟随官方/模型默认）或实际目标模型在宿主声明过的 effort id。经宿主 Agent 模型 API 应用；fork 的 provider/model 继续继承、只改档位；`subagent` 每次显式传入的 `reasoning_effort` 与非本地 provider 不受影响 |
+| `subagentReasoningEffort` | `''` | 本地官方 `spawn` 与 `subagent_fork` 子代理的默认思考等级：`''`（不覆盖，跟随官方/模型默认）或目标模型在宿主声明过的 effort id。经宿主 Agent 模型 API 在每次启动时应用，包括复用/续聊的子代理：官方保存了默认子代理模型时，fork 切到该模型并用本页档位替换继承/旧档位（不覆盖则回落模型默认）；官方未保存默认模型时，fork 继续继承。官方模型选择关闭时，续聊的 spawn 也校正到保存的官方默认模型与档位；官方模型选择开启时，spawn 每次显式传入的路由/`reasoning_effort` 与非本地 provider 不受影响 |
 | `selfMode` | `enforce` | 关闭的会话进入什么模式：`silent`（旧的完全静默）、`advisory`（只注入 self 指令，不拦）、`enforce`（注入 + 对派活工具做调用级软拒） |
 | `teamArchiveOnRetire` | `false` | 团队退役后归档：0.3.0 上是团队模式根会话（`isEnabled` 或缓存的 `team/mode` 事件）下结束的子代理，另保留旧 `agent_teams_remove_member` 观察者；id 解析不到则跳过 |
 | `teamNotice` | `auto` | `auto` / `off`：对官方团队开关的只读探测。宿主开关关闭或读不到时，`auto` 在合同后追加一行提醒；`off` 不探测、不追加。插件永不写官方开关 |

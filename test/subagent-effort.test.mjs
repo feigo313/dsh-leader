@@ -67,6 +67,31 @@ test('planSubagentEffort：显式 effort 优先；官方静态默认可被本页
   assert.equal(planSubagentEffort({ ...staticHigh, configured: 'high' }).reason, 'already-set')
 })
 
+test('planSubagentEffort：fork 有官方默认模型时切成该模型并套档位；未保存时保留继承路由', () => {
+  const fork = {
+    configured: 'high', provider: 'fork', local: true,
+    current: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' },
+    defaultRoute: { provider: 'dsh-opencode-go', model: 'hy4-flash' },
+    declaredFor: (_provider, model) => model === 'hy4-flash'
+      ? ['low', 'high', 'xhigh']
+      : model === 'deepseek-v4.1-flash' ? ['high', 'xhigh'] : ['high'],
+  }
+  assert.deepEqual(planSubagentEffort(fork).selection, {
+    provider: 'dsh-opencode-go', model: 'hy4-flash', reasoningEffort: 'high',
+  }, 'fork switches to the official default model and applies the chosen effort')
+  const noEffort = planSubagentEffort({ ...fork, configured: '' }).selection
+  assert.deepEqual(noEffort, { provider: 'dsh-opencode-go', model: 'hy4-flash' }, 'empty effort drops the inherited level when switching')
+  assert.equal(noEffort.reasoningEffort, undefined)
+  assert.equal(planSubagentEffort({ ...fork, defaultRoute: null }).reason, 'already-set', 'no default route keeps inherited route/effort')
+  assert.equal(planSubagentEffort({ ...fork, defaultRoute: null, configured: '' }).reason, 'not-configured')
+  assert.deepEqual(planSubagentEffort({ ...fork, defaultRoute: null, configured: 'xhigh' }).selection, {
+    provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: 'xhigh',
+  })
+  const undeclared = planSubagentEffort({ ...fork, configured: 'max' })
+  assert.equal(undeclared.effortReason, 'undeclared')
+  assert.deepEqual(undeclared.selection, { provider: 'dsh-opencode-go', model: 'hy4-flash' })
+})
+
 /* —— 读官方静态配置（只读） —— */
 
 test('findStaticSubagentEffort：读顶层与预设内 plugins 的 tool-subagent 配置；读不到/坏形状返回空', () => {
@@ -103,13 +128,17 @@ function tempHome(t) {
 
 const LLM = {
   listProviders: () => [{ id: 'p' }],
-  listModels: async () => [{ id: 'm' }, { id: 'plain' }],
-  resolveModelInfo: async (_provider, model) => model === 'm'
-    ? { id: 'm', reasoning: { efforts: [{ id: 'low' }, { id: 'high' }, { id: 'xhigh' }], defaultEffort: 'high' } }
-    : { id: 'plain' },
+  listModels: async () => [{ id: 'm' }, { id: 'other' }, { id: 'plain' }],
+  resolveModelInfo: async (_provider, model) => {
+    if (model === 'm') return { id: 'm', reasoning: { efforts: [{ id: 'low' }, { id: 'high' }, { id: 'xhigh' }], defaultEffort: 'high' } }
+    if (model === 'other') return { id: 'other', reasoning: { efforts: [{ id: 'high' }, { id: 'xhigh' }], defaultEffort: 'high' } }
+    return { id: 'plain' }
+  },
 }
 
-async function setup(t, { config = { subagentReasoningEffort: 'xhigh' }, children = {}, staticEffort } = {}) {
+async function setup(t, {
+  config = { subagentReasoningEffort: 'xhigh' }, children = {}, staticEffort, defaultRoute, modelSelectionEnabled = false,
+} = {}) {
   const home = tempHome(t)
   const runtime = createLeaderRuntime({
     ctx: {},
@@ -117,6 +146,10 @@ async function setup(t, { config = { subagentReasoningEffort: 'xhigh' }, childre
     configPath: join(home, 'dsh-leader', 'config.json'),
     llmService: LLM,
     staticSubagentEffort: typeof staticEffort === 'function' ? staticEffort : undefined,
+    modelSelectionService: defaultRoute === undefined && modelSelectionEnabled !== true ? undefined : {
+      defaultRoute: () => defaultRoute,
+      config: { enabled: modelSelectionEnabled },
+    },
   })
   t.after(() => runtime.dispose())
   await runtime.modelCatalogAsync()
@@ -177,6 +210,7 @@ test('运行期：显式 effort 保留；官方静态默认 high 会被本页 xh
   const { runtime } = await setup(t, {
     children: { explicit, stat: staticHigh },
     staticEffort: (provider) => provider === 'spawn' ? 'high' : '',
+    modelSelectionEnabled: true,
   })
   runtime.onSubagentStart({ runId: 'r1', id: 'explicit', parentSessionId: 'root', provider: 'spawn', local: true })
   assert.equal(explicit.calls.length, 0, 'explicit low differs from static high and is respected')
@@ -197,6 +231,33 @@ test('运行期：fork 继承的档位被本页 xhigh 覆盖，模型路由保�
   const row = runtime.readAudit().find((entry) => entry.event === 'subagent-effort')
   assert.equal(row.action, 'applied')
   assert.equal(row.effort, 'xhigh')
+})
+
+test('运行期：fork 有官方默认模型时切换到该模型并应用本页档位；未保存时保留继承路由', async (t) => {
+  const forked = childWith({ provider: 'p', model: 'other', reasoningEffort: 'high' })
+  const { runtime } = await setup(t, {
+    config: { subagentReasoningEffort: 'high' },
+    children: { forked },
+    defaultRoute: { provider: 'p', model: 'm' },
+  })
+  runtime.onSubagentStart({ runId: 'rm', id: 'forked', parentSessionId: 'root', provider: 'fork', local: true })
+  assert.deepEqual(forked.calls, [{ provider: 'p', model: 'm', reasoningEffort: 'high' }])
+  const row = runtime.readAudit().find((entry) => entry.event === 'subagent-effort')
+  assert.equal(row.action, 'applied')
+  assert.equal(row.model, 'm')
+  assert.equal(row.effort, 'high')
+})
+
+test('运行期：模型选择关闭时，续聊的 spawn 也会校正到当前官方默认模型与本页档位', async (t) => {
+  const resumed = childWith({ provider: 'p', model: 'other', reasoningEffort: 'high' })
+  const { runtime } = await setup(t, {
+    config: { subagentReasoningEffort: 'xhigh' },
+    children: { resumed },
+    defaultRoute: { provider: 'p', model: 'm' },
+    modelSelectionEnabled: false,
+  })
+  runtime.onSubagentStart({ runId: 'rs', id: 'resumed', parentSessionId: 'root', provider: 'spawn', local: true })
+  assert.deepEqual(resumed.calls, [{ provider: 'p', model: 'm', reasoningEffort: 'xhigh' }])
 })
 
 test('运行期：子代理/模型 API 缺失只跳过，不抛、不影响 start 记账', async (t) => {

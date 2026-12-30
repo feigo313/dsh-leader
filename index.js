@@ -1497,18 +1497,65 @@ export function createLeaderRuntime(options = {}) {
     }
   }
 
+  /** 官方子智能体设置：保存的默认子模型（未保存时 null = 继承父代理）与是否允许调用方选模型。 */
+  function officialSubagentSettings() {
+    const empty = { defaultRoute: null, modelSelectionEnabled: false }
+    try {
+      const injected = options.modelSelectionService
+      const service = injected ?? (typeof options.ctx?.get === 'function'
+        ? options.ctx.get('subagentModelSelection', false)
+        : null)
+      if (!service) return empty
+      let defaultRoute = null
+      if (typeof service.defaultRoute === 'function') {
+        const route = service.defaultRoute()
+        if (isPlainObject(route)) {
+          const provider = asString(route.provider)
+          const model = asString(route.model)
+          if (provider !== '' && model !== '') defaultRoute = { provider, model }
+        }
+      }
+      let modelSelectionEnabled = false
+      try {
+        if (typeof service.allowedRoutes === 'function' && Array.isArray(service.allowedRoutes())) {
+          modelSelectionEnabled = true
+        }
+      } catch {
+        // allowedRoutes() 抛错时不据此认定启用，下面继续读 config.enabled
+      }
+      if (!modelSelectionEnabled) {
+        try {
+          let value = service.config && service.config.enabled
+          if (value && typeof value.get === 'function') value = value.get()
+          modelSelectionEnabled = value === true
+        } catch {
+          // 读不到按关闭处理
+        }
+      }
+      return { defaultRoute, modelSelectionEnabled }
+    } catch {
+      return empty
+    }
+  }
+
   /**
-   * 0.7.2：子智能体默认思考等级。在 subagent/start 的同一次同步派发里，用宿主
-   * Agent 的公开 `model.current()` / `model.select()` 修改刚建好的子代理选择；
-   * 此时它的模型路由已由官方插件决定、首条消息尚未提交。只改思考等级、不碰模型路由；
-   * 本地官方 spawn 与 fork 子代理都生效（fork 的档位来自继承，不算显式指定）。
-   * 只读配置 + 官方 API，不写官方文件。
+   * 子智能体默认模型/思考等级：在 subagent/start 的同一次同步派发里，用宿主
+   * Agent 的公开 `model.current()` / `model.select()` 修改刚建好的子代理选择。
+   * spawn 沿用官方已选路由，只调档位；fork 在官方保存了默认子模型时也切到该模型
+   * （否则继承父代理），并应用本页档位。只读官方配置 + 官方 Agent API，不写官方文件。
    */
   function applySubagentEffort(info) {
     try {
-      const configured = cfg().subagentReasoningEffort
-      if (typeof configured !== 'string' || configured === '') return
+      const rawConfigured = cfg().subagentReasoningEffort
+      const configured = typeof rawConfigured === 'string' ? rawConfigured : ''
       if (!isPlainObject(info) || info.local !== true || (info.provider !== 'spawn' && info.provider !== 'fork')) return
+      const official = officialSubagentSettings()
+      // 配置为空时 spawn 仍可能需要在续聊/重启子代理时校正官方默认模型（模型选择关闭时）。
+      if (configured === '' && official.defaultRoute === null) {
+        const nothingToDo = info.provider === 'fork'
+          || (info.provider === 'spawn' && official.modelSelectionEnabled === true)
+        if (nothingToDo) return
+      }
       const child = rootAgentOf(asString(info.id))
       const model = child && child.model
       if (!model || typeof model.current !== 'function' || typeof model.select !== 'function') {
@@ -1517,16 +1564,22 @@ export function createLeaderRuntime(options = {}) {
       }
       const current = model.current()
       if (!current || typeof current !== 'object') return
-      const declared = effortCatalog.lookup(current.provider, current.model)
       const plan = planSubagentEffort({
         configured,
         provider: info.provider,
         local: info.local,
         current,
         staticEffort: staticSubagentEffort(info.provider),
-        declaredEfforts: declared && Array.isArray(declared.efforts) ? declared.efforts : [],
+        defaultRoute: official.defaultRoute,
+        preserveExplicit: info.provider === 'spawn' && official.modelSelectionEnabled === true,
+        declaredFor: (provider, model) => {
+          const declared = effortCatalog.lookup(provider, model)
+          return declared && Array.isArray(declared.efforts) ? declared.efforts : []
+        },
       })
       if (plan.action !== 'apply') {
+        if (plan.reason === 'not-configured') return
+        if (configured === '' && plan.reason === 'already-set') return
         record({
           event: 'subagent-effort',
           runId: asString(info.runId),
@@ -1550,7 +1603,8 @@ export function createLeaderRuntime(options = {}) {
         action: 'applied',
         provider: plan.selection.provider,
         model: plan.selection.model,
-        effort: plan.selection.reasoningEffort,
+        effort: typeof plan.selection.reasoningEffort === 'string' ? plan.selection.reasoningEffort : '',
+        ...(plan.effortReason === undefined ? {} : { effortReason: plan.effortReason }),
       })
     } catch (error) {
       degrade('subagent-effort', error)
