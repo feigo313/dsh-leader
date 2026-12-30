@@ -1,6 +1,7 @@
 # dsh-leader 项目上下文
 
-> 2026-12-28 发布状态：**0.7.3 已发三端（市场 PR 待合并）**——发版提交 `2c4871a` + annotated tag `v0.7.3` 已推 `origin/main`；npm 官方源 `latest = 0.7.3`（tarball 200，`dist.shasum 8c1e1bf…`，SHA-256 `35017185…` 与本地包、GitHub Release 下载一致）；GitHub Release `v0.7.3` 带 `dsh-leader-0.7.3.tgz`（782,273 B）；市场 PR **#27468 OPEN**（仅改 `data/plugins/feigo313__dsh-leader.yml`，blob `77b44b55…` 与本地 `docs/market-entry.yml`@`2c4871a` 逐字节一致；0.7.2 的 #27278 已 MERGED）；`npm test` 462/462。0.7.3 修复：思考等级控制现在也作用于本地官方 `subagent_fork` 子代理（只改档位，不动 fork 继承的 provider/model）；0.7.2 已包含思考等级设置、模型切换刷新与 `/models` 默认模型修复。
+> 2026-12-30 发布状态：**0.7.4 已发三端（市场 PR 待合并）**——发版提交 `a8d0cbf` + annotated tag `v0.7.4` 已推 `origin/main`；npm 官方源 `latest = 0.7.4`（tarball 200，`dist.shasum da8a595…`，SHA-256 `0DBD9229…` 与本地包、GitHub Release 下载一致）；GitHub Release `v0.7.4` 带 `dsh-leader-0.7.4.tgz`（784,895 B）；市场 PR **#28170 OPEN**（仅改 `data/plugins/feigo313__dsh-leader.yml`，blob `730cebe7…` 与本地 `docs/market-entry.yml`@`a8d0cbf` 逐字节一致；0.7.3 的 #27468 已 MERGED）；`npm test` 465/465。0.7.4 修复：fork 在官方保存默认子模型时切到该模型并按本页套档位；模型选择关闭时续聊 spawn 也校正到官方默认模型与档位；官方模型选择开启时 spawn 显式路由/档位仍优先。
+> 2026-12-28 历史状态：0.7.3 已全量发布——`2c4871a` + tag `v0.7.3`；npm 0.7.3；Release v0.7.3；市场 PR #27468 已 MERGED；`npm test` 462/462。
 > 2026-12-28 历史状态：0.7.2 已全量发布——`96ee9a7` + tag `v0.7.2`；npm 0.7.2；Release v0.7.2；市场 PR #27278 已 MERGED；`npm test` 461/461。
 > 2026-12-27 历史状态：0.7.1 已全量发布——`438e5a3` + tag `v0.7.1`（tag 对象 `b72d6b5`）；npm 0.7.1；Release v0.7.1；市场 PR #27194（后被 #27278 取代并关闭）；`npm test` 444/444。
 > 2026-12-27 晚快照（+08）：本机桌面宿主已是 **0.4.0-rc.1**（exe/asar mtime 12-27 00:14:34）；0.7.1 为 0.4 线兼容版：`engines.dsh` 新增 `>=0.4.0-rc.1 <0.5.0-0`，客户端引导卡优先公开 `pluginNavigation.openItem("subagent")`，README/CHANGELOG/market-entry 双语同步。复核：`npm test` 444/444；`compat-check` 对 rc.1 依赖树 PASS（18 OK + 1 NOTE 误报）；隔离 rc.1 宿主实跑 0.7.1 API 返回 200；实机插件已加载（路由 401、运行时文件更新、`themeNoticeVersion:"0.7.1"`）。证据见 `docs/HOST-COMPAT-0.4.0-RC1.md` §9。
@@ -18,13 +19,15 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 | 端 | 状态 |
 | --- | --- |
-| 仓库 | `package.json` 0.7.3；发版提交 `2c4871a`（已推 `origin/main`）；annotated tag `v0.7.3`（本地/远端 tag 对象 `e2fde5f` → commit `2c4871a`） |
-| GitHub Release | `dsh-leader 0.7.3 - subagent thinking level for fork children`，2026-12-28，带 `dsh-leader-0.7.3.tgz`（782,273 B；SHA-256 `350171859906616aada30f24ad1049d1eee3894d27a18bd9fb96dc49410b56e2`；`gh release download` 实测与本地包一致） |
-| npm | 官方源 `latest = 0.7.3`（2026-12-28 14:26–14:28 +08 可见，tarball 200；包内 version 0.7.3；`dist.shasum 8c1e1bfbe4636b544507d08169839c600408714f`、SHA-256 `350171859906616AADA30F24AD1049D1EEE3894D27A18BD9FB96DC49410B56E2` 与本地包一致；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
-| 市场条目 | PR **#27468 OPEN**（2026-12-28 创建，`update-feigo313-dsh-leader-0.7.3`，仅改 `data/plugins/feigo313__dsh-leader.yml`，blob `77b44b55…` 与本地 `docs/market-entry.yml`@`2c4871a` 逐字节一致；CI `check` 排队，待合并即三端收口）；0.7.2 的 #27278 已 MERGED；历史 #27194 已关闭、#25169（0.7.0）已 MERGED |
-| 测试 | `npm test` = **462/462**；无 lint / typecheck / build |
+| 仓库 | `package.json` 0.7.4；发版提交 `a8d0cbf`（已推 `origin/main`）；annotated tag `v0.7.4`（本地 tag 对象 `0296de6` → commit `a8d0cbf`） |
+| GitHub Release | `dsh-leader 0.7.4 - official subagent model and thinking level`，2026-12-30，带 `dsh-leader-0.7.4.tgz`（784,895 B；SHA-256 `0dbd922963302de5412dc350c3ac40859c217f91919d58ecc29fc2d845648613`；`gh release download` 实测与本地包一致） |
+| npm | 官方源 `latest = 0.7.4`（2026-12-30 12:50–12:52 +08 可见，tarball 200；包内 version 0.7.4；`dist.shasum da8a595b49d1a65ca3165f5572c0734b6aa14ebd`、SHA-256 `0DBD922963302DE5412DC350C3AC40859C217F91919D58ECC29FC2D845648613` 与本地包一致；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
+| 市场条目 | PR **#28170 OPEN**（2026-12-30 创建，`update-feigo313-dsh-leader-0.7.4`，仅改 `data/plugins/feigo313__dsh-leader.yml`，blob `730cebe7…` 与本地 `docs/market-entry.yml`@`a8d0cbf` 逐字节一致；CI `check` 排队，待合并即三端收口）；0.7.3 的 #27468 已 MERGED；历史 #27278 已 MERGED、#27194 已关闭、#25169（0.7.0）已 MERGED |
+| 测试 | `npm test` = **465/465**；无 lint / typecheck / build |
 
 发布链：改版本 → 双语 CHANGELOG/README + market-entry → 重钉 `package.json.readme` → commit → annotated tag → `npm publish` → push → GitHub Release → 市场 PR。每一步出站都要 Boss 明确授权。
+
+> 2026-12-30：**0.7.4 发版**——Boss 确认诉求（主/子模型都由官方页设置，可同可不同；本插件只管子代理思考等级）并授权发包。修复：`subagent_fork` 在官方保存默认子模型时于 `subagent/start` 切到该模型并应用本页档位（未保存则继承）；官方模型选择关闭时续聊的 `spawn` 也校正到官方默认模型与档位；官方模型选择开启时 spawn 显式路由/档位仍优先。实现见 `lib/subagent-effort.js`、`index.js`；测试 465/465；市场 PR #28170。
 
 > 2026-12-28：**0.7.3 发版**——Boss 指定修 fork 工作流后，获「测试一下 是否是我要的 没问题直接发0.7.3」授权：思考等级控制扩展到本地官方 `subagent_fork`（`lib/subagent-effort.js` 将 fork 继承档位视为继承值，不碰模型/provider；新增运行期用例）、提交 `2c4871a` + tag `v0.7.3`、npm 官方源 0.7.3、GitHub Release v0.7.3、市场 PR #27468。`npm test` 462/462。
 
