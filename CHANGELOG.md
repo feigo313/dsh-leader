@@ -4,6 +4,17 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.7.5 - 2027-01-01
+
+### Added
+
+- **Subagent direct messaging in the Leader Contract (§2b / 二之二).** Workers can coordinate, challenge findings, supplement information, and hand off work directly through the official `send_message` tool and discover peers at runtime with `list_agents`, without writing a roster into dispatch prompts or relaying every round through the leader. Scope is limited to members of the same root subagent tree that actually hold both tools and are addressable local in-process, continuable subagents (spawn/fork); `form=omp`, one-shot and external providers fall back to the leader unless the live host confirms they are addressable tree members holding the tools. Dispatch, integration, and the final report stay with the leader. Write ownership is unchanged: one owner per output path, shared files serialized under leader coordination with one writer at a time, scope changes need leader approval first, and messaging never grants joint-write authority. Verification separation is unchanged: a verifier may send evidence-backed findings straight to the author and the author may request a re-run after fixing, capped at 2 re-check rounds per slice after the initial verification; at the cap, on deadlock or on timeout/stall, escalate to the leader. The final `verdict=pass|fail｜command=…｜output=…` triple goes directly to the leader and is never relayed or altered by the author. The leader receives only agreed conclusions, unresolved conflicts, and decisions that need the leader; worker-to-worker discussion stays out of the main context, and §0/§1b's no-blocking-wait rule still applies. §2 and §6 now qualify `send_message` reuse as "addressable under §2b".
+- **Subagent Archive settings card.** A permanent bilingual note explains subagent direct messaging and its scope (same root tree, local continuable spawn/fork subagents that actually hold `send_message` and `list_agents`; `form=omp`, one-shot and external subagents still coordinate through the leader; capability provided by DSH, no new plugin channel or switch). The note has a 13px semibold heading above 12px body copy. The archive toggle, status tag, and renamed "Subagent reuse window" (子智能体窗口复用时间) control now share one row; a single divider separates them from the note. The description follows the draft window value live while auto-archive is on and switches to a state-appropriate copy when auto-archive is off; the old separate off-hint is removed.
+
+### Tests
+
+- `npm test` — **470/470** passing (was 465): adds bilingual contract assertions for §2b / 二之二 and the §2/§6 reuse qualifiers, README and `package.json.readme` sync checks, archive-card note and title/body size checks, merged-row/single-divider structure, live window copy, and off-state description checks.
+
 ## 0.7.4 - 2026-12-30
 
 ### Fixed
