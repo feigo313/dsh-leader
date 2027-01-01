@@ -116,14 +116,18 @@ window.__ModuleLoader__.load({
         "已完成的子代理保留 %s 分钟后自动归档，归档前可复用。",
         "Keeps completed subagents for %s min before auto-archive; still reusable until then."),
       "archive.toggle": m("完成即归档", "Archive on complete"),
-      "archive.window": m("复用窗口", "Reuse window"),
-      "archive.windowAria": m("复用窗口，1–120 分钟", "Reuse window, 1 to 120 minutes"),
+      "archive.window": m("子智能体窗口复用时间", "Subagent reuse window"),
+      "archive.windowAria": m("子智能体窗口复用时间，1–120 分钟", "Subagent reuse window, 1 to 120 minutes"),
       "archive.unit": m("分钟", "min"),
       "archive.on": m("开", "On"),
       "archive.off": m("关", "Off"),
-      "archive.offHint": m(
-        "重新打开「完成即归档」后此窗口才生效。",
-        "Turn Archive on complete back on to apply this window."),
+      "archive.descOff": m(
+        "自动归档已关闭，窗口时间暂不生效；重新开启「子代理归档」后，已完成的子代理将保留设定时间再自动归档。",
+        "Auto-archive is off — the window does not apply. Turn Subagent archive back on to keep completed subagents for the configured time before auto-archiving them."),
+      "archive.commsTitle": m("子智能体相互通讯", "Subagent messaging"),
+      "archive.commsBody": m(
+        "同一 root 子智能体树内、实际持有 send_message 与 list_agents 的本地可续聊子代理（in-process spawn/fork）可直接互发消息、发现队友与交接工作，不必每轮都经主代理中转；form=omp、一次性或外部子代理仍由主代理协调。该能力由 DSH 官方提供，本插件不新增通讯通道或开关。",
+        "Local, continuable subagents (in-process spawn/fork) in the same root subagent tree that actually hold send_message and list_agents can message each other, discover peers, and hand off work directly — no need to relay every round through the leader. form=omp, one-shot, and external subagents still coordinate through the leader. This capability is provided by DSH itself; the plugin adds no messaging channel or switch."),
 
       /* Card 2 — input-bar star: visibility + theme (UI only, never plugin on/off
          and never the OFF/ON meaning). */
@@ -245,8 +249,10 @@ window.__ModuleLoader__.load({
       pluginSection: { boxSizing: "border-box", display: "flex", flexDirection: "column", width: "100%", minWidth: 0 },
       cardDesc: { margin: "4px 0 0", fontSize: 12, lineHeight: 1.55, color: C.sub },
       noteSpaced: { margin: "8px 0 0", fontSize: 12, lineHeight: 1.55, color: C.faint },
+      archiveCommsTitle: { margin: 0, fontSize: 13, fontWeight: 600, lineHeight: 1.5, color: C.text },
+      archiveComms: { margin: "4px 0 0", fontSize: 12, lineHeight: 1.55, color: C.sub },
       cardBody: { display: "flex", flexDirection: "column", width: "100%", minWidth: 0, flex: "0 0 auto" },
-      controlRowDivider: { display: "flex", flexDirection: "row", alignItems: "center", gap: 12, boxSizing: "border-box", minHeight: 32, padding: "4px 0", width: "100%", minWidth: 0, flexWrap: "wrap", borderTop: "1px solid " + C.border },
+      archiveWindowCtl: { display: "inline-flex", flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0, marginLeft: 8 },
       controlLabel: { flex: "0 0 auto", minWidth: 132, color: C.sub, fontSize: 12.5, whiteSpace: "nowrap" },
       seg: { display: "inline-flex", alignItems: "stretch", flexWrap: "wrap", gap: 2, padding: 2, border: "1px solid " + C.border, borderRadius: 8, background: C.layer1, maxWidth: "100%", flex: "1 1 auto", minWidth: 0, boxSizing: "border-box" },
       segRow: { display: "flex", flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap", width: "100%", minWidth: 0 },
@@ -3244,14 +3250,17 @@ function orbitGlyph(suffix,opt){
       /* ---------- Card 3: Archive ---------- */
       const archiveKnown = archiveOn !== null
       const archiveEnabled = archiveOn === true
+      const archiveOff = archiveKnown && !archiveEnabled
       const draftNumber = Number.parseInt(String(windowDraft), 10)
       const displayWindow = Number.isFinite(draftNumber) ? draftNumber : windowMinutes
       const archiveTemplate = t("archive.desc")
       const archiveParts = archiveTemplate.split("%s")
-      const archiveDescription = h("p", { style: S.cardDesc, "data-dsh-leader-archive-desc": "desc" },
-        archiveParts[0] || "",
-        h("strong", { key: "minutes" }, String(displayWindow)),
-        archiveParts.length > 1 ? archiveParts[1] : "")
+      const archiveDescription = archiveOff
+        ? h("p", { style: S.cardDesc, "data-dsh-leader-archive-desc": "desc", "data-dsh-leader-archive-desc-mode": "off" }, t("archive.descOff"))
+        : h("p", { style: S.cardDesc, "data-dsh-leader-archive-desc": "desc", "data-dsh-leader-archive-desc-mode": "on" },
+          archiveParts[0] || "",
+          h("strong", { key: "minutes" }, String(displayWindow)),
+          archiveParts.length > 1 ? archiveParts[1] : "")
 
       const archiveSwitch = h("span", { style: S.switch, "data-dsh-leader-archive": "switch" },
         h("input", {
@@ -3271,8 +3280,8 @@ function orbitGlyph(suffix,opt){
         : h(Tag, { tone: "off" }, DASH)
 
       const windowDisabled = controlsBusy || !archiveEnabled
-      const windowRow = h("div", {
-        style: archiveEnabled ? S.controlRowDivider : Object.assign({}, S.controlRowDivider, S.rowDim),
+      const windowControl = h("div", {
+        style: archiveEnabled ? S.archiveWindowCtl : Object.assign({}, S.archiveWindowCtl, S.rowDim),
         "data-dsh-leader-row": "reuse",
         "data-dsh-leader-reuse-disabled": archiveEnabled ? undefined : "true",
       },
@@ -3299,9 +3308,6 @@ function orbitGlyph(suffix,opt){
       }),
       h("span", { style: S.unit }, t("archive.unit")))
 
-      const archiveHint = archiveKnown && !archiveEnabled
-        ? h("p", { style: S.noteSpaced, "data-dsh-leader-archive-hint": "off" }, t("archive.offHint"))
-        : null
       const archiveAlert = saveError !== null && (saveError.field === "archive" || saveError.field === "window")
         ? h("div", { role: "alert", style: S.cardAlert, "data-dsh-leader-save-error": saveError.field }, saveError.message)
         : null
@@ -3311,13 +3317,15 @@ function orbitGlyph(suffix,opt){
           h("div", { style: S.titleRow, "data-dsh-leader-archive": "title-row" },
             h("h3", { style: S.cardTitle }, t("archive.title")),
             archiveSwitch,
-            archiveTag),
+            archiveTag,
+            windowControl),
           archiveDescription,
           archiveAlert),
         h("div", { style: S.headerRule, "aria-hidden": "true", "data-dsh-leader-rule": "archive" }),
         h("div", { style: S.cardBody, "aria-busy": controlsBusy ? "true" : undefined },
-          windowRow,
-          archiveHint))
+          h("div", { "data-dsh-leader-archive-note": "comms" },
+            h("h4", { style: S.archiveCommsTitle, "data-dsh-leader-archive-note-title": "comms" }, t("archive.commsTitle")),
+            h("p", { style: S.archiveComms, "data-dsh-leader-archive-note-body": "comms" }, t("archive.commsBody")))))
 
       const openSubagent = props.openSubagent
       const effortCatalog = subagentModels !== null && typeof subagentModels === "object" ? subagentModels : null

@@ -850,10 +850,10 @@ test("卡3：开关开、窗口可用，说明带当前分钟数", async (t) => 
   assert.equal(input.props.value, "15")
   assert.equal(input.props.disabled, false)
   assert.equal(tagTextOf(card), "On")
-  assert.equal(attrCount(card, "data-dsh-leader-archive-hint", "off"), 0)
+  assert.equal(desc.props["data-dsh-leader-archive-desc-mode"], "on")
 })
 
-test("卡3：关闭开关 → PATCH archiveOnComplete，窗口置灰并给提示", async (t) => {
+test("卡3：关闭开关 → PATCH archiveOnComplete，窗口置灰且说明改为关闭态", async (t) => {
   const mounted = await mount(t)
   let tree = await mounted.render()
   mounted.server.enqueueConfig({ ok: true, config: { archiveOnComplete: false }, errors: [] })
@@ -870,7 +870,10 @@ test("卡3：关闭开关 → PATCH archiveOnComplete，窗口置灰并给提示
   assert.equal(oneAttr(card, "data-dsh-leader-row", "reuse").props["data-dsh-leader-reuse-disabled"], "true")
   assert.equal(oneAttr(card, "data-dsh-leader-row", "reuse").props.style.opacity, 0.5)
   assert.equal(tagTextOf(card), "Off")
-  assert.match(textOf(oneAttr(card, "data-dsh-leader-archive-hint", "off")), /Turn Archive on complete back on/)
+  const offDesc = oneAttr(card, "data-dsh-leader-archive-desc", "desc")
+  assert.equal(offDesc.props["data-dsh-leader-archive-desc-mode"], "off")
+  assert.match(textOf(offDesc), /Auto-archive is off — the window does not apply\. Turn Subagent archive back on/)
+  assert.equal(attrCount(card, "data-dsh-leader-archive-hint", "off"), 0)
 
   mounted.server.enqueueConfig({ ok: true, config: { archiveOnComplete: true }, errors: [] })
   await switchInputOf(card).props.onChange()
@@ -879,6 +882,99 @@ test("卡3：关闭开关 → PATCH archiveOnComplete，窗口置灰并给提示
   const again = cardOf(tree, "archive")
   assert.equal(switchInputOf(again).props.checked, true)
   assert.equal(windowInputOf(again).props.disabled, false)
+})
+
+test("卡3：归档卡常显英文子智能体通讯说明，关掉归档后文本不变且不写配置", async (t) => {
+  const mounted = await mount(t)
+  const card = cardOf(mounted.tree, "archive")
+  const comms = oneAttr(card, "data-dsh-leader-archive-note", "comms")
+  const enText = textOf(comms)
+  for (const re of [
+    /Subagent messaging/,
+    /send_message/,
+    /list_agents/,
+    /same root subagent tree/,
+    /in-process spawn\/fork/,
+    /form=omp/,
+    /no messaging channel or switch/,
+  ]) assert.match(enText, re)
+  const enTitle = oneAttr(comms, "data-dsh-leader-archive-note-title", "comms")
+  const enBody = oneAttr(comms, "data-dsh-leader-archive-note-body", "comms")
+  assert.equal(enTitle.type, "h4")
+  assert.equal(enTitle.props.style.fontSize, 13)
+  assert.equal(enTitle.props.style.fontWeight, 600)
+  assert.equal(enBody.props.style.fontSize, 12)
+  assert.ok(enTitle.props.style.fontSize > enBody.props.style.fontSize, "说明标题字号大于正文")
+  assert.equal(enBody.props.style.color, oneAttr(card, "data-dsh-leader-archive-desc", "desc").props.style.color,
+    "the note uses the visible sub color, not faint")
+  assert.match(textOf(oneAttr(card, "data-dsh-leader-row", "reuse")), /Subagent reuse window/, "label names the subagent window")
+  assert.equal(oneAttr(card, "data-dsh-leader-window", "input").props["aria-label"], "Subagent reuse window, 1 to 120 minutes")
+
+  mounted.server.enqueueConfig({ ok: true, config: { archiveOnComplete: false }, errors: [] })
+  await switchInputOf(cardOf(await mounted.render(), "archive")).props.onChange()
+  await flush()
+  const offCard = cardOf(await mounted.render(), "archive")
+  assert.equal(textOf(oneAttr(offCard, "data-dsh-leader-archive-note", "comms")), enText)
+  assert.equal(mounted.server.configCalls().length, 1)
+  assert.deepEqual(JSON.parse(mounted.server.configCalls()[0].init.body), { archiveOnComplete: false })
+})
+
+test("卡3：中文 locale 归档卡常显子智能体相互通讯说明", async (t) => {
+  const mounted = await mount(t, { locale: "zh-CN" })
+  const card = cardOf(mounted.tree, "archive")
+  const zhText = textOf(oneAttr(card, "data-dsh-leader-archive-note", "comms"))
+  for (const re of [
+    /子智能体相互通讯/,
+    /同一 root 子智能体树内/,
+    /send_message 与 list_agents/,
+    /in-process spawn\/fork/,
+    /form=omp/,
+    /不新增通讯通道或开关/,
+  ]) assert.match(zhText, re)
+  assert.match(textOf(oneAttr(card, "data-dsh-leader-row", "reuse")), /子智能体窗口复用时间/, "中文标签明确归属子智能体窗口")
+  assert.equal(oneAttr(card, "data-dsh-leader-window", "input").props["aria-label"], "子智能体窗口复用时间，1–120 分钟")
+  assert.equal(oneAttr(card, "data-dsh-leader-archive-note-title", "comms").props.style.fontSize, 13)
+  assert.equal(oneAttr(card, "data-dsh-leader-archive-note-body", "comms").props.style.fontSize, 12)
+
+  windowInputOf(card).props.onChange({ target: { value: "30" } })
+  const zhDraft = cardOf(await mounted.render(), "archive")
+  assert.match(textOf(oneAttr(zhDraft, "data-dsh-leader-archive-desc", "desc")), /保留 30 分钟/, "中文说明的分钟数随输入实时更新")
+
+  mounted.server.enqueueConfig({ ok: true, config: { archiveOnComplete: false }, errors: [] })
+  await switchInputOf(zhDraft).props.onChange()
+  await flush()
+  const zhOff = cardOf(await mounted.render(), "archive")
+  assert.match(textOf(oneAttr(zhOff, "data-dsh-leader-archive-desc", "desc")), /自动归档已关闭，窗口时间暂不生效；重新开启「子代理归档」/)
+})
+
+test("卡3：归档开关与窗口时间合并一行，通讯说明前只留一条分隔线", async (t) => {
+  const mounted = await mount(t)
+  const card = cardOf(mounted.tree, "archive")
+  const titleRow = titleRowOf(card, "archive")
+  const row = oneAttr(titleRow, "data-dsh-leader-row", "reuse")
+  assert.ok(titleRow.children.includes(row), "归档开关与窗口复用时间同处标题行")
+  assert.equal(findAll(titleRow, (node) => node.props && node.props["data-dsh-leader-archive"] === "switch").length, 1)
+  assert.equal(findAll(titleRow, (node) => node.props && node.props["data-dsh-leader-window"] === "input").length, 1)
+  assert.equal(attrCount(card, "data-dsh-leader-rule", "archive"), 1, "卡片只保留一条分隔线")
+  assert.equal(attrCount(card, "data-dsh-leader-rule", "archive-comms"), 0)
+  const keyOf = (node) => node.props["data-dsh-leader-row"] || node.props["data-dsh-leader-archive-note"] || node.type
+  const body = card.children[2]
+  assert.deepEqual(body.children.map(keyOf), ["comms"], "分隔线后只有通讯说明，不再叠加第二条线")
+
+  mounted.server.enqueueConfig({ ok: true, config: { archiveOnComplete: false }, errors: [] })
+  await switchInputOf(card).props.onChange()
+  await flush()
+  const offCard = cardOf(await mounted.render(), "archive")
+  const offRow = oneAttr(offCard, "data-dsh-leader-row", "reuse")
+  assert.equal(offRow.props.style.opacity, 0.5)
+  assert.ok(titleRowOf(offCard, "archive").children.includes(offRow), "关闭归档后窗口仍在同一标题行")
+  const offDesc = oneAttr(offCard, "data-dsh-leader-archive-desc", "desc")
+  assert.equal(offDesc.props["data-dsh-leader-archive-desc-mode"], "off")
+  assert.ok(offCard.children[0].children.includes(offDesc), "关闭态说明位于上半区")
+  assert.equal(attrCount(offCard, "data-dsh-leader-archive-hint", "off"), 0)
+  assert.equal(attrCount(offCard, "data-dsh-leader-rule", "archive"), 1)
+  assert.equal(attrCount(offCard, "data-dsh-leader-rule", "archive-comms"), 0)
+  assert.deepEqual(offCard.children[2].children.map(keyOf), ["comms"])
 })
 
 test("卡3：窗口输入只写 reuseWindowMinutes，说明随数值更新，1–120 夹取", async (t) => {

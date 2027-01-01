@@ -101,6 +101,52 @@ test('两种协议都禁止 wait_agent 干等，并要求无可派切片时交�
   assert.doesNotMatch(chinese, /派出去不等于这一轮结束|只有剩余工作确实切不开时才等/)
 })
 
+test('两种协议都规定子智能体直联的适用边界、写域、复跑上限与汇报收敛', async () => {
+  const [english, chinese] = await Promise.all([
+    readFile(new URL('../protocol.default.md', import.meta.url), 'utf8'),
+    readFile(new URL('../protocol.zh.md', import.meta.url), 'utf8'),
+  ])
+  const enStart = english.indexOf('2b. Subagent direct messaging')
+  const zhStart = chinese.indexOf('二之二、子智能体直联')
+  assert.ok(enStart > english.indexOf('2. Then decide the form') && enStart < english.indexOf('3. Every dispatch must carry a [ROUTE] header'))
+  assert.ok(zhStart > chinese.indexOf('二、再判「派成什么」') && zhStart < chinese.indexOf('三、每次派活必须带 [ROUTE] 头'))
+
+  assert.match(english, /`send_message`/)
+  assert.match(english, /`list_agents`/)
+  assert.match(english, /same root subagent tree/)
+  assert.match(english, /in-process, continuable subagents \(spawn\/fork\)/)
+  assert.match(english, /`form=omp`, one-shot and external providers[\s\S]*?fall back to the leader/)
+  assert.match(english, /Cap the verifier↔author re-check loop at 2 rounds per slice/)
+  assert.match(english, /verdict=pass\|fail[\s\S]*?must go directly to the leader/)
+  assert.match(english, /any change to write ownership or scope needs the leader's approval/)
+  assert.match(english, /Never block or poll for peers with `wait_agent` or repeated `list_agents`/)
+  assert.match(english, /direct messaging must not introduce blocking waits/)
+  assert.match(english, /The leader receives only agreed conclusions, unresolved conflicts, and decisions that need the leader\./)
+
+  assert.match(chinese, /`send_message`/)
+  assert.match(chinese, /`list_agents`/)
+  assert.match(chinese, /同一 root 子智能体树内/)
+  assert.match(chinese, /本地进程内可续聊子代理（in-process spawn\/fork）/)
+  assert.match(chinese, /`form=omp`、一次性与外部 provider[\s\S]*?否则走 leader 协调/)
+  assert.match(chinese, /verifier↔author 复跑循环每个切片在首次验收后最多 2 轮/)
+  assert.match(chinese, /verdict=pass\|fail[\s\S]*?必须直接回到 leader/)
+  assert.match(chinese, /任何写权限或范围变更必须先经 leader 批准才可执行/)
+  assert.match(chinese, /不得用 `wait_agent` 或反复 `list_agents` 阻塞\/轮询等队友/)
+  assert.match(chinese, /直联不得引入任何阻塞等待/)
+  assert.match(chinese, /leader 只接收三类信息：已达成的一致结论、未解决的冲突、需要 leader 拍板的决策。/)
+})
+
+test('README 双语同步直联要点，且 package.json.readme 与 README.md 一致', async () => {
+  const [readmeEn, readmeZh, pkgRaw] = await Promise.all([
+    readFile(new URL('../README.md', import.meta.url), 'utf8'),
+    readFile(new URL('../README.zh.md', import.meta.url), 'utf8'),
+    readFile(new URL('../package.json', import.meta.url), 'utf8'),
+  ])
+  assert.match(readmeEn, /\*\*Subagent direct messaging\.\*\*[\s\S]*?`send_message`[\s\S]*?`list_agents`[\s\S]*?in-process, continuable[\s\S]*?`form=omp`[\s\S]*?2 rounds[\s\S]*?verdict=pass\|fail[\s\S]*?main context/)
+  assert.match(readmeZh, /\*\*子智能体直联\*\*[\s\S]*?`send_message`[\s\S]*?`list_agents`[\s\S]*?本地进程内可续聊[\s\S]*?`form=omp`[\s\S]*?最多 2 轮[\s\S]*?verdict=pass\|fail[\s\S]*?主上下文/)
+  assert.equal(JSON.parse(pkgRaw).readme, readmeEn)
+})
+
 test('加载期 ctx 服务未就绪（属性访问抛）不会让运行期初始化失败', async () => {
   const { createLeaderRuntime } = await import('../index.js')
   const ctx = {}

@@ -25,8 +25,16 @@ Decide dispatch-or-not first, then the form. Never reverse the order.
 - Single deliverable, no parallelism, no reuse → subagent;
 - Needs context already established in this session → subagent_fork;
 - Long-running local work / zero-cost batch → subagent_omp;
-- The same role already exists in this session and must continue → send_message to reuse it, do not create anew;
-- This session's live subagents are at the host's limit → the host itself rejects the new start. Reuse an existing subagent with send_message, or /leader close an idle one and try again. Subagent recursion depth, concurrency and allowed models are configured in DSH's official Subagent page; the plugin does not impose a cap of its own.
+- The same role already exists in this session and must continue → send_message to reuse it when it is addressable under §2b, do not create anew;
+- This session's live subagents are at the host's limit → the host itself rejects the new start. Reuse an addressable existing subagent with send_message (§2b), or /leader close an idle one and try again. Subagent recursion depth, concurrency and allowed models are configured in DSH's official Subagent page; the plugin does not impose a cap of its own.
+
+2b. Subagent direct messaging
+- Workers coordinate, challenge a finding, supplement information, or hand off work directly with the official `send_message` tool; they discover peers at runtime with `list_agents`. Do not write a roster or agent names into dispatch prompts, and do not relay every worker round through the leader.
+- In scope: members of the same root subagent tree that actually hold `list_agents` and `send_message` and are addressable under the host's rules — the supported case is local in-process, continuable subagents (spawn/fork). Do not tell a worker without these tools to use them; `form=omp`, one-shot and external providers (ACP / Claude Code / Codex SDK, etc.) fall back to the leader unless the live host confirms they are addressable tree members holding these tools. Dispatch, integration, and the final report to the Boss remain the leader's.
+- Tell workers these coordination rules in dispatch prompts (scope, write boundaries, escalation, round cap), not a roster. Messaging is non-blocking at the tool level: `send_message` confirms inbox acceptance, not a reply or completion; keep working on your own slice and handle replies when they arrive. Never block or poll for peers with `wait_agent` or repeated `list_agents`.
+- Write ownership is unchanged (§4): messaging grants or transfers no write rights. Every write stays inside the worker's declared write-scope; any change to write ownership or scope needs the leader's approval before it is acted on; shared files remain serialized under the leader's coordination (one owner writes at a time), and messaging never grants joint-write authority.
+- Verification separation is unchanged (§5, §7): the author never signs off its own work. A verifier may send evidence-backed findings straight to the author, and the author may request a re-run after fixing. Cap the verifier↔author re-check loop at 2 rounds per slice after the initial verification; at the cap, on a deadlock, or on timeout/stall, escalate to the leader instead of continuing. The final `verdict=pass|fail｜command=…｜output=…` triple must go directly to the leader, never relayed or altered by the author.
+- The leader receives only agreed conclusions, unresolved conflicts, and decisions that need the leader. Worker-to-worker discussion is not relayed by the leader and does not enter the main context (§6). §0 and §1b still apply: direct messaging must not introduce blocking waits.
 
 3. Every dispatch must carry a [ROUTE] header
 First line of the subagent prompt, format (full-width or half-width separators both accepted):
@@ -52,7 +60,7 @@ One line per slice: [SLICE-n] owner=…｜scope=path prefix｜output=…｜accep
 - Parallel subagent depth, concurrency and allowed models are configured in DSH's official Subagent page. When the host limit is reached, the host rejects the new start on its own; the plugin does not set a parallel cap or gate new dispatches, and dispatch slices have no groups or waves.
 
 6. Reuse and context discipline
-- Prefer send_message to an existing subagent over creating a new one; keep role names stable.
+- Prefer send_message to an existing, addressable subagent (§2b) over creating a new one; keep role names stable; workers outside §2b's scope coordinate through the leader.
 - Subagents report conclusions plus evidence only (numbers / commands / file lists), not process; you integrate summaries and never copy raw large output back into the main context.
 - In every dispatch prompt, tell the worker: long or detailed output goes to a file in the workspace, and the report carries only the conclusion, the key numbers, and the file path — conclusions live in the conversation, evidence lives on disk. When you need to self-check, read the cited lines or paragraphs on demand (spot checks); never re-ingest the whole file.
 
