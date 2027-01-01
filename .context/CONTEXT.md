@@ -1,6 +1,7 @@
 # dsh-leader 项目上下文
 
-> 2026-12-30 发布状态：**0.7.4 已发三端（市场 PR 待合并）**——发版提交 `a8d0cbf` + annotated tag `v0.7.4` 已推 `origin/main`；npm 官方源 `latest = 0.7.4`（tarball 200，`dist.shasum da8a595…`，SHA-256 `0DBD9229…` 与本地包、GitHub Release 下载一致）；GitHub Release `v0.7.4` 带 `dsh-leader-0.7.4.tgz`（784,895 B）；市场 PR **#28170 OPEN**（仅改 `data/plugins/feigo313__dsh-leader.yml`，blob `730cebe7…` 与本地 `docs/market-entry.yml`@`a8d0cbf` 逐字节一致；0.7.3 的 #27468 已 MERGED）；`npm test` 465/465。0.7.4 修复：fork 在官方保存默认子模型时切到该模型并按本页套档位；模型选择关闭时续聊 spawn 也校正到官方默认模型与档位；官方模型选择开启时 spawn 显式路由/档位仍优先。
+> 2027-01-01 发布状态：**0.7.5 已发 npm 与 GitHub Release，市场 PR 待合并**——功能提交 `ee69fc3` + 发版提交 `1013efa`（已推 `origin/main`）；annotated tag `v0.7.5`（tag 对象 `bcd47b2` → commit `1013efa`）；npm 官方源 `latest = 0.7.5`（tarball 200，包内 version 0.7.5，`dist.shasum b504e0c5…`，SHA-256 `914B8063…` 与本地包一致）；GitHub Release `v0.7.5` 带 `dsh-leader-0.7.5.tgz`（791,611 B；资产 digest 与本地包 SHA-256 一致）；市场 PR **#28815 OPEN/MERGEABLE**（分支 `update-feigo313-dsh-leader-0.7.5`，commit `6416e9307`，仅改 `data/plugins/feigo313__dsh-leader.yml`，blob `6a41728a…` 与本地 `docs/market-entry.yml`@`1013efa` 逐字节一致）；`npm test` **470/470**。0.7.5：Leader 合同新增 §2b／二之二子智能体直联（范围限定同 root 树内、实际持有 send_message 与 list_agents 的本地可续聊 spawn/fork；§2/§6 复用限定 §2b；保留写域、验收分离、复跑上限 2 轮、终判三元组直达 leader、§0/§1b 不阻塞）；归档卡常显双语通讯说明，归档开关与「子智能体窗口复用时间」合并一行，说明标题 13px/正文 12px，窗口数字实时联动，关闭自动归档时切换关闭态文案。
+> 2026-12-30 历史状态：**0.7.4 已全量发布（市场 PR #28170 已 MERGED）**——发版提交 `a8d0cbf` + annotated tag `v0.7.4`；npm 0.7.4；GitHub Release `v0.7.4`；`npm test` 465/465。
 > 2026-12-28 历史状态：0.7.3 已全量发布——`2c4871a` + tag `v0.7.3`；npm 0.7.3；Release v0.7.3；市场 PR #27468 已 MERGED；`npm test` 462/462。
 > 2026-12-28 历史状态：0.7.2 已全量发布——`96ee9a7` + tag `v0.7.2`；npm 0.7.2；Release v0.7.2；市场 PR #27278 已 MERGED；`npm test` 461/461。
 > 2026-12-27 历史状态：0.7.1 已全量发布——`438e5a3` + tag `v0.7.1`（tag 对象 `b72d6b5`）；npm 0.7.1；Release v0.7.1；市场 PR #27194（后被 #27278 取代并关闭）；`npm test` 444/444。
@@ -19,13 +20,15 @@ DeepSeek Harness 插件：只给**根会话**注入 Leader 合同，配套三条
 
 | 端 | 状态 |
 | --- | --- |
-| 仓库 | `package.json` 0.7.4；发版提交 `a8d0cbf`（已推 `origin/main`）；annotated tag `v0.7.4`（本地 tag 对象 `0296de6` → commit `a8d0cbf`） |
-| GitHub Release | `dsh-leader 0.7.4 - official subagent model and thinking level`，2026-12-30，带 `dsh-leader-0.7.4.tgz`（784,895 B；SHA-256 `0dbd922963302de5412dc350c3ac40859c217f91919d58ecc29fc2d845648613`；`gh release download` 实测与本地包一致） |
-| npm | 官方源 `latest = 0.7.4`（2026-12-30 12:50–12:52 +08 可见，tarball 200；包内 version 0.7.4；`dist.shasum da8a595b49d1a65ca3165f5572c0734b6aa14ebd`、SHA-256 `0DBD922963302DE5412DC350C3AC40859C217F91919D58ECC29FC2D845648613` 与本地包一致；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
-| 市场条目 | PR **#28170 OPEN**（2026-12-30 创建，`update-feigo313-dsh-leader-0.7.4`，仅改 `data/plugins/feigo313__dsh-leader.yml`，blob `730cebe7…` 与本地 `docs/market-entry.yml`@`a8d0cbf` 逐字节一致；CI `check` 排队，待合并即三端收口）；0.7.3 的 #27468 已 MERGED；历史 #27278 已 MERGED、#27194 已关闭、#25169（0.7.0）已 MERGED |
-| 测试 | `npm test` = **465/465**；无 lint / typecheck / build |
+| 仓库 | `package.json` 0.7.5；功能提交 `ee69fc3` + 发版提交 `1013efa`（已推 `origin/main`）；annotated tag `v0.7.5`（tag 对象 `bcd47b2` → commit `1013efa`） |
+| GitHub Release | `dsh-leader 0.7.5 - subagent direct messaging contract and archive notes`，2027-01-01，带 `dsh-leader-0.7.5.tgz`（791,611 B；SHA-256 `914b8063b33e29ee2082f9d83ab21e5f207dc0d3f1470ba8f53dd31205192297`；Release 资产 digest 与本地包一致） |
+| npm | 官方源 `latest = 0.7.5`（2027-01-01 14:40 +08 可见，tarball 200；包内 version 0.7.5；`dist.shasum b504e0c5c75653fcc5f79ff143019289f9a4b1fa`、SHA-256 `914B8063B33E29EE2082F9D83AB21E5F207DC0D3F1470BA8F53DD31205192297` 与本地包一致；本机默认 registry 是 npmmirror，发布/查询要显式 `--registry=https://registry.npmjs.org`） |
+| 市场条目 | PR **#28815 OPEN/MERGEABLE**（2027-01-01 创建，`update-feigo313-dsh-leader-0.7.5`，仅改 `data/plugins/feigo313__dsh-leader.yml`，blob `6a41728a…` 与本地 `docs/market-entry.yml`@`1013efa` 逐字节一致；待合并即全渠道收口）；0.7.4 的 #28170 已 MERGED；历史 #27468、#27278、#25169 已 MERGED，#27194 已关闭 |
+| 测试 | `npm test` = **470/470**；无 lint / typecheck / build |
 
 发布链：改版本 → 双语 CHANGELOG/README + market-entry → 重钉 `package.json.readme` → commit → annotated tag → `npm publish` → push → GitHub Release → 市场 PR。每一步出站都要 Boss 明确授权。
+
+> 2027-01-01：**0.7.5 发版**——Boss 先批准「push新版代码」，本大小姐只推 main 被 Boss 纠正为全渠道更新；随后补齐：版本号 0.7.5、双语 CHANGELOG、market-entry 更新、发版提交 `1013efa` + annotated tag `v0.7.5`（对象 `bcd47b2`）、npm 官方源 latest 0.7.5（tarball 200、哈希一致）、GitHub Release `v0.7.5`（资产 791,611 B、digest 一致）、市场 PR #28815；`npm test` 470/470。0.7.5 内容：Leader 合同 §2b／二之二子智能体直联；归档设置卡常显双语通讯说明、归档开关与「子智能体窗口复用时间」合并一行、说明标题 13px/正文 12px、窗口数字实时联动与关闭态文案。
 
 > 2026-12-30：**0.7.4 发版**——Boss 确认诉求（主/子模型都由官方页设置，可同可不同；本插件只管子代理思考等级）并授权发包。修复：`subagent_fork` 在官方保存默认子模型时于 `subagent/start` 切到该模型并应用本页档位（未保存则继承）；官方模型选择关闭时续聊的 `spawn` 也校正到官方默认模型与档位；官方模型选择开启时 spawn 显式路由/档位仍优先。实现见 `lib/subagent-effort.js`、`index.js`；测试 465/465；市场 PR #28170。
 
