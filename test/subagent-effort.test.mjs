@@ -3,12 +3,15 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { createLeaderRuntime } from '../index.js'
+import { createHttpApi } from '../lib/http-api.js'
 import {
   normalizeReasoningEffort,
   matchDeclaredEffort,
   planSubagentEffort,
   findStaticSubagentEffort,
+  findStaticSubagentAgentOptions,
 } from '../lib/subagent-effort.js'
 
 /* —— 纯函数 —— */
@@ -110,6 +113,74 @@ test('findStaticSubagentEffort：读顶层与预设内 plugins 的 tool-subagent
   assert.equal(findStaticSubagentEffort(null, 'spawn'), '')
   const topLevel = { configuration: () => [{ override: { provider: 'spawn', agentOptions: { reasoningEffort: 'max' } }, entry: { options: { config: {} } } }] }
   assert.equal(findStaticSubagentEffort(topLevel, 'spawn'), 'max')
+})
+
+test('findStaticSubagentAgentOptions：只读返回 provider/model/reasoningEffort；无 agentOptions 返回 null', () => {
+  const editor = {
+    configuration: () => [
+      { override: { plugins: [
+        { id: 'tool-subagent', config: { provider: 'spawn', toolName: 'subagent', agentOptions: { provider: 'dsh-opencode-go', model: 'hy4-flash', reasoningEffort: 'high' } } },
+        { id: 'tool-subagent-fork', config: { provider: 'fork', toolName: 'subagent_fork' } },
+      ] }, entry: { options: { id: 'preset-standard', config: {} } } },
+    ],
+  }
+  assert.deepEqual(findStaticSubagentAgentOptions(editor, 'spawn'), {
+    provider: 'dsh-opencode-go', model: 'hy4-flash', reasoningEffort: 'high',
+  })
+  assert.equal(findStaticSubagentEffort(editor, 'spawn'), 'high', '旧 helper 行为不变')
+  assert.equal(findStaticSubagentAgentOptions(editor, 'fork'), null)
+  assert.equal(findStaticSubagentAgentOptions({ configuration: () => [{ override: { provider: 'spawn' } }] }, 'spawn'), null)
+  assert.equal(findStaticSubagentAgentOptions({ configuration: () => { throw new Error('boom') } }, 'spawn'), null)
+  assert.equal(findStaticSubagentAgentOptions(null, 'spawn'), null)
+  const partial = { configuration: () => [{ override: { provider: 'spawn', agentOptions: { reasoningEffort: 'max' } } }] }
+  assert.deepEqual(findStaticSubagentAgentOptions(partial, 'spawn'), {
+    provider: '', model: '', reasoningEffort: 'max',
+  })
+})
+
+test('F2 集成：静态 tool-subagent agentOptions 经 modelCatalog 与 GET /models 只读暴露', async (t) => {
+  const home = tempHome(t)
+  const editor = {
+    configuration: () => [{
+      override: { plugins: [
+        { id: 'tool-subagent', config: { provider: 'spawn', toolName: 'subagent', agentOptions: { provider: 'dsh-opencode-go', model: 'hy4-flash', reasoningEffort: 'high' } } },
+      ] },
+    }],
+  }
+  const runtime = createLeaderRuntime({
+    ctx: { get: (name) => (name === 'configEditor' ? editor : null) },
+    config: { enabled: false },
+    configPath: join(home, 'dsh-leader', 'config.json'),
+    modelSelectionService: {
+      defaultRoute: () => undefined,
+      allowedRoutes: () => undefined,
+      config: { enabled: { get: () => false }, allowedModels: { get: () => [{ provider: 'dsh-opencode-go', model: 'hy4-flash' }] }, defaultModel: { get: () => undefined } },
+    },
+  })
+  t.after(() => runtime.dispose())
+
+  const catalog = runtime.modelCatalog()
+  assert.equal(catalog.defaultInherited, true)
+  assert.equal(catalog.defaultModel, null)
+  assert.equal(catalog.effectiveRoutePinned, true)
+  assert.deepEqual(catalog.staticAgentOptions, {
+    provider: 'dsh-opencode-go', model: 'hy4-flash', reasoningEffort: 'high',
+  })
+
+  const api = createHttpApi({ runtime })
+  const req = Readable.from([])
+  req.method = 'GET'
+  req.url = '/dsh-leader/api/models'
+  req.headers = {}
+  req.socket = { remoteAddress: '127.0.0.1' }
+  let body = ''
+  await api.handler(req, { writeHead: () => {}, end: (text) => { body += text } })
+  const http = JSON.parse(body)
+  assert.equal(http.defaultInherited, true)
+  assert.equal(http.effectiveRoutePinned, true)
+  assert.deepEqual(http.staticAgentOptions, {
+    provider: 'dsh-opencode-go', model: 'hy4-flash', reasoningEffort: 'high',
+  })
 })
 
 /* —— 运行期：subagent/start 时调用宿主 Agent.model.select() —— */

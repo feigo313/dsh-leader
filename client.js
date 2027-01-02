@@ -87,6 +87,10 @@ window.__ModuleLoader__.load({
       "guide.effort.undeclared": m("当前官方默认子代理模型没有声明可用的思考档位（或已选档位不在声明内）；请先到官方「子智能体」页选择支持思考等级的默认模型。", "The official default subagent model declares no usable thinking levels (or the saved level is not declared); choose a reasoning-capable default model on the official Subagent page first."),
       "guide.effort.unavailable": m("暂时读不到宿主声明的思考档位；现在只能选择不覆盖。", "Host-declared thinking levels are unavailable right now; only 'Don't override' can be selected."),
       "guide.effort.custom": m("（当前模型未声明）", " (not declared by this model)"),
+      "guide.effort.modelInherited": m("官方默认模型设置：与父 Agent 相同", "Official default subagent model setting: Same as parent Agent"),
+      "guide.effort.inheritNote": m("官方默认模型设置为与父 Agent 相同（未保存固定默认模型）；本页「不覆盖」不写入任何覆盖档位。如需固定档位覆盖，请先在官方「子智能体」页指定默认模型。", "Official default subagent model setting is Same as parent Agent (no saved fixed default); Don't override here writes no override level. To pin a level, first save an explicit default model on the official Subagent page."),
+      "guide.effort.inheritOverride": m("官方默认模型设置为与父 Agent 相同；已保存的覆盖档位仅在父代理模型声明它时生效。", "Official default subagent model setting is Same as parent Agent; the saved override applies only when the parent model declares it."),
+      "guide.effort.staticPinnedNote": m("当前 agent preset 的 tool-subagent 静态配置了 agentOptions（%s），它优先于官方默认模型设置；实际 spawn 子代理仍被该静态配置固定，与父 Agent 未必一致。要保持与父 Agent 相同，请在 agent preset 中移除 tool-subagent 的静态 agentOptions。本页「不覆盖」仅表示插件不覆盖静态配置。", "The current agent preset's tool-subagent has static agentOptions (%s), which take priority over the official default model setting; spawned subagents remain pinned to that static configuration and may differ from the parent Agent. To match the parent Agent, remove the static agentOptions from the tool-subagent in the agent preset. Don't override here only means the plugin does not override the static configuration."),
       "guide.effort.hint": m("候选档位取自官方默认子代理模型在宿主声明的 efforts；保存后应用于之后启动的本地官方 spawn 与 subagent_fork 子代理。官方保存了默认子代理模型时，fork 启动也会切到该模型；本页只负责思考等级，不改官方设置。显式指定的 reasoning_effort 与外部 provider 不受影响。", "Choices come from the efforts the host declares for the official default subagent model. Applies to local official spawn and subagent_fork children started afterwards. When the official page has a saved default subagent model, a fork started afterwards also switches to that model; this page only controls the thinking level and never edits official settings. An explicit reasoning_effort and external providers are left alone."),
 
       /* Card 3 — Governance Strength. */
@@ -360,9 +364,17 @@ window.__ModuleLoader__.load({
       try {
         if (value === null || typeof value !== "object") return ""
         const models = Array.isArray(value.models) ? value.models : []
+        const stat = value.staticAgentOptions && typeof value.staticAgentOptions === "object" ? value.staticAgentOptions : null
         return JSON.stringify([
           typeof value.source === "string" ? value.source : "",
           typeof value.defaultModel === "string" ? value.defaultModel : "",
+          value.defaultInherited === true,
+          value.effectiveRoutePinned === true,
+          stat ? [
+            typeof stat.provider === "string" ? stat.provider : "",
+            typeof stat.model === "string" ? stat.model : "",
+            typeof stat.reasoningEffort === "string" ? stat.reasoningEffort : "",
+          ] : null,
           value.degraded === true,
           models.map((item) => [
             item && item.id,
@@ -3330,19 +3342,29 @@ function orbitGlyph(suffix,opt){
       const openSubagent = props.openSubagent
       const effortCatalog = subagentModels !== null && typeof subagentModels === "object" ? subagentModels : null
       const effortModels = effortCatalog !== null && Array.isArray(effortCatalog.models) ? effortCatalog.models : []
+      const effortCatalogKnown = effortCatalog !== null
+        && effortCatalog.source !== "unavailable"
+        && effortCatalog.degraded !== true
+      const effortInherited = effortCatalogKnown && effortCatalog.defaultInherited === true
+      const effortStatic = effortCatalog !== null && effortCatalog.staticAgentOptions
+        && typeof effortCatalog.staticAgentOptions === "object" ? effortCatalog.staticAgentOptions : null
+      const effortStaticLabel = effortStatic !== null
+        ? ["provider", "model", "reasoningEffort"]
+          .map((key) => typeof effortStatic[key] === "string" ? effortStatic[key].trim() : "")
+          .filter(Boolean).join("/")
+        : ""
       const effortDefaultId = effortCatalog !== null && typeof effortCatalog.defaultModel === "string" ? effortCatalog.defaultModel : null
-      const effortDefaultEntry = effortModels.find((item) => item && item.id === effortDefaultId) || effortModels[0] || null
+      const effortDefaultEntry = effortInherited
+        ? null
+        : (effortModels.find((item) => item && item.id === effortDefaultId) || effortModels[0] || null)
       const effortDeclared = effortDefaultEntry !== null && Array.isArray(effortDefaultEntry.efforts)
         ? effortDefaultEntry.efforts.filter((id) => typeof id === "string" && id.length > 0)
         : []
       const storedEffort = typeof subagentEffort === "string" ? subagentEffort : ""
-      const effortUndeclared = storedEffort !== "" && !effortDeclared.includes(storedEffort)
+      const effortUndeclared = storedEffort !== "" && !effortInherited && !effortDeclared.includes(storedEffort)
       const effortChoices = [""].concat(effortDeclared)
-      if (effortUndeclared) effortChoices.push(storedEffort)
+      if (storedEffort !== "" && !effortChoices.includes(storedEffort)) effortChoices.push(storedEffort)
       const effortDisabled = controlsBusy || data === null
-      const effortCatalogKnown = effortCatalog !== null
-        && effortCatalog.source !== "unavailable"
-        && effortCatalog.degraded !== true
       const effortControl = h("div", {
         style: S.seg,
         role: "radiogroup",
@@ -3369,12 +3391,18 @@ function orbitGlyph(suffix,opt){
         }),
         label)
       }))
-      const effortModelLine = effortCatalogKnown && effortDefaultEntry !== null
-        ? t("guide.effort.model") + effortDefaultEntry.id
-        : t("guide.effort.modelNone")
+      const effortModelLine = effortCatalogKnown && effortInherited
+        ? t("guide.effort.modelInherited")
+        : (effortCatalogKnown && effortDefaultEntry !== null
+          ? t("guide.effort.model") + effortDefaultEntry.id
+          : t("guide.effort.modelNone"))
       const effortNote = !effortCatalogKnown
         ? t("guide.effort.unavailable")
-        : (effortDeclared.length === 0 || effortUndeclared ? t("guide.effort.undeclared") : "")
+        : (effortInherited
+          ? (effortStatic !== null && effortStaticLabel !== ""
+            ? fillCopy(t("guide.effort.staticPinnedNote"), "provider/model/reasoningEffort: " + effortStaticLabel)
+            : (storedEffort !== "" ? t("guide.effort.inheritOverride") : t("guide.effort.inheritNote")))
+          : (effortDeclared.length === 0 || effortUndeclared ? t("guide.effort.undeclared") : ""))
       const guideAlert = saveError !== null && saveError.field === "effort"
         ? h("div", { role: "alert", style: S.cardAlert, "data-dsh-leader-save-error": "effort" }, saveError.message)
         : null

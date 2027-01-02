@@ -4,6 +4,17 @@
 
 dsh-leader 的对外变更记录。版本号以 <code>package.json</code> 为准。
 
+## 0.7.6 - 2027-01-03
+
+### 修复
+
+- **子智能体引导卡与 `GET /dsh-leader/api/models` 现在区分「官方默认模型设置」与当前 agent preset 中 `tool-subagent` 的静态 `agentOptions` 覆盖。** 官方「子智能体」页设为「与父 Agent 相同」（未保存 `defaultModel`）时，`/models` 返回 `defaultModel: null`、`defaultInherited: true`，不再把允许列表首项（如 `hy4-flash`）当作官方默认模型；`profile-patch` 回退路径与 `DSH_LEADER_MODELS` 环境变量回退路径同样按继承处理，旧宿主没有 `defaultRoute()` 时保留回退到允许列表首项的兼容。引导卡模型行文案为「官方默认模型设置：与父 Agent 相同」；继承态只提供「不覆盖」（及已保存的覆盖档位），不再声称实际子代理一定跟随父代理。
+- **只读检测当前 agent preset 的 `tool-subagent` 静态 `agentOptions`。** 插件通过 `configEditor` 读取 `provider` / `model` / `reasoningEffort`，不修改配置，并经 `/models` 以 `staticAgentOptions` 与 `effectiveRoutePinned` 暴露。官方默认为继承态且检测到静态配置时，卡片显示中英文告警：静态 `agentOptions` 优先于官方默认设置，实际 spawn 子代理仍被该静态配置固定，要在 agent preset 中移除静态 `agentOptions` 才会与父 Agent 相同；「不覆盖」仅表示插件不覆盖静态配置。`/models` 刷新签名纳入静态字段，页面重新获得焦点与 4 秒轮询都会刷新卡片；不新增按钮、配置键或配置写入。
+
+### 测试
+
+- `npm test` —— **486/486** 通过（原 470）：新增 16 条用例，覆盖继承态默认报告、`profile-patch` 与 `DSH_LEADER_MODELS` 环境变量回退、静态 `agentOptions` 读取及经 `/models` 透传、静态固定告警文案，以及焦点刷新等行为。
+
 ## 0.7.5 - 2027-01-01
 
 ### 新增

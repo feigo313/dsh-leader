@@ -715,6 +715,158 @@ test("引导卡：官方默认子代理模型换成 glm5.3 后，档位选项跟
   assert.equal(mounted.server.modelCalls().length, before + 2, "polling still reads /models; UI state is signature-deduped")
 })
 
+const INHERITED_MODELS = {
+  models: [
+    { provider: "provider-x", model: "parent-flash", id: "provider-x/parent-flash", efforts: ["none", "high"], declared: true },
+  ],
+  defaultModel: null,
+  defaultInherited: true,
+  enabled: false,
+  selectionDisabled: true,
+  source: "host-service",
+  degraded: false,
+  effortSource: "host-llm",
+}
+
+test("引导卡：官方默认模型跟随父 Agent 时显示继承，只保留不覆盖，不回退列表首项档位", async (t) => {
+  const mounted = await mount(t, { models: INHERITED_MODELS })
+  const guide = cardOf(mounted.tree, "guide")
+  const modelLine = textOf(oneAttr(guide, "data-dsh-leader-effort-model", "1"))
+  assert.match(modelLine, /Same as parent Agent/)
+  assert.doesNotMatch(modelLine, /provider-x\/parent-flash/, "不得把允许列表首项显示成官方默认模型")
+  assert.ok(effortOptionOf(guide, "default"))
+  assert.equal(radioOf(effortOptionOf(guide, "default")).props.checked, true)
+  assert.equal(findAll(guide, (node) => node.props && node.props["data-dsh-leader-effort-option"] === "high").length, 0, "列表首项模型的档位不得出现")
+  assert.equal(findAll(guide, (node) => node.props && node.props["data-dsh-leader-effort-option"] === "none").length, 0)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1")), /Official default subagent model setting is Same as parent Agent/)
+  assert.doesNotMatch(textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1")), /keep Don't override to inherit the parent setting|levels follow the parent model|follows parent/)
+  assert.equal(mounted.server.configCalls().length, 0)
+})
+
+test("引导卡：继承态下已存档位仍显示且不标当前模型未声明，note 说明按父模型生效", async (t) => {
+  const mounted = await mount(t, {
+    models: INHERITED_MODELS,
+    state: Object.assign({}, STATE, { subagentReasoningEffort: "max" }),
+  })
+  const guide = cardOf(mounted.tree, "guide")
+  const stored = effortOptionOf(guide, "max")
+  assert.ok(stored, "已存覆盖档位不得被继承态吞掉")
+  assert.doesNotMatch(textOf(stored), /not declared by this model/)
+  assert.equal(radioOf(stored).props.checked, true)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1")), /saved override applies only when the parent model declares it/)
+  assert.doesNotMatch(textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1")), /follows the parent Agent/)
+  for (const value of ["none", "high"]) {
+    assert.equal(findAll(guide, (node) => node.props && node.props["data-dsh-leader-effort-option"] === value).length, 0)
+  }
+})
+
+test("引导卡：官方设置从固定默认模型切到跟随父 Agent 后，焦点刷新立即反映继承态", async (t) => {
+  const events = windowEvents()
+  const mounted = await mount(t, { windowExtra: events })
+  let guide = cardOf(mounted.tree, "guide")
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-model", "1")), /provider-a\/model-x/)
+  assert.ok(effortOptionOf(guide, "high"))
+  const before = mounted.server.modelCalls().length
+
+  mounted.server.setModels(INHERITED_MODELS)
+  events.dispatchEvent({ type: "focus" })
+  await flush()
+  guide = cardOf(await mounted.render(), "guide")
+  assert.ok(mounted.server.modelCalls().length > before, "focus re-reads /models")
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-model", "1")), /Same as parent Agent/)
+  assert.ok(effortOptionOf(guide, "default"))
+  assert.equal(findAll(guide, (node) => node.props && node.props["data-dsh-leader-effort-option"] === "high").length, 0)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1")), /Official default subagent model setting is Same as parent Agent/)
+})
+
+test("引导卡：中文 locale 继承态显示与父 Agent 相同并只保留不覆盖", async (t) => {
+  const mounted = await mount(t, { locale: "zh-CN", models: INHERITED_MODELS })
+  const guide = cardOf(mounted.tree, "guide")
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-model", "1")), /官方默认模型设置：与父 Agent 相同/)
+  assert.doesNotMatch(textOf(oneAttr(guide, "data-dsh-leader-effort-model", "1")), /跟随父代理/)
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1")), /官方默认模型设置为与父 Agent 相同/)
+  assert.doesNotMatch(textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1")), /档位随父代理模型而定|保持「不覆盖」即可继承父代理设置|跟随父 Agent/)
+  assert.ok(effortOptionOf(guide, "default"))
+  assert.equal(findAll(guide, (node) => node.props && node.props["data-dsh-leader-effort-option"] === "high").length, 0)
+})
+
+const STATIC_PINNED_MODELS = Object.assign({}, INHERITED_MODELS, {
+  effectiveRoutePinned: true,
+  staticAgentOptions: { provider: "dsh-opencode-go", model: "hy4-flash", reasoningEffort: "high" },
+})
+
+test("引导卡：继承态且 preset 静态 agentOptions 固定路由时提示静态优先，不再宣称跟随父代理", async (t) => {
+  const mounted = await mount(t, { models: STATIC_PINNED_MODELS })
+  const guide = cardOf(mounted.tree, "guide")
+  const modelLine = textOf(oneAttr(guide, "data-dsh-leader-effort-model", "1"))
+  assert.match(modelLine, /Official default subagent model setting: Same as parent Agent/)
+  assert.doesNotMatch(modelLine, /follows parent/)
+  const note = textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1"))
+  assert.match(note, /dsh-opencode-go\/hy4-flash\/high/)
+  assert.match(note, /static agentOptions/)
+  assert.match(note, /priority/)
+  assert.match(note, /remove the static agentOptions/)
+  assert.doesNotMatch(note, /keep Don't override to inherit the parent setting|levels follow the parent model/)
+  assert.ok(effortOptionOf(guide, "default"))
+  assert.equal(findAll(guide, (node) => node.props && node.props["data-dsh-leader-effort-option"] === "high").length, 0)
+  assert.equal(findAll(guide, (node) => node.props && node.props["data-dsh-leader-effort-option"] === "none").length, 0)
+  assert.equal(mounted.server.configCalls().length, 0)
+})
+
+test("引导卡：中文 locale 静态固定继承态提示静态 agentOptions 优先并指向 agent preset", async (t) => {
+  const mounted = await mount(t, { locale: "zh-CN", models: STATIC_PINNED_MODELS })
+  const guide = cardOf(mounted.tree, "guide")
+  const modelLine = textOf(oneAttr(guide, "data-dsh-leader-effort-model", "1"))
+  assert.match(modelLine, /官方默认模型设置：与父 Agent 相同/)
+  assert.doesNotMatch(modelLine, /跟随父代理/)
+  const note = textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1"))
+  assert.match(note, /dsh-opencode-go\/hy4-flash\/high/)
+  assert.match(note, /静态/)
+  assert.match(note, /优先/)
+  assert.match(note, /移除 tool-subagent 的静态 agentOptions/)
+  assert.doesNotMatch(note, /保持「不覆盖」即可继承父代理设置|档位随父代理模型而定/)
+  assert.equal(findAll(guide, (node) => node.props && node.props["data-dsh-leader-effort-option"] === "high").length, 0)
+  assert.equal(mounted.server.configCalls().length, 0)
+})
+
+test("引导卡：继承态与静态固定态、固定默认模型间切换时焦点刷新立即反映", async (t) => {
+  const events = windowEvents()
+  const mounted = await mount(t, { windowExtra: events })
+  let guide = cardOf(mounted.tree, "guide")
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-model", "1")), /provider-a\/model-x/)
+  const before = mounted.server.modelCalls().length
+
+  mounted.server.setModels(INHERITED_MODELS)
+  events.dispatchEvent({ type: "focus" })
+  await flush()
+  guide = cardOf(await mounted.render(), "guide")
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1")), /official default subagent model setting is Same as parent Agent/i)
+
+  mounted.server.setModels(STATIC_PINNED_MODELS)
+  events.dispatchEvent({ type: "focus" })
+  await flush()
+  guide = cardOf(await mounted.render(), "guide")
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-note", "1")), /dsh-opencode-go\/hy4-flash\/high/)
+  assert.equal(findAll(guide, (node) => node.props && node.props["data-dsh-leader-effort-option"] === "high").length, 0)
+
+  mounted.server.setModels({
+    models: [
+      { provider: "provider-b", model: "glm5.3", id: "provider-b/glm5.3", efforts: ["medium", "high", "max"], declared: true },
+      { provider: "provider-a", model: "model-x", id: "provider-a/model-x", efforts: ["low", "high"], declared: true },
+    ],
+    defaultModel: "provider-b/glm5.3",
+    enabled: true,
+    selectionDisabled: false,
+    source: "host-service",
+  })
+  events.dispatchEvent({ type: "focus" })
+  await flush()
+  guide = cardOf(await mounted.render(), "guide")
+  assert.ok(mounted.server.modelCalls().length >= before + 3, "each signature change triggers a fresh read")
+  assert.match(textOf(oneAttr(guide, "data-dsh-leader-effort-model", "1")), /provider-b\/glm5\.3/)
+  assert.ok(effortOptionOf(guide, "high"))
+})
+
 /* —— 卡 2：治理强度 —— */
 
 test("卡2：当前 Standard 档被选中，四键徽标来自 /state", async (t) => {

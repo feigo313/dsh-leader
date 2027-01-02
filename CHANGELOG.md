@@ -4,6 +4,17 @@
 
 Public change log for dsh-leader. Version numbers follow <code>package.json</code>.
 
+## 0.7.6 - 2027-01-03
+
+### Fixed
+
+- **The subagent guide card and `GET /dsh-leader/api/models` now distinguish the official default subagent model setting from static `tool-subagent` `agentOptions` in the active agent preset.** When the official Subagent page is set to "Same as parent Agent" (no saved `defaultModel`), `/models` returns `defaultModel: null` and `defaultInherited: true` instead of treating the first allowed-list entry (such as `hy4-flash`) as the official default model; the `profile-patch` fallback and the `DSH_LEADER_MODELS` environment fallback follow the same inherited semantics, while legacy hosts without `defaultRoute()` keep the old fallback to the first allowed route. The guide card's model row now reads "Official default subagent model setting: Same as parent Agent"; in the inherited state it offers only "Don't override" (plus any saved override level), and it no longer claims that spawned subagents necessarily follow the parent Agent.
+- **Read-only detection of static `agentOptions` in the active agent preset's `tool-subagent`.** The plugin reads `provider` / `model` / `reasoningEffort` through `configEditor` without modifying configuration, and exposes them through `/models` as `staticAgentOptions` and `effectiveRoutePinned`. When the official default is inherited and static configuration is present, the card shows a bilingual warning: the static `agentOptions` take priority over the official default setting, spawned subagents remain pinned to that static configuration, and to match the parent Agent the static `agentOptions` must be removed from the agent preset. "Don't override" only means the plugin does not override the static configuration. The `/models` refresh signature now includes the static fields, so focus refresh and the 4 s poll update the card; no new buttons, configuration keys or configuration writes are added.
+
+### Tests
+
+- `npm test` — **486/486** passing (was 470): adds 16 cases covering inherited-default reporting, the `profile-patch` and `DSH_LEADER_MODELS` env fallbacks, reading static `agentOptions` and exposing them through `/models`, the static-pinned warning copy, and focus refresh behaviour.
+
 ## 0.7.5 - 2027-01-01
 
 ### Added

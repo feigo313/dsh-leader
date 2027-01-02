@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url'
 import { normalizeConfig } from './lib/config.js'
 import { createEffortCatalog } from './lib/effort-catalog.js'
 import { createModelsSource, normalizeModelList } from './lib/models-source.js'
-import { planSubagentEffort, findStaticSubagentEffort } from './lib/subagent-effort.js'
+import { planSubagentEffort, findStaticSubagentEffort, findStaticSubagentAgentOptions } from './lib/subagent-effort.js'
 import { auditLogPath, createAuditLog } from './lib/audit.js'
 import { createRuntimeConfig } from './lib/runtime-config.js'
 import { createHttpApi } from './lib/http-api.js'
@@ -2839,6 +2839,7 @@ export function createLeaderRuntime(options = {}) {
     enabled: false,
     selectionDisabled: true,
     defaultModel: null,
+    defaultInherited: false,
     degraded: true,
   })
 
@@ -2846,6 +2847,7 @@ export function createLeaderRuntime(options = {}) {
   function normalizeModelCatalog(value, source) {
     let list = null
     let enabled = null
+    const inherited = !Array.isArray(value) && isPlainObject(value) && value.defaultInherited === true
     if (Array.isArray(value)) list = value
     else if (isPlainObject(value)) {
       if (Array.isArray(value.models)) list = value.models
@@ -2858,7 +2860,8 @@ export function createLeaderRuntime(options = {}) {
       source,
       enabled,
       selectionDisabled: enabled === false,
-      defaultModel: models.length > 0 ? models[0].id : null,
+      defaultModel: inherited ? null : (models.length > 0 ? models[0].id : null),
+      defaultInherited: inherited,
       degraded: false,
     }
   }
@@ -2893,7 +2896,28 @@ export function createLeaderRuntime(options = {}) {
       degrade('models-source', error)
     }
     try {
-      return withEffortMeta(modelsSource.read())
+      const catalog = withEffortMeta(modelsSource.read())
+      // 只读检测 preset 中 tool-subagent 的静态 agentOptions：官方 settingsDefaultRoute()
+      // 在 provider/model 已静态配置时直接跳过「与父 Agent 相同」，spawn 仍用该静态路由。
+      // 仅暴露事实，不写配置、不调用 model.select 强行改模型。
+      let editor = null
+      try {
+        editor = typeof options.ctx?.get === 'function' ? options.ctx.get('configEditor', false) : null
+      } catch {
+        editor = null
+      }
+      const staticOptions = findStaticSubagentAgentOptions(editor, 'spawn')
+      if (staticOptions !== null) {
+        const clean = {}
+        for (const key of ['provider', 'model', 'reasoningEffort']) {
+          if (typeof staticOptions[key] === 'string' && staticOptions[key] !== '') clean[key] = staticOptions[key]
+        }
+        if (Object.keys(clean).length > 0) {
+          catalog.staticAgentOptions = clean
+          catalog.effectiveRoutePinned = typeof clean.provider === 'string' && typeof clean.model === 'string'
+        }
+      }
+      return catalog
     } catch (error) {
       degrade('models-source', error)
       return withEffortMeta({ ...EMPTY_MODEL_CATALOG })
